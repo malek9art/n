@@ -1,0 +1,40 @@
+{
+  "name": "abu-hudhaifa-employee-survey",
+  "version": "1.0.0",
+  "description": "نظام استبيان وقياس رضا موظفي أبو حذيفة للصرافة والتحويلات",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "demo": "DEMO_MODE=1 node --disable-warning=ExperimentalWarning server/index.js",
+    "seed-demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
+    "create-admin": "node --disable-warning=ExperimentalWarning scripts/create-admin.js",
+    "init-survey": "node --disable-warning=ExperimentalWarning scripts/init-survey.js",
+    "import-employees": "node --disable-warning=ExperimentalWarning scripts/import-employees.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "test:ui": "node --disable-warning=ExperimentalWarning test/ui-check.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malek9art/n.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/malek9art/n/issues"
+  },
+  "homepage": "https://github.com/malek9art/n#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@fontsource/ibm-plex-sans-arabic": "^5.3.1",
+    "chart.js": "^4.6.3",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "helmet": "^8.3.1",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  }
+}

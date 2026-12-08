@@ -1,0 +1,247 @@
+'use strict';
+/* فحص واجهات حقيقي بالمتصفح (Playwright): سطح المكتب والجوال، الوضع الداكن، ومسار إرسال كامل.
+   التشغيل: npm run test:ui  — يستخدم قاعدة بيانات تجريبية مؤقتة ولا يلمس البيانات الحقيقية. */
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright');
+const { startServer, buildAnswers } = require('./helpers');
+
+const SHOTS = process.env.UI_SHOTS_DIR || null;
+
+/** صورة PNG صالحة صغيرة (لون واحد) لاختبار رفع وثيقة الهوية. */
+function makePng(w = 120, h = 80) {
+  const zlib = require('node:zlib');
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = 7; raw[o + 1] = 155; raw[o + 2] = 181; }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** يملأ نموذج فتح الحساب كما يفعل العميل. */
+async function fillAccountForm(p, tag) {
+  const pick = (key, i) => p.click('label[for="f_' + key + '_' + i + '"]');
+  await pick('account_type', 0);
+  if (await p.isVisible('#f_branch_id')) await p.selectOption('#f_branch_id', { index: 1 });
+  await pick('currencies', 0); await pick('currencies', 2);
+  await pick('purposes', 0);
+  await p.selectOption('#f_expected_volume', 'lt1k');
+  await p.fill('#f_full_name', 'سالم أحمد علي ' + tag);
+  await pick('gender', 0);
+  await p.fill('#f_birth_date', '1990-05-01');
+  await p.selectOption('#f_nationality', 'YE');
+  await p.fill('#f_occupation', 'تاجر');
+  await p.selectOption('#f_source_of_funds', 'business');
+  await p.selectOption('#f_id_type', 'national_id');
+  await p.fill('#f_id_number', '0112233' + (tag === 'desktop' ? '44' : '55'));
+  await p.fill('#f_id_issue_date', '2022-01-10');
+  await p.fill('#f_id_expiry_date', '2031-01-10');
+  await p.setInputFiles('#f_doc_id_front', { name: 'id-front.png', mimeType: 'image/png', buffer: makePng() });
+  await p.waitForSelector('[data-key="doc_id_front"] img.thumb');
+  await p.fill('#f_phone', '٧٧٧١٢٣٤٥' + (tag === 'desktop' ? '٦' : '٧'));
+  await p.fill('#f_city', 'صنعاء');
+  await pick('acts_for_self', 0);
+  await pick('is_pep', 0);
+  await p.click('.consent span');
+  assert.equal(await p.isChecked('#f_consent'), true);
+}
+
+(async () => {
+  const srv = await startServer();
+  const browser = await chromium.launch();
+  const errors = [];
+  const watch = (p, tag) => {
+    p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`));
+    p.on('console', (m) => { if (m.type() === 'error' && !/401|409/.test(m.text())) errors.push(`${tag}: ${m.text()}`); });
+  };
+  const shot = async (p, name) => {
+    if (!SHOTS) return;
+    fs.mkdirSync(SHOTS, { recursive: true });
+    await p.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: true });
+  };
+  let step = '';
+  const log = (s) => { step = s; console.log('•', s); };
+  try {
+    for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+      const num = label === 'desktop' ? 'EMP1021' : 'EMP1022';
+      const code = num.replace('EMP', 'DEMO');
+      const ctx = await browser.newContext({ viewport, locale: 'ar' });
+      const p = await ctx.newPage();
+      watch(p, label);
+
+      log(`${label}: صفحة البداية`);
+      await p.goto(srv.base + '/survey');
+      await p.waitForSelector('.hero');
+      assert.equal(await p.getAttribute('html', 'dir'), 'rtl');
+      await shot(p, `${label}-landing`);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'لا يوجد تمرير أفقي');
+
+      log(`${label}: تسجيل دخول الموظف`);
+      await p.click('text=ابدأ الاستبيان');
+      await p.fill('#empNum', num);
+      await p.fill('#empCode', 'BADCODE1');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.form-error:not([hidden])');
+      await p.fill('#empCode', code);
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.q-card');
+
+      log(`${label}: التحقق من الحقول الإلزامية`);
+      await p.click('text=التالي'); // الملف الوظيفي: مدة العمل إلزامية وغير مُعبّأة
+      await p.waitForSelector('.q-error:not(:empty)');
+      await p.locator('.q-card', { hasText: 'مدة العمل' }).locator('label').first().click();
+      await p.click('text=التالي');
+      await p.waitForTimeout(250);
+      assert.ok(await p.$('text=ما مدى رضاك العام عن العمل في الشركة؟'), 'انتقل إلى محور الرضا');
+      await p.click('text=التالي'); // محور الرضا دون إجابة
+      await p.waitForSelector('.q-error:not(:empty)');
+
+      log(`${label}: الإجابة بالنقر على محور الرضا`);
+      for (const g of await p.$$('.q-card .rating')) { const opts = await g.$$('.rating-opt'); await opts[3].click(); }
+      for (const t of await p.$$('.q-card textarea, .q-card input[type=text]')) await t.fill('اختبار واجهة: تقليل ضغط العمل');
+      await shot(p, `${label}-section`);
+      await p.click('text=التالي');
+      await p.waitForTimeout(250);
+      assert.equal(await p.$$eval('.q-error:not(:empty)', (e) => e.length), 0);
+
+      log(`${label}: الحفظ المؤقت واستكمال الإجابات بعد إعادة التحميل`);
+      const form = await p.evaluate(() => fetch('/api/employee/form', { credentials: 'same-origin' }).then((r) => r.json()));
+      const draftKey = await p.evaluate(() => Object.keys(localStorage).find((k) => k.startsWith('hs_draft_')));
+      assert.ok(draftKey, 'المسودة محفوظة محلياً');
+      const draft = JSON.parse(await p.evaluate((k) => localStorage.getItem(k), draftKey));
+      assert.equal(draft.answers.js_overall, 4, 'إجابة النقر محفوظة في المسودة');
+      const answers = buildAnswers(form, { ...draft.answers, food_choice: 'restaurant' });
+      await p.evaluate(([k, a]) => localStorage.setItem(k, JSON.stringify({ answers: a, section: 2, savedAt: Date.now() })), [draftKey, answers]);
+      await p.reload();
+      await p.waitForSelector('.hero');
+      await p.click('text=ابدأ الاستبيان'); // يستأنف الجلسة القائمة دون طلب الرمز مجدداً
+      await p.waitForSelector('.q-card');
+      for (let i = 0; i < 12 && !(await p.$('text=تأكيد وإرسال الإجابات')); i++) {
+        const next = (await p.$('button:has-text("مراجعة الإجابات")')) || (await p.$('button:has-text("التالي")'));
+        if (!next) break;
+        await next.click();
+        await p.waitForTimeout(200);
+        if (await p.$('.q-error:not(:empty)')) {
+          throw new Error('حقل إلزامي فارغ غير متوقع: ' + await p.$eval('.q-error:not(:empty)', (e) => e.closest('.q-card').querySelector('.q-title').textContent));
+        }
+      }
+
+      log(`${label}: المراجعة والإرسال`);
+      await p.waitForSelector('.review');
+      await shot(p, `${label}-review`);
+      await p.click('text=تأكيد وإرسال الإجابات');
+      await p.waitForSelector('.success-mark');
+      await shot(p, `${label}-thanks`);
+      const stored = srv.db.prepare('SELECT COUNT(*) c FROM survey_responses r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number = ?').get(num).c;
+      assert.equal(stored, 1, 'الإجابة محفوظة في قاعدة البيانات');
+      assert.equal(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hs_draft_')).length), 0, 'المسودة حُذفت بعد الإرسال');
+
+
+      log(label + ': نموذج فتح الحساب');
+      await p.goto(srv.base + '/open-account');
+      await p.waitForSelector('.af-section');
+      await shot(p, label + '-account-form');
+      await p.click('.af-submit button');
+      await p.waitForSelector('.af-field.has-error');
+      assert.ok((await p.$$('.af-field.has-error')).length >= 5, 'أخطاء الحقول الإلزامية ظاهرة');
+      await fillAccountForm(p, label);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'النموذج بلا تمرير أفقي');
+      await p.click('.af-submit button');
+      await p.waitForSelector('.ref-big');
+      const ref = (await p.textContent('.ref-big')).trim();
+      assert.match(ref, /^AC-\d{4}-\d{5}$/);
+      await shot(p, label + '-account-done');
+      const app = srv.db.prepare('SELECT a.phone, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs FROM customer_applications a WHERE reference = ?').get(ref);
+      assert.equal(app.status, 'new');
+      assert.equal(app.docs, 1, 'صورة الهوية محفوظة');
+      assert.match(app.phone, /^7771234/, 'الأرقام العربية حُوّلت');
+
+      log(`${label}: لوحة التحكم`);
+      await p.goto(srv.base + '/');
+      await p.waitForSelector('#username');
+      await p.fill('#username', 'owner');
+      await p.fill('#password', 'Demo-Pass-2026');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.kpis');
+      await p.waitForTimeout(700);
+      const kpi = await p.$$eval('.kpi-value', (e) => e.map((x) => x.textContent));
+      const participants = srv.db.prepare('SELECT COUNT(*) c FROM survey_participations').get().c;
+      assert.ok(kpi[1].includes(String(participants)), 'عدد المشاركين في البطاقة يطابق القاعدة');
+      await shot(p, `${label}-admin-overview`);
+
+      if (label === 'desktop') {
+        log('desktop: النقر على الرسم يفتح الإجابات المرتبطة');
+        const canvas = await p.$('.chart-box canvas');
+        const box = await canvas.boundingBox();
+        const pt = await p.evaluate(() => { const c = Object.values(Chart.instances)[0]; const m = c.getDatasetMeta(0).data[3]; return { x: m.x, y: m.y + 5 }; });
+        await p.mouse.click(box.x + pt.x, box.y + pt.y);
+        await p.waitForURL(/#\/responses\?satisfaction=4/);
+        await p.waitForSelector('tbody tr');
+
+        log('desktop: درج الإجابة الكاملة');
+        await p.click('tbody tr');
+        await p.waitForSelector('.drawer .qa');
+        await p.keyboard.press('Escape');
+
+        for (const r of ['analytics', 'nominations', 'food', 'challenges', 'insights', 'manage', 'employees', 'admins', 'logs', 'settings', 'customers', 'links']) {
+          log('desktop: صفحة ' + r);
+          await p.goto(srv.base + '/#/' + r);
+          await p.waitForFunction(() => !document.querySelector('#page > .empty .spinner'));
+          await p.waitForTimeout(300);
+          assert.equal(await p.$('#page .alert-danger'), null, 'لا أخطاء في صفحة ' + r);
+        }
+
+
+        log('desktop: سجلات العملاء والمراجعة');
+        await p.goto(srv.base + '/#/customers');
+        await p.waitForSelector('#page tbody tr');
+        await shot(p, 'desktop-admin-customers');
+        await p.click('#page tbody tr:has-text("desktop")');
+        await p.waitForSelector('.drawer .doc img');
+        await p.selectOption('.review-box select', 'approved');
+        await p.fill('.review-box input', '100200300');
+        await p.click('.review-box .btn-primary');
+        await p.waitForSelector('.drawer .drawer-head .badge-success');
+        await shot(p, 'desktop-admin-customer-drawer');
+        await p.keyboard.press('Escape');
+        assert.equal(srv.db.prepare("SELECT status FROM customer_applications WHERE account_number = '100200300'").get().status, 'approved');
+
+        log('desktop: روابط المشاركة');
+        await p.goto(srv.base + '/#/links');
+        await p.waitForSelector('.link-card img.qr');
+        assert.equal(await p.$$eval('.link-card', (e) => e.length), 3);
+        await shot(p, 'desktop-admin-links');
+
+        log('desktop: الوضع الداكن');
+        await p.goto(srv.base + '/#/overview');
+        await p.waitForSelector('.kpis');
+        await p.click('[aria-label="تبديل الوضع الداكن"]');
+        assert.equal(await p.getAttribute('html', 'data-theme'), 'dark');
+        await p.waitForTimeout(500);
+        await shot(p, 'desktop-admin-dark');
+
+        log('desktop: تقرير PDF');
+        const rp = await ctx.newPage();
+        watch(rp, 'report');
+        await rp.goto(srv.base + '/admin/report.html?survey=1');
+        await rp.waitForSelector('.r-cover');
+        const pdf = await rp.pdf({ format: 'A4', printBackground: true });
+        assert.ok(pdf.length > 20000, 'ملف PDF غير فارغ');
+      } else {
+        assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'لوحة التحكم بلا تمرير أفقي على الجوال');
+      }
+      await ctx.close();
+    }
+    assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
+    console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
+  } catch (e) {
+    console.error('\n✘ فشل عند: ' + step + '\n', e.message, errors.length ? '\nأخطاء المتصفح: ' + errors.join(' | ') : '');
+    process.exitCode = 1;
+  } finally {
+    await browser.close();
+    await srv.close();
+  }
+})();
