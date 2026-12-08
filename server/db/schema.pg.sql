@@ -1,7 +1,7 @@
 -- نظام استبيان رضا الموظفين — أبو حذيفة للصرافة والتحويلات
 -- PostgreSQL schema (generated from schema.sql). Runs inside the app's own schema only (search_path).
 
-CREATE OR REPLACE FUNCTION now_iso() RETURNS text LANGUAGE sql STABLE AS
+CREATE OR REPLACE FUNCTION now_iso() RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog AS
 $$ SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') $$;
 
 CREATE TABLE IF NOT EXISTS schema_meta (
