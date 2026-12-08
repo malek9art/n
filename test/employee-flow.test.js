@@ -98,10 +98,18 @@ test('مسار الموظف الكامل', async (t) => {
     }
     const anon = client(srv.base);
     assert.equal((await anon.get('/api/admin/surveys/1/report')).status, 401);
-    // صفحة /admin نفسها مجرد واجهة تسجيل دخول بلا بيانات
-    const html = await anon.get('/admin/');
+    // الرابط الأساسي (/) مجرد واجهة تسجيل دخول بلا بيانات، و/admin يُحوَّل إليه
+    const html = await anon.get('/');
     assert.equal(html.status, 200);
+    assert.match(html.text, /admin\.js/);
     assert.doesNotMatch(html.text, /EMP10\d\d/);
+    const old = await anon.get('/admin');
+    assert.equal(old.status, 301);
+    assert.equal(old.headers.get('location'), '/');
+    // صفحة الاستبيان على رابط مستقل
+    const sv = await anon.get('/survey');
+    assert.equal(sv.status, 200);
+    assert.match(sv.text, /survey\.js/);
   });
 
   await t.test('رفض الطلبات غير JSON', async () => {

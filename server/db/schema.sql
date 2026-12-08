@@ -189,3 +189,59 @@ CREATE TABLE IF NOT EXISTS ai_insights (
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_insights_survey ON ai_insights(survey_id, created_at);
+
+-- ═════════════ العملاء: طلبات فتح الحساب وأرشيف السجلات ═════════════
+CREATE TABLE IF NOT EXISTS customer_applications (
+  id              INTEGER PRIMARY KEY,
+  reference       TEXT UNIQUE,                       -- رقم مرجعي يُعطى للعميل (AC-2026-00012)
+  status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','under_review','approved','rejected','archived')),
+  account_type    TEXT NOT NULL CHECK (account_type IN ('individual','business')),
+  full_name       TEXT NOT NULL,
+  phone           TEXT NOT NULL,
+  id_type         TEXT,
+  id_number       TEXT,
+  branch_id       INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+  business_name   TEXT,
+  data            TEXT NOT NULL,                     -- JSON بكل حقول النموذج
+  account_number  TEXT,                              -- رقم الحساب بعد الفتح
+  review_note     TEXT,
+  reviewed_by     INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  reviewed_at     TEXT,
+  source          TEXT NOT NULL DEFAULT 'online' CHECK (source IN ('online','staff')),
+  submitted_ip    TEXT,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_customer_status ON customer_applications(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_customer_idnum ON customer_applications(id_number);
+CREATE INDEX IF NOT EXISTS idx_customer_phone ON customer_applications(phone);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_account ON customer_applications(account_number) WHERE account_number IS NOT NULL;
+
+-- المستندات تُحفظ داخل قاعدة البيانات نفسها لتشملها النسخ الاحتياطية ولا تُخدم كملفات عامة
+CREATE TABLE IF NOT EXISTS customer_documents (
+  id              INTEGER PRIMARY KEY,
+  application_id  INTEGER NOT NULL REFERENCES customer_applications(id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL,                     -- doc_id_front | doc_id_back | doc_photo | doc_commercial_reg | other
+  label           TEXT,
+  filename        TEXT,
+  mime            TEXT NOT NULL,
+  size            INTEGER NOT NULL,
+  sha256          TEXT NOT NULL,
+  content         BLOB NOT NULL,
+  uploaded_by     INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_customer_docs ON customer_documents(application_id);
+
+-- سجل حالة كل طلب (من غيّر ماذا ومتى)
+CREATE TABLE IF NOT EXISTS customer_events (
+  id              INTEGER PRIMARY KEY,
+  application_id  INTEGER NOT NULL REFERENCES customer_applications(id) ON DELETE CASCADE,
+  admin_id        INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  action          TEXT NOT NULL,
+  from_status     TEXT,
+  to_status       TEXT,
+  note            TEXT,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_customer_events ON customer_events(application_id, id);

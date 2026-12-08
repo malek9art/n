@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const { openDatabase } = require('./db');
 const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
+const { createAccountsRouter } = require('./routes/accounts');
 
 function createApp(config, db = openDatabase(config.dbFile)) {
   const app = express();
@@ -43,10 +44,14 @@ function createApp(config, db = openDatabase(config.dbFile)) {
   };
   const noStore = (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); };
 
-  app.use('/api', noStore, jsonOnly, express.json({ limit: '3mb' }));
+  app.use('/api', noStore, jsonOnly);
+  // نموذج فتح الحساب يحمل صور المستندات (حتى 4 ملفات × 6 ميجابايت بترميز base64)
+  app.use(['/api/accounts/submit', '/api/admin/customers'], express.json({ limit: '36mb' }));
+  app.use('/api', express.json({ limit: '3mb' }));
   app.get('/api/health', (req, res) => res.json({ ok: true, demo: !!config.demo }));
   app.use('/api/employee', createEmployeeRouter({ db, config }));
   app.use('/api/admin', createAdminRouter({ db, config }));
+  app.use('/api/accounts', createAccountsRouter({ db, config }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
 
   // vendor assets served locally (no CDN; nothing leaves the company network)
@@ -59,8 +64,14 @@ function createApp(config, db = openDatabase(config.dbFile)) {
     res.type('application/javascript').setHeader('Cache-Control', 'no-store');
     res.send(`window.APP_CONFIG=${JSON.stringify({ demo: !!config.demo })};`);
   });
-  app.use('/admin', noStore, express.static(path.join(pub, 'admin'), { index: 'index.html' }));
-  app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
+  // الروابط: «/» لوحة التحكم (بكلمة مرور)، «/survey» استبيان الموظفين، «/open-account» نموذج فتح حساب العملاء
+  const page = (file) => (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.sendFile(path.join(pub, file)); };
+  app.get('/', page('admin/index.html'));
+  app.get(['/survey', '/survey/'], page('survey.html'));
+  app.get(['/open-account', '/open-account/'], page('open-account.html'));
+  app.get(['/admin', '/admin/', '/admin/index.html'], (req, res) => res.redirect(301, '/'));
+  app.use('/admin', noStore, express.static(path.join(pub, 'admin'), { index: false }));
+  app.use(express.static(pub, { index: false, maxAge: '1h' }));
 
   app.use((req, res) => res.status(404).sendFile(path.join(pub, '404.html')));
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars

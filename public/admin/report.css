@@ -40,3 +40,6 @@
   .r-grid > *, .r-kpi, .table tr { break-inside: avoid; }
   .r-page-break { break-before: page; }
 }
+.r-doc { margin: 12px 0; break-inside: avoid; text-align: center; }
+.r-doc img { max-width: 100%; max-height: 420px; border: 1px solid #ddd; border-radius: 8px; }
+.r-doc figcaption { font-size: 12px; color: #555; margin-top: 4px; }

@@ -37,6 +37,7 @@ const DEFAULT_GLOBAL_SETTINGS = {
   ai_external_consent_by: '',
   ai_external_consent_at: '',
   company_name: 'أبو حذيفة للصرافة والتحويلات',
+  accounts_form_open: '1',       // استقبال طلبات فتح الحساب عبر الرابط العام
 };
 const DEFAULT_SURVEY_SETTINGS = {
   verification_mode: 'code',     // code = الرقم الوظيفي + رمز الدخول | number = الرقم الوظيفي فقط

@@ -129,12 +129,41 @@
     finish();
   }
 
+  function customerReport(d) {
+    var ST = { new: 'جديد', under_review: 'قيد المراجعة', approved: 'مقبول', rejected: 'مرفوض', archived: 'مؤرشف' };
+    document.title = 'طلب فتح حساب — ' + d.full_name;
+    clear(root);
+    root.appendChild(cover('طلب فتح حساب', d.full_name + ' · ' + d.reference,
+      ['الحالة: ' + (ST[d.status] || d.status) + (d.account_number ? ' · رقم الحساب ' + d.account_number : ''), 'تاريخ الطلب: ' + fmtDate(d.created_at, true), 'تاريخ الطباعة: ' + fmtDate(new Date().toISOString(), true)]));
+    if (d.is_pep) root.appendChild(el('div', { class: 'alert alert-warning' }, el('span', { text: 'العميل شخص معرّض سياسياً (PEP) حسب إفادته.' })));
+    d.sections.forEach(function (s) {
+      root.appendChild(el('h2', { text: s.title }));
+      s.fields.forEach(function (f) { root.appendChild(el('div', { class: 'r-qa' }, [el('div', { class: 'q', text: f.label }), el('div', { class: 'a', text: f.value })])); });
+    });
+    var imgs = d.documents.filter(function (x) { return /^image\//.test(x.mime); });
+    if (d.documents.length) {
+      root.appendChild(el('h2', { text: 'المستندات' }));
+      root.appendChild(table(['المستند', 'النوع', 'الحجم'], d.documents.map(function (x) { return [x.label || x.kind, x.mime === 'application/pdf' ? 'PDF' : 'صورة', Math.max(1, Math.round(x.size / 1024)) + ' KB']; })));
+      imgs.forEach(function (x) {
+        root.appendChild(el('figure', { class: 'r-doc' }, [el('img', { src: '/api/admin/customers/' + d.id + '/documents/' + x.id, alt: x.label || '' }), el('figcaption', { text: x.label || x.kind })]));
+      });
+    }
+    if (d.events.length) {
+      root.appendChild(el('h2', { text: 'سجل الإجراءات' }));
+      root.appendChild(table(['التاريخ', 'الإجراء', 'بواسطة', 'ملاحظة'], d.events.map(function (e) {
+        return [fmtDate(e.created_at, true), e.action === 'status_changed' ? ('تغيير الحالة إلى ' + e.to_label) : e.action === 'submitted' ? 'استلام الطلب' : e.action, e.admin_name || '—', e.note || '—'];
+      })));
+    }
+    finish();
+  }
+
   function finish() {
     root.appendChild(el('p', { class: 'r-confidential', text: 'وثيقة داخلية سرية — يُمنع تداولها خارج الإدارة المخوّلة. اطلاعك على هذا التقرير مسجَّل في سجل العمليات.' }));
     if (qs.get('print') === '1') setTimeout(function () { window.print(); }, 600);
   }
 
-  if (qs.get('response')) UI.api('/api/admin/responses/' + encodeURIComponent(qs.get('response'))).then(responseReport).catch(fail);
+  if (qs.get('customer')) UI.api('/api/admin/customers/' + encodeURIComponent(qs.get('customer'))).then(customerReport).catch(fail);
+  else if (qs.get('response')) UI.api('/api/admin/responses/' + encodeURIComponent(qs.get('response'))).then(responseReport).catch(fail);
   else if (qs.get('survey')) UI.api('/api/admin/surveys/' + encodeURIComponent(qs.get('survey')) + '/report').then(surveyReport).catch(fail);
   else fail(new Error('لم يُحدد الاستبيان.'));
 })();

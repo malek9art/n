@@ -17,17 +17,19 @@ const llm = require('../lib/llm');
 const { buildWorkbook } = require('../lib/exportXlsx');
 const { createBackup, listBackups } = require('../lib/backup');
 const { isMeaningful } = require('../lib/textThemes');
+const customers = require('../lib/customers');
+const QRCode = require('qrcode');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
 const PERMISSIONS = {
   owner: ['*'],
-  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs'],
+  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers'],
   analyst: ['view_analytics', 'view_responses', 'insights'],
 };
 const can = (role, perm) => !!PERMISSIONS[role] && (PERMISSIONS[role].includes('*') || PERMISSIONS[role].includes(perm));
 const permsOf = (role) => (PERMISSIONS[role].includes('*')
-  ? ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external', 'view_logs', 'manage_admins', 'manage_settings', 'backup']
+  ? ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external', 'view_logs', 'manage_admins', 'manage_settings', 'backup', 'view_customers', 'manage_customers', 'delete_customers']
   : PERMISSIONS[role]);
 
 // ───────────── input helpers ─────────────
@@ -755,6 +757,112 @@ function createAdminRouter({ db, config }) {
     const r = createBackup(db, config.backupDir, { label: 'manual' });
     audit(db, req, 'backup_created', { entityType: 'backup', details: { file: require('node:path').basename(r.file), size: r.size } });
     res.status(201).json({ name: require('node:path').basename(r.file), size: r.size });
+  }));
+
+  // ───────────── customers: account applications & archive ─────────────
+  const cid = (v) => int(v, { name: 'رقم السجل', min: 1, required: true });
+  const custErr = (fn) => wrap((req, res, next) => {
+    try { return fn(req, res, next); } catch (e) {
+      if (e instanceof customers.CustomerError) throw new HttpError(e.status === 422 ? 400 : e.status, e.message, e.fields ? { fields: e.fields } : undefined);
+      throw e;
+    }
+  });
+
+  router.get('/customers', need('view_customers'), wrap((req, res) => {
+    const q = req.query;
+    const f = { q: q.q ? String(q.q) : '', status: q.status ? String(q.status) : '', account_type: q.account_type ? String(q.account_type) : '',
+      branch: q.branch ? int(q.branch, { min: 1 }) : null, from: q.from ? isoOrNull(q.from, 'التاريخ') : null, to: q.to ? String(q.to).slice(0, 10) : null,
+      page: q.page, page_size: q.page_size };
+    if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
+    if (f.to && Number.isNaN(Date.parse(f.to))) throw bad('التاريخ غير صالح');
+    res.json({ ...customers.listApplications(db, f), stats: customers.stats(db), form_open: getSettings(db, 0).accounts_form_open === '1', branches: customers.listBranches(db) });
+  }));
+
+  router.get('/customers/export.xlsx', need('view_customers'), need('export'), wrap(async (req, res) => {
+    const f = { q: req.query.q ? String(req.query.q) : '', status: req.query.status ? String(req.query.status) : '', account_type: req.query.account_type ? String(req.query.account_type) : '' };
+    if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
+    const { buffer, count } = await customers.buildCustomersWorkbook(db, f);
+    audit(db, req, 'customers_exported', { entityType: 'customer', details: { count, status: f.status || 'all' } });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="customers-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+    res.send(Buffer.from(buffer));
+  }));
+
+  router.post('/customers/form-status', need('manage_customers'), wrap((req, res) => {
+    const open = bool(req.body?.open);
+    setSetting(db, 0, 'accounts_form_open', open ? '1' : '0');
+    audit(db, req, open ? 'accounts_form_opened' : 'accounts_form_closed', { entityType: 'settings' });
+    res.json({ form_open: open });
+  }));
+
+  router.post('/customers', need('manage_customers'), custErr((req, res) => {
+    const b = req.body || {};
+    if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw bad('صيغة الطلب غير صحيحة');
+    const r = customers.createApplication(db, { data: b.data, documents: b.documents, source: 'staff', ip: req.ip, adminId: req.admin.id });
+    audit(db, req, 'customer_created', { entityType: 'customer', entityId: r.id, details: { reference: r.reference } });
+    res.status(201).json(r);
+  }));
+
+  router.get('/customers/:cid', need('view_customers'), wrap((req, res) => {
+    const d = customers.getApplication(db, cid(req.params.cid));
+    if (!d) throw new HttpError(404, 'السجل غير موجود');
+    audit(db, req, 'customer_viewed', { entityType: 'customer', entityId: d.id, details: { reference: d.reference } });
+    res.json({ ...d, can_manage: can(req.admin.role, 'manage_customers'), can_delete: can(req.admin.role, 'delete_customers') });
+  }));
+
+  router.patch('/customers/:cid', need('manage_customers'), custErr((req, res) => {
+    const b = req.body || {};
+    const id = cid(req.params.cid);
+    const r = customers.updateStatus(db, id, { status: String(b.status || ''), account_number: b.account_number, note: b.note }, req.admin.id);
+    audit(db, req, 'customer_status_changed', { entityType: 'customer', entityId: id, details: r });
+    res.json({ ok: true, ...r });
+  }));
+
+  router.delete('/customers/:cid', need('delete_customers'), wrap((req, res) => {
+    const id = cid(req.params.cid);
+    const a = db.prepare('SELECT reference, full_name FROM customer_applications WHERE id = ?').get(id);
+    if (!a) throw new HttpError(404, 'السجل غير موجود');
+    db.prepare('DELETE FROM customer_applications WHERE id = ?').run(id);
+    audit(db, req, 'customer_deleted', { entityType: 'customer', entityId: id, details: { reference: a.reference } });
+    res.json({ ok: true });
+  }));
+
+  router.post('/customers/:cid/documents', need('manage_customers'), custErr((req, res) => {
+    const id = cid(req.params.cid);
+    if (!db.prepare('SELECT 1 FROM customer_applications WHERE id = ?').get(id)) throw new HttpError(404, 'السجل غير موجود');
+    const kinds = Object.keys(customers.FILE_LABEL).concat('other');
+    const kind = oneOf(String(req.body?.kind || 'other'), kinds, 'نوع المستند');
+    const label = str(req.body?.label, { max: 120, name: 'وصف المستند' }) || customers.FILE_LABEL[kind] || 'مستند إضافي';
+    const decoded = customers.decodeDocument(req.body?.document, 'document');
+    const docId = tx(db, () => {
+      const d = customers.insertDocument(db, id, kind, label, decoded, req.admin.id);
+      customers.addEvent(db, id, 'document_added', { adminId: req.admin.id, note: label });
+      db.prepare('UPDATE customer_applications SET updated_at = ? WHERE id = ?').run(now(), id);
+      return d;
+    });
+    audit(db, req, 'customer_document_added', { entityType: 'customer', entityId: id, details: { document: docId, label } });
+    res.status(201).json({ id: docId });
+  }));
+
+  router.get('/customers/:cid/documents/:did', need('view_customers'), wrap((req, res) => {
+    const id = cid(req.params.cid);
+    const d = db.prepare('SELECT * FROM customer_documents WHERE id = ? AND application_id = ?').get(int(req.params.did, { min: 1, required: true }), id);
+    if (!d) throw new HttpError(404, 'المستند غير موجود');
+    audit(db, req, 'customer_document_viewed', { entityType: 'customer', entityId: id, details: { document: d.id } });
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }[d.mime];
+    res.setHeader('Content-Type', d.mime);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${d.kind}-${id}.${ext}"`);
+    res.send(Buffer.from(d.content));
+  }));
+
+  // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
+  router.get('/qr.svg', wrap(async (req, res) => {
+    const text = str(req.query.text, { max: 500, required: true, name: 'النص' });
+    if (!/^https?:\/\//.test(text)) throw bad('رابط غير صالح');
+    const svg = await QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#082D59', light: '#FFFFFF' }, errorCorrectionLevel: 'M' });
+    res.type('image/svg+xml').send(svg);
   }));
 
   // errors

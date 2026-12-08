@@ -9,6 +9,46 @@ const { startServer, buildAnswers } = require('./helpers');
 
 const SHOTS = process.env.UI_SHOTS_DIR || null;
 
+/** صورة PNG صالحة صغيرة (لون واحد) لاختبار رفع وثيقة الهوية. */
+function makePng(w = 120, h = 80) {
+  const zlib = require('node:zlib');
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = 7; raw[o + 1] = 155; raw[o + 2] = 181; }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** يملأ نموذج فتح الحساب كما يفعل العميل. */
+async function fillAccountForm(p, tag) {
+  const pick = (key, i) => p.click('label[for="f_' + key + '_' + i + '"]');
+  await pick('account_type', 0);
+  if (await p.isVisible('#f_branch_id')) await p.selectOption('#f_branch_id', { index: 1 });
+  await pick('currencies', 0); await pick('currencies', 2);
+  await pick('purposes', 0);
+  await p.selectOption('#f_expected_volume', 'lt1k');
+  await p.fill('#f_full_name', 'سالم أحمد علي ' + tag);
+  await pick('gender', 0);
+  await p.fill('#f_birth_date', '1990-05-01');
+  await p.selectOption('#f_nationality', 'YE');
+  await p.fill('#f_occupation', 'تاجر');
+  await p.selectOption('#f_source_of_funds', 'business');
+  await p.selectOption('#f_id_type', 'national_id');
+  await p.fill('#f_id_number', '0112233' + (tag === 'desktop' ? '44' : '55'));
+  await p.fill('#f_id_issue_date', '2022-01-10');
+  await p.fill('#f_id_expiry_date', '2031-01-10');
+  await p.setInputFiles('#f_doc_id_front', { name: 'id-front.png', mimeType: 'image/png', buffer: makePng() });
+  await p.waitForSelector('[data-key="doc_id_front"] img.thumb');
+  await p.fill('#f_phone', '٧٧٧١٢٣٤٥' + (tag === 'desktop' ? '٦' : '٧'));
+  await p.fill('#f_city', 'صنعاء');
+  await pick('acts_for_self', 0);
+  await pick('is_pep', 0);
+  await p.click('.consent span');
+  assert.equal(await p.isChecked('#f_consent'), true);
+}
+
 (async () => {
   const srv = await startServer();
   const browser = await chromium.launch();
@@ -33,7 +73,7 @@ const SHOTS = process.env.UI_SHOTS_DIR || null;
       watch(p, label);
 
       log(`${label}: صفحة البداية`);
-      await p.goto(srv.base + '/');
+      await p.goto(srv.base + '/survey');
       await p.waitForSelector('.hero');
       assert.equal(await p.getAttribute('html', 'dir'), 'rtl');
       await shot(p, `${label}-landing`);
@@ -99,8 +139,28 @@ const SHOTS = process.env.UI_SHOTS_DIR || null;
       assert.equal(stored, 1, 'الإجابة محفوظة في قاعدة البيانات');
       assert.equal(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hs_draft_')).length), 0, 'المسودة حُذفت بعد الإرسال');
 
+
+      log(label + ': نموذج فتح الحساب');
+      await p.goto(srv.base + '/open-account');
+      await p.waitForSelector('.af-section');
+      await shot(p, label + '-account-form');
+      await p.click('.af-submit button');
+      await p.waitForSelector('.af-field.has-error');
+      assert.ok((await p.$$('.af-field.has-error')).length >= 5, 'أخطاء الحقول الإلزامية ظاهرة');
+      await fillAccountForm(p, label);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'النموذج بلا تمرير أفقي');
+      await p.click('.af-submit button');
+      await p.waitForSelector('.ref-big');
+      const ref = (await p.textContent('.ref-big')).trim();
+      assert.match(ref, /^AC-\d{4}-\d{5}$/);
+      await shot(p, label + '-account-done');
+      const app = srv.db.prepare('SELECT a.phone, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs FROM customer_applications a WHERE reference = ?').get(ref);
+      assert.equal(app.status, 'new');
+      assert.equal(app.docs, 1, 'صورة الهوية محفوظة');
+      assert.match(app.phone, /^7771234/, 'الأرقام العربية حُوّلت');
+
       log(`${label}: لوحة التحكم`);
-      await p.goto(srv.base + '/admin/');
+      await p.goto(srv.base + '/');
       await p.waitForSelector('#username');
       await p.fill('#username', 'owner');
       await p.fill('#password', 'Demo-Pass-2026');
@@ -126,16 +186,37 @@ const SHOTS = process.env.UI_SHOTS_DIR || null;
         await p.waitForSelector('.drawer .qa');
         await p.keyboard.press('Escape');
 
-        for (const r of ['analytics', 'nominations', 'food', 'challenges', 'insights', 'manage', 'employees', 'admins', 'logs', 'settings']) {
+        for (const r of ['analytics', 'nominations', 'food', 'challenges', 'insights', 'manage', 'employees', 'admins', 'logs', 'settings', 'customers', 'links']) {
           log('desktop: صفحة ' + r);
-          await p.goto(srv.base + '/admin/#/' + r);
+          await p.goto(srv.base + '/#/' + r);
           await p.waitForFunction(() => !document.querySelector('#page > .empty .spinner'));
           await p.waitForTimeout(300);
           assert.equal(await p.$('#page .alert-danger'), null, 'لا أخطاء في صفحة ' + r);
         }
 
+
+        log('desktop: سجلات العملاء والمراجعة');
+        await p.goto(srv.base + '/#/customers');
+        await p.waitForSelector('#page tbody tr');
+        await shot(p, 'desktop-admin-customers');
+        await p.click('#page tbody tr:has-text("desktop")');
+        await p.waitForSelector('.drawer .doc img');
+        await p.selectOption('.review-box select', 'approved');
+        await p.fill('.review-box input', '100200300');
+        await p.click('.review-box .btn-primary');
+        await p.waitForSelector('.drawer .drawer-head .badge-success');
+        await shot(p, 'desktop-admin-customer-drawer');
+        await p.keyboard.press('Escape');
+        assert.equal(srv.db.prepare("SELECT status FROM customer_applications WHERE account_number = '100200300'").get().status, 'approved');
+
+        log('desktop: روابط المشاركة');
+        await p.goto(srv.base + '/#/links');
+        await p.waitForSelector('.link-card img.qr');
+        assert.equal(await p.$$eval('.link-card', (e) => e.length), 3);
+        await shot(p, 'desktop-admin-links');
+
         log('desktop: الوضع الداكن');
-        await p.goto(srv.base + '/admin/#/overview');
+        await p.goto(srv.base + '/#/overview');
         await p.waitForSelector('.kpis');
         await p.click('[aria-label="تبديل الوضع الداكن"]');
         assert.equal(await p.getAttribute('html', 'data-theme'), 'dark');

@@ -13,8 +13,9 @@ const surveys = db.prepare('SELECT COUNT(*) c FROM surveys').get().c;
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  نظام استبيان الموظفين يعمل${config.demo ? ' (وضع البيانات التجريبية)' : ''}`);
-  console.log(`  ▸ بوابة الموظفين:   http://localhost:${config.port}/`);
-  console.log(`  ▸ لوحة التحكم:      http://localhost:${config.port}/admin`);
+  console.log(`  ▸ لوحة التحكم (الرابط الأساسي): http://localhost:${config.port}/`);
+  console.log(`  ▸ استبيان الموظفين:            http://localhost:${config.port}/survey`);
+  console.log(`  ▸ نموذج فتح حساب العملاء:       http://localhost:${config.port}/open-account`);
   console.log(`  ▸ قاعدة البيانات:   ${config.dbFile}`);
   if (!admins) console.log('\n  ⚠ لا يوجد حساب مدير بعد. أنشئه بالأمر:  npm run create-admin');
   if (!surveys) console.log('  ⚠ لا يوجد استبيان بعد. أنشئ الاستبيان الافتراضي بالأمر:  npm run init-survey');
