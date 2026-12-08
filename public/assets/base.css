@@ -194,3 +194,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* الشعار الرسمي كحلي: يوضع على خلفية بيضاء فوق الأسطح الداكنة */
+.login-art .brand img, [data-theme="dark"] img[src$="/logo.png"] { background: #fff; border-radius: 12px; padding: 3px; box-sizing: border-box; }

@@ -81,7 +81,7 @@
     var pass = el('input', { class: 'input', id: 'password', type: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
     var btn = el('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, 'تسجيل الدخول');
     var form = el('form', { class: 'login-form', novalidate: true }, [
-      el('img', { src: '/assets/logo.svg', alt: '', width: 52, height: 52, style: 'border-radius:14px' }),
+      el('img', { src: '/assets/logo.png', alt: 'شعار أبو حذيفة للصرافة والتحويلات', width: 72, height: 72 }),
       el('div', null, [el('h2', { text: 'لوحة تحكم الإدارة' }), el('p', { class: 'muted', text: 'الدخول مخصص للمخوّلين فقط. كل العمليات تُسجّل.' })]),
       err,
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'username', text: 'اسم المستخدم' }), user]),
@@ -100,7 +100,7 @@
     app.appendChild(el('div', { class: 'login-page' }, [
       el('div', { class: 'login-form-wrap' }, form),
       el('div', { class: 'login-art' }, [
-        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo.svg', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;opacity:.7;letter-spacing:.06em' })])]),
+        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;opacity:.7;letter-spacing:.06em' })])]),
         el('div', null, [
           el('h1', { text: 'استمع إلى فريقك، وقرّر بناءً على بيانات حقيقية.' }),
           el('p', { text: 'تحليلات رضا الموظفين، والتحديات، والتغذية، والترشيحات الإيجابية، وتوصيات عملية مدعومة بالأدلة.' }),
@@ -150,7 +150,7 @@
   function renderShell() {
     clear(app);
     var nav = el('nav', { class: 'sidebar', 'aria-label': 'التنقل الرئيسي' }, [
-      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo.svg', alt: '', width: 38, height: 38 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), el('span', { text: 'استبيان رضا الموظفين' })])]),
+      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), el('span', { text: 'استبيان رضا الموظفين' })])]),
     ]);
     NAV.forEach(function (n) {
       if (n.group) { nav.appendChild(el('div', { class: 'nav-group', text: n.group })); return; }

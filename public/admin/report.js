@@ -12,7 +12,7 @@
 
   function cover(title, sub, meta) {
     return el('header', { class: 'r-cover' }, [
-      el('img', { src: '/assets/logo.svg', alt: '', width: 54, height: 54 }),
+      el('img', { src: '/assets/logo.png', alt: '', width: 72, height: 72 }),
       el('div', null, [el('h1', { text: title }), el('p', { text: sub })]),
       el('div', { class: 'meta' }, meta.map(function (m) { return el('div', { text: m }); })),
     ]);
