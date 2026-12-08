@@ -50,12 +50,12 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     const r = await submit(validData());
     assert.equal(r.status, 201, r.text);
     assert.match(r.body.reference, /^AC-\d{4}-00001$/);
-    const row = srv.db.prepare('SELECT * FROM customer_applications WHERE reference = ?').get(r.body.reference);
+    const row = (await srv.db.prepare('SELECT * FROM customer_applications WHERE reference = ?').get(r.body.reference));
     firstId = row.id;
     assert.equal(row.status, 'new');
     assert.equal(row.phone, '777444555', 'تحويل الأرقام العربية');
     assert.equal(row.source, 'online');
-    const doc = srv.db.prepare('SELECT mime, size FROM customer_documents WHERE application_id = ?').get(row.id);
+    const doc = (await srv.db.prepare('SELECT mime, size FROM customer_documents WHERE application_id = ?').get(row.id));
     assert.equal(doc.mime, 'image/png');
   });
 
@@ -66,13 +66,13 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     const bad = await submit(validData(), { doc_id_front: { name: 'x.png', data: EXE } });
     assert.equal(bad.status, 422);
     assert.ok(bad.body.fields.doc_id_front, 'نوع الملف يُفحص بالمحتوى');
-    assert.equal(srv.db.prepare('SELECT COUNT(*) c FROM customer_applications').get().c, 1);
+    assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM customer_applications').get()).c, 1);
   });
 
   await t.test('حقل المصيدة: يبدو ناجحاً ولا يُحفظ', async () => {
     const r = await submit(validData(), undefined, { website: 'spam.example' });
     assert.equal(r.status, 201);
-    assert.equal(srv.db.prepare('SELECT COUNT(*) c FROM customer_applications').get().c, 1);
+    assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM customer_applications').get()).c, 1);
   });
 
   await t.test('طلب تجاري بملف PDF وشخص معرّض سياسياً', async () => {
@@ -109,7 +109,7 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/png');
     assert.match(res.headers.get('content-security-policy'), /sandbox/);
-    const acts = srv.db.prepare("SELECT action FROM admin_activity_logs WHERE action LIKE 'customer_%'").all().map((r) => r.action);
+    const acts = (await srv.db.prepare("SELECT action FROM admin_activity_logs WHERE action LIKE 'customer_%'").all()).map((r) => r.action);
     assert.ok(acts.includes('customer_viewed'));
     assert.ok(acts.includes('customer_document_viewed'));
   });
@@ -135,7 +135,7 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     assert.equal(up.status, 201, up.text);
     const staff = await manager.post('/api/admin/customers', { data: { branch_id: branch, ...validData({ id_number: '7788990011', phone: '711000111' }) }, documents: { doc_id_front: { name: 'id.png', data: PNG } } });
     assert.equal(staff.status, 201, staff.text);
-    assert.equal(srv.db.prepare('SELECT source FROM customer_applications WHERE reference = ?').get(staff.body.reference).source, 'staff');
+    assert.equal((await srv.db.prepare('SELECT source FROM customer_applications WHERE reference = ?').get(staff.body.reference)).source, 'staff');
   });
 
   await t.test('CSRF مطلوب لعمليات التعديل', async () => {
@@ -157,7 +157,7 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
   await t.test('الحذف للمالك فقط ويحذف المستندات', async () => {
     assert.equal((await manager.del('/api/admin/customers/' + firstId)).status, 403);
     assert.equal((await owner.del('/api/admin/customers/' + firstId)).status, 200);
-    assert.equal(srv.db.prepare('SELECT COUNT(*) c FROM customer_documents WHERE application_id = ?').get(firstId).c, 0);
+    assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM customer_documents WHERE application_id = ?').get(firstId)).c, 0);
   });
 
   await t.test('إيقاف النموذج العام', async () => {

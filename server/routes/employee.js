@@ -13,8 +13,8 @@ const {
 const COOKIE = 'hs_emp';
 
 /** The survey employees currently see: the most recent survey whose status is "open". */
-function currentSurvey(db) {
-  return db.prepare("SELECT * FROM surveys WHERE status = 'open' ORDER BY id DESC LIMIT 1").get() || null;
+async function currentSurvey(db) {
+  return (await db.prepare("SELECT * FROM surveys WHERE status = 'open' ORDER BY id DESC LIMIT 1").get()) || null;
 }
 
 function availability(survey) {
@@ -72,7 +72,7 @@ function createEmployeeRouter({ db, config }) {
     return verifyToken(token, config.secret);
   }
 
-  function requireEmployee(req, res, next) {
+  async function requireEmployee(req, res, next) {
     const s = session(req);
     if (!s) return res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً.' });
     if (req.method !== 'GET') {
@@ -80,20 +80,20 @@ function createEmployeeRouter({ db, config }) {
       const a = Buffer.from(header); const b = Buffer.from(s.csrf);
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).json({ error: 'طلب غير صالح (CSRF).' });
     }
-    const employee = db.prepare(`SELECT e.*, d.name AS department_name FROM employees e
-                                 LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ? AND e.is_active = 1`).get(s.eid);
-    const survey = db.prepare('SELECT * FROM surveys WHERE id = ?').get(s.sid);
+    const employee = (await db.prepare(`SELECT e.*, d.name AS department_name FROM employees e
+                                 LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ? AND e.is_active = 1`).get(s.eid));
+    const survey = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(s.sid));
     if (!employee || !survey) return res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً.' });
     req.emp = { session: s, employee, survey };
     next();
   }
 
-  router.get('/survey', (req, res) => {
-    const survey = currentSurvey(db);
+  router.get('/survey', async (req, res) => {
+    const survey = (await currentSurvey(db));
     const avail = availability(survey);
     if (!survey) return res.json({ available: false, ...avail });
-    const settings = getSettings(db, survey.id);
-    const sections = loadStructure(db, survey.id);
+    const settings = (await getSettings(db, survey.id));
+    const sections = (await loadStructure(db, survey.id));
     res.json({
       available: avail.state === 'open', ...avail,
       survey: {
@@ -109,10 +109,10 @@ function createEmployeeRouter({ db, config }) {
     });
   });
 
-  router.post('/verify', (req, res) => {
+  router.post('/verify', async (req, res) => {
     const ipCheck = limitIp(`ip:${req.ip}`);
     if (!ipCheck.allowed) return res.status(429).json({ error: `محاولات كثيرة. حاول بعد ${Math.ceil(ipCheck.retryAfter / 60)} دقيقة.` });
-    const survey = currentSurvey(db);
+    const survey = (await currentSurvey(db));
     const avail = availability(survey);
     if (avail.state !== 'open') return res.status(403).json({ error: avail.message });
     const number = String(req.body?.employee_number || '').trim();
@@ -121,10 +121,10 @@ function createEmployeeRouter({ db, config }) {
     const numCheck = limitNumber(`num:${number.toLowerCase()}`);
     if (!numCheck.allowed) return res.status(429).json({ error: `محاولات كثيرة لهذا الرقم. حاول بعد ${Math.ceil(numCheck.retryAfter / 60)} دقيقة.` });
 
-    const settings = getSettings(db, survey.id);
-    const employee = db.prepare(`SELECT e.*, d.name AS department_name FROM employees e
+    const settings = (await getSettings(db, survey.id));
+    const employee = (await db.prepare(`SELECT e.*, d.name AS department_name FROM employees e
                                  LEFT JOIN departments d ON d.id = e.department_id
-                                 WHERE e.employee_number = ? COLLATE NOCASE AND e.is_active = 1`).get(number);
+                                 WHERE e.employee_number = ? COLLATE NOCASE AND e.is_active = 1`).get(number));
     let ok = !!employee;
     if (settings.verification_mode !== 'number') {
       const given = hashAccessCode(code, config.secret);
@@ -132,7 +132,7 @@ function createEmployeeRouter({ db, config }) {
     }
     if (!ok) return res.status(401).json({ error: 'بيانات الدخول غير صحيحة. تأكد من الرقم الوظيفي ورمز الدخول.' });
 
-    const already = !!db.prepare('SELECT 1 FROM survey_participations WHERE survey_id = ? AND employee_id = ?').get(survey.id, employee.id);
+    const already = !!(await db.prepare('SELECT 1 FROM survey_participations WHERE survey_id = ? AND employee_id = ?').get(survey.id, employee.id));
     const csrf = randomToken(18);
     const maxAge = config.employeeSessionMinutes * 60;
     const token = signToken({ eid: employee.id, sid: survey.id, csrf, exp: Date.now() + maxAge * 1000 }, config.secret);
@@ -152,21 +152,21 @@ function createEmployeeRouter({ db, config }) {
     res.json({ ok: true });
   });
 
-  router.get('/form', requireEmployee, (req, res) => {
+  router.get('/form', requireEmployee, async (req, res) => {
     const { employee, survey, session: s } = req.emp;
     const avail = availability(survey);
     if (survey.status !== 'open' || avail.state !== 'open') return res.status(403).json({ error: 'الاستبيان غير متاح حالياً.' });
-    const already = !!db.prepare('SELECT 1 FROM survey_participations WHERE survey_id = ? AND employee_id = ?').get(survey.id, employee.id);
-    const colleagues = db.prepare(`SELECT e.id, e.full_name, d.name AS department FROM employees e
+    const already = !!(await db.prepare('SELECT 1 FROM survey_participations WHERE survey_id = ? AND employee_id = ?').get(survey.id, employee.id));
+    const colleagues = (await db.prepare(`SELECT e.id, e.full_name, d.name AS department FROM employees e
                                    LEFT JOIN departments d ON d.id = e.department_id
-                                   WHERE e.is_active = 1 AND e.id != ? ORDER BY d.name, e.full_name`).all(employee.id);
-    const departments = db.prepare('SELECT id, name, kind FROM departments WHERE is_active = 1 ORDER BY kind, name').all();
+                                   WHERE e.is_active = 1 AND e.id != ? ORDER BY d.name, e.full_name`).all(employee.id));
+    const departments = (await db.prepare('SELECT id, name, kind FROM departments WHERE is_active = 1 ORDER BY kind, name').all());
     res.json({
       csrf: s.csrf,
       already_submitted: already,
       survey: { id: survey.id, title: survey.title, identity_mode: survey.identity_mode },
       employee: { full_name: employee.full_name, employee_number: employee.employee_number, job_title: employee.job_title, department_id: employee.department_id },
-      sections: publicStructure(loadStructure(db, survey.id)),
+      sections: publicStructure((await loadStructure(db, survey.id))),
       scales: SCALES,
       colleagues,
       departments,
@@ -174,14 +174,14 @@ function createEmployeeRouter({ db, config }) {
     });
   });
 
-  router.post('/submit', requireEmployee, (req, res) => {
+  router.post('/submit', requireEmployee, async (req, res) => {
     const { employee, survey } = req.emp;
     if (survey.status !== 'open' || availability(survey).state !== 'open') return res.status(403).json({ error: 'الاستبيان مغلق، لا يمكن الإرسال.' });
     const raw = req.body?.answers;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return res.status(400).json({ error: 'صيغة الإجابات غير صحيحة.' });
 
     try {
-      const { publicId } = saveSubmission(db, survey, employee, raw);
+      const { publicId } = (await saveSubmission(db, survey, employee, raw));
       res.setHeader('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure }));
       res.status(201).json({ ok: true, reference: publicId.slice(0, 6).toUpperCase() });
     } catch (err) {

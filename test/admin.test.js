@@ -14,14 +14,14 @@ test('لوحة التحكم والتحليلات', async (t) => {
   const owner = await adminLogin(srv.base, 'owner');
   const manager = await adminLogin(srv.base, 'manager');
   const analyst = await adminLogin(srv.base, 'analyst');
-  const sid = db.prepare("SELECT id FROM surveys WHERE status = 'open'").get().id;
+  const sid = (await db.prepare("SELECT id FROM surveys WHERE status = 'open'").get()).id;
 
   await t.test('تسجيل دخول خاطئ يُرفض، وكلمات المرور غير مخزنة كنص صريح', async () => {
     const r = await client(srv.base).post('/api/admin/login', { username: 'owner', password: 'wrong-pass-1' });
     assert.equal(r.status, 401);
-    const hashes = db.prepare('SELECT password_hash FROM admin_users').all();
+    const hashes = (await db.prepare('SELECT password_hash FROM admin_users').all());
     for (const h of hashes) { assert.match(h.password_hash, /^scrypt\$/); assert.doesNotMatch(h.password_hash, /Demo-Pass/); }
-    const codes = db.prepare('SELECT access_code_hash FROM employees').all();
+    const codes = (await db.prepare('SELECT access_code_hash FROM employees').all());
     for (const c of codes) assert.doesNotMatch(String(c.access_code_hash), /DEMO/);
   });
 
@@ -42,20 +42,20 @@ test('لوحة التحكم والتحليلات', async (t) => {
 
   const a = (await owner.get(`/api/admin/surveys/${sid}/analytics`)).body;
 
-  await t.test('صحة نسب المشاركة والرضا', () => {
-    const employees = db.prepare('SELECT COUNT(*) c FROM employees WHERE is_active = 1').get().c;
-    const participants = db.prepare('SELECT COUNT(*) c FROM survey_participations WHERE survey_id = ?').get(sid).c;
+  await t.test('صحة نسب المشاركة والرضا', async () => {
+    const employees = (await db.prepare('SELECT COUNT(*) c FROM employees WHERE is_active = 1').get()).c;
+    const participants = (await db.prepare('SELECT COUNT(*) c FROM survey_participations WHERE survey_id = ?').get(sid)).c;
     assert.equal(a.totals.employees, employees);
     assert.equal(a.totals.participants, participants);
     assert.equal(a.totals.participation_rate, round1(participants / employees * 100));
-    const vals = db.prepare("SELECT a.value_number v FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'js_overall' AND r.survey_id = ?").all(sid).map((x) => x.v);
+    const vals = (await db.prepare("SELECT a.value_number v FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'js_overall' AND r.survey_id = ?").all(sid)).map((x) => x.v);
     const d = a.satisfaction_distribution;
     assert.equal(d.distribution.reduce((x, y) => x + y, 0), vals.length);
     for (let i = 1; i <= 5; i++) assert.equal(d.distribution[i - 1], vals.filter((v) => v === i).length);
   });
 
-  await t.test('تحليل خيارات التغذية: العدد والنسبة والمتصدر', () => {
-    const rows = db.prepare("SELECT a.value_text v FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'food_choice' AND r.survey_id = ?").all(sid).map((x) => x.v);
+  await t.test('تحليل خيارات التغذية: العدد والنسبة والمتصدر', async () => {
+    const rows = (await db.prepare("SELECT a.value_text v FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'food_choice' AND r.survey_id = ?").all(sid)).map((x) => x.v);
     const items = a.food.choices.items;
     assert.equal(a.food.choices.n, rows.length);
     for (const it of items) {
@@ -70,9 +70,9 @@ test('لوحة التحكم والتحليلات', async (t) => {
     assert.equal(round1(a.food.decision.want_change_pct + a.food.decision.keep_current_pct), 100);
   });
 
-  await t.test('تحليل الترشيحات: الترتيب والعدد دون كشف المرشِّح', () => {
+  await t.test('تحليل الترشيحات: الترتيب والعدد دون كشف المرشِّح', async () => {
     const nom = a.nominations.find((n) => n.key === 'nominee_cooperative') || a.nominations[0];
-    const rows = db.prepare("SELECT a.value_text v, a.value_number n FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'nominee_cooperative' AND r.survey_id = ?").all(sid);
+    const rows = (await db.prepare("SELECT a.value_text v, a.value_number n FROM response_answers a JOIN survey_questions q ON q.id = a.question_id JOIN survey_responses r ON r.id = a.response_id WHERE q.key = 'nominee_cooperative' AND r.survey_id = ?").all(sid));
     const ids = rows.map((r) => r.n ?? Number(r.v)).filter((x) => Number.isInteger(x) && x > 0);
     for (const r of nom.ranking) assert.equal(r.count, ids.filter((x) => x === r.employee_id).length, r.name);
     for (let i = 1; i < nom.ranking.length; i++) assert.ok(nom.ranking[i - 1].count >= nom.ranking[i].count);
@@ -90,9 +90,9 @@ test('لوحة التحكم والتحليلات', async (t) => {
     const low = (await owner.get(base + '?satisfaction=low&page_size=100')).body;
     assert.equal(low.total, a.satisfaction_distribution.distribution[0] + a.satisfaction_distribution.distribution[1]);
     assert.ok(low.items.every((i) => i.overall <= 2));
-    const dep = db.prepare('SELECT id FROM departments ORDER BY id LIMIT 1').get().id;
+    const dep = (await db.prepare('SELECT id FROM departments ORDER BY id LIMIT 1').get()).id;
     const byDep = (await owner.get(base + '?department=' + dep)).body;
-    assert.equal(byDep.total, db.prepare('SELECT COUNT(*) c FROM survey_responses WHERE survey_id = ? AND department_id = ?').get(sid, dep).c);
+    assert.equal(byDep.total, (await db.prepare('SELECT COUNT(*) c FROM survey_responses WHERE survey_id = ? AND department_id = ?').get(sid, dep)).c);
     const future = (await owner.get(base + '?from=2099-01-01')).body;
     assert.equal(future.total, 0);
     const food = (await owner.get(base + '?qkey=food_choice&qvalue=allowance')).body;
@@ -107,11 +107,11 @@ test('لوحة التحكم والتحليلات', async (t) => {
     const d = (await owner.get('/api/admin/responses/' + list.items[0].id)).body;
     assert.equal(d.sections.length >= 9, true);
     assert.equal(d.employee_number, 'EMP1008');
-    const log = db.prepare("SELECT * FROM admin_activity_logs WHERE action = 'response_viewed' ORDER BY id DESC LIMIT 1").get();
+    const log = (await db.prepare("SELECT * FROM admin_activity_logs WHERE action = 'response_viewed' ORDER BY id DESC LIMIT 1").get());
     assert.equal(Number(log.entity_id), d.id);
     const p = await manager.patch('/api/admin/responses/' + d.id, { review_status: 'follow_up', review_note: 'متابعة' });
     assert.equal(p.status, 200);
-    assert.equal(db.prepare('SELECT review_status FROM survey_responses WHERE id = ?').get(d.id).review_status, 'follow_up');
+    assert.equal((await db.prepare('SELECT review_status FROM survey_responses WHERE id = ?').get(d.id)).review_status, 'follow_up');
   });
 
   await t.test('تصدير Excel صالح ويحتوي الأوراق والبيانات', async () => {
@@ -180,7 +180,7 @@ test('لوحة التحكم والتحليلات', async (t) => {
   await t.test('حماية CSRF على عمليات التعديل', async () => {
     const r = await owner.patch(`/api/admin/surveys/${sid}`, { title: 'x' }, { headers: { 'x-csrf-token': 'forged' } });
     assert.equal(r.status, 403);
-    assert.notEqual(db.prepare('SELECT title FROM surveys WHERE id = ?').get(sid).title, 'x');
+    assert.notEqual((await db.prepare('SELECT title FROM surveys WHERE id = ?').get(sid)).title, 'x');
   });
 
   await t.test('إغلاق الاستبيان يمنع الإرسال، والنسخة الجديدة تحتفظ بالنتائج القديمة', async () => {
@@ -201,7 +201,7 @@ test('لوحة التحكم والتحليلات', async (t) => {
   });
 
   await t.test('إدارة الأسئلة: إضافة وتعديل وحذف على المسودة', async () => {
-    const draft = db.prepare("SELECT id FROM surveys WHERE status = 'draft' ORDER BY id DESC").get().id;
+    const draft = (await db.prepare("SELECT id FROM surveys WHERE status = 'draft' ORDER BY id DESC").get()).id;
     const st = (await owner.get(`/api/admin/surveys/${draft}/structure`)).body;
     const sec = st.sections[1];
     const add = await owner.post(`/api/admin/sections/${sec.id}/questions`, { text: 'سؤال جديد للاختبار', type: 'single', options: [{ label: 'نعم' }, { label: 'لا' }], is_required: true });

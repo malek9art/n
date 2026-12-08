@@ -201,7 +201,7 @@
   function prepareFile(file) {
     var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     if (isPdf) {
-      if (file.size > D.MAX_FILE_BYTES) return Promise.reject(new Error('حجم الملف يتجاوز 6 ميجابايت'));
+      if (file.size > D.MAX_FILE_BYTES) return Promise.reject(new Error('حجم ملف PDF يتجاوز 2.5 ميجابايت. يمكنك رفع صورة بدلاً منه.'));
       return readDataURL(file).then(function (data) { return { name: file.name, mime: 'application/pdf', size: file.size, data: data }; });
     }
     if (!/^image\//.test(file.type)) return Promise.reject(new Error('الأنواع المسموحة: صورة أو PDF'));
@@ -209,11 +209,16 @@
       return new Promise(function (resolve, reject) {
         var img = new Image();
         img.onload = function () {
-          var max = 2000, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
-          var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-          var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
-          var out = c.toDataURL('image/jpeg', 0.85);
-          var size = Math.round((out.length - out.indexOf(',') - 1) * 3 / 4);
+          // نصغّر تدريجياً حتى تصبح الصورة أقل من 900 كيلوبايت تقريباً مع بقاء النص مقروءاً
+          var out, size, tries = [[1800, 0.82], [1600, 0.75], [1400, 0.7], [1200, 0.65]];
+          for (var t = 0; t < tries.length; t++) {
+            var max = tries[t][0], w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+            var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+            var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', tries[t][1]);
+            size = Math.round((out.length - out.indexOf(',') - 1) * 3 / 4);
+            if (size < 900 * 1024) break;
+          }
           if (size > D.MAX_FILE_BYTES) { reject(new Error('الصورة كبيرة جداً حتى بعد التصغير')); return; }
           resolve({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', size: size, data: out, compressed: size < file.size });
         };
@@ -272,8 +277,12 @@
       clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode('يرجى استكمال الحقول المحددة (' + Object.keys(res.errors).length + ').')); err.hidden = false;
       return;
     }
-    var documents = {};
-    D.visibleFileFields(res.data).forEach(function (f) { var d = state.docs[f.key]; if (d) documents[f.key] = { name: d.name, data: d.data }; });
+    var documents = {}, total = 0;
+    D.visibleFileFields(res.data).forEach(function (f) { var d = state.docs[f.key]; if (d) { documents[f.key] = { name: d.name, data: d.data }; total += d.size; } });
+    if (total > D.MAX_TOTAL_BYTES) {
+      clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode('إجمالي حجم المرفقات كبير (' + (total / 1048576).toFixed(1) + ' ميجابايت). الحد 3 ميجابايت؛ استبدل ملفات PDF بصور.')); err.hidden = false;
+      return;
+    }
     var body = { data: res.data, documents: documents, website: document.getElementById('hpField').value };
     UI.setBusy(btn, true, 'جارٍ الإرسال…');
     var req = state.staff

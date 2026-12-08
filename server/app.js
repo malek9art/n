@@ -2,12 +2,12 @@
 const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
-const { openDatabase } = require('./db');
 const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
 const { createAccountsRouter } = require('./routes/accounts');
 
-function createApp(config, db = openDatabase(config.dbFile)) {
+function createApp(config, db) {
+  if (!db) throw new Error("createApp: db required");
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);

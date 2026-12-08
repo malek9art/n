@@ -34,7 +34,7 @@ test('مسار الموظف الكامل', async (t) => {
     assert.equal(r.status, 200);
     form = r.body;
     assert.equal(form.sections.length, 9);
-    const meId = srv.db.prepare("SELECT id FROM employees WHERE employee_number = 'EMP1003'").get().id;
+    const meId = (await srv.db.prepare("SELECT id FROM employees WHERE employee_number = 'EMP1003'").get()).id;
     assert.ok(!form.colleagues.some((c) => c.id === meId), 'لا يستطيع ترشيح نفسه');
     const s = JSON.stringify(form);
     assert.doesNotMatch(s, /review_note|value_text|answers"/, 'لا تظهر أي إجابات مخزنة');
@@ -62,17 +62,17 @@ test('مسار الموظف الكامل', async (t) => {
 
   let savedCookie;
   await t.test('إرسال حقيقي يُحفظ في قاعدة البيانات', async () => {
-    const before = srv.db.prepare('SELECT COUNT(*) c FROM survey_responses').get().c;
+    const before = (await srv.db.prepare('SELECT COUNT(*) c FROM survey_responses').get()).c;
     savedCookie = { ...emp.jar };
     const r = await emp.post('/api/employee/submit', { answers });
     assert.equal(r.status, 201, r.text);
     assert.match(r.body.reference, /^[0-9A-F]{6}$/);
-    assert.equal(srv.db.prepare('SELECT COUNT(*) c FROM survey_responses').get().c, before + 1);
-    const resp = srv.db.prepare("SELECT r.* FROM survey_responses r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number = 'EMP1003'").get();
+    assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM survey_responses').get()).c, before + 1);
+    const resp = (await srv.db.prepare("SELECT r.* FROM survey_responses r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number = 'EMP1003'").get());
     assert.ok(resp);
-    const overall = srv.db.prepare("SELECT a.value_number FROM response_answers a JOIN survey_questions q ON q.id = a.question_id WHERE a.response_id = ? AND q.key = 'js_overall'").get(resp.id);
+    const overall = (await srv.db.prepare("SELECT a.value_number FROM response_answers a JOIN survey_questions q ON q.id = a.question_id WHERE a.response_id = ? AND q.key = 'js_overall'").get(resp.id));
     assert.equal(overall.value_number, 1);
-    const note = srv.db.prepare("SELECT a.value_text FROM response_answers a JOIN survey_questions q ON q.id = a.question_id WHERE a.response_id = ? AND q.key = 'gen_notes'").get(resp.id);
+    const note = (await srv.db.prepare("SELECT a.value_text FROM response_answers a JOIN survey_questions q ON q.id = a.question_id WHERE a.response_id = ? AND q.key = 'gen_notes'").get(resp.id));
     assert.equal(note.value_text, '<script>alert(1)</script> ملاحظة اختبار', 'النص يُخزَّن كما هو ويُعرض كنص فقط (textContent)');
   });
 
@@ -87,7 +87,7 @@ test('مسار الموظف الكامل', async (t) => {
     assert.equal(again.verify.body.already_submitted, true);
     const r2 = await again.post('/api/employee/submit', { answers });
     assert.equal(r2.status, 409);
-    const n = srv.db.prepare("SELECT COUNT(*) c FROM survey_participations p JOIN employees e ON e.id = p.employee_id WHERE e.employee_number = 'EMP1003'").get().c;
+    const n = (await srv.db.prepare("SELECT COUNT(*) c FROM survey_participations p JOIN employees e ON e.id = p.employee_id WHERE e.employee_number = 'EMP1003'").get()).c;
     assert.equal(n, 1);
   });
 

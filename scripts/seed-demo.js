@@ -15,12 +15,14 @@ const { saveSubmission } = require('../server/lib/submission');
 const args = process.argv.slice(2);
 const dbFile = (args.find((a) => a.startsWith('--db=')) || '').slice(5) || path.join(__dirname, '..', 'data', 'demo.db');
 const responsesTarget = Number((args.find((a) => a.startsWith('--responses=')) || '').slice(12)) || 34;
-const resolvedDb = path.resolve(dbFile);
+const resolvedDb = /^postgres(ql)?:\/\//.test(dbFile) ? dbFile : path.resolve(dbFile);
 if (/survey\.db$/.test(resolvedDb)) { console.error('رفض: لا تُكتب البيانات التجريبية فوق قاعدة البيانات الحقيقية.'); process.exit(1); }
-for (const f of [resolvedDb, `${resolvedDb}-wal`, `${resolvedDb}-shm`]) if (fs.existsSync(f)) fs.unlinkSync(f);
+const isPg = /^postgres(ql)?:\/\//.test(dbFile);
+if (!isPg) for (const f of [resolvedDb, `${resolvedDb}-wal`, `${resolvedDb}-shm`]) if (fs.existsSync(f)) fs.unlinkSync(f);
 
 const config = loadConfig({ demo: true, dbFile: resolvedDb });
-const db = openDatabase(resolvedDb);
+(async () => {
+const db = (await openDatabase(resolvedDb));
 
 // بذرة ثابتة لنتائج قابلة للتكرار
 let seed = 20261208;
@@ -42,7 +44,8 @@ const FIRST = ['أحمد', 'محمد', 'خالد', 'عبدالله', 'يوسف',
 const LAST = ['العمري', 'الحسني', 'السالمي', 'الكثيري', 'البكري', 'الزبيدي', 'المهدي', 'الشامي', 'العطاس', 'باوزير', 'الجابري', 'القحطاني', 'النهدي', 'الهاشمي'];
 const TITLES = { branch: ['صرّاف', 'صرّاف أول', 'مدير فرع', 'موظف خدمة عملاء'], department: ['محاسب', 'موظف تحويلات', 'مسؤول خدمة عملاء', 'فني دعم تقني', 'رئيس قسم'] };
 
-const deptIds = DEPARTMENTS.map(([name, kind]) => ({ id: Number(db.prepare('INSERT INTO departments (name, kind) VALUES (?, ?)').run(name, kind).lastInsertRowid), name, kind }));
+const deptIds = [];
+for (const [name, kind] of DEPARTMENTS) deptIds.push({ id: Number((await db.prepare('INSERT INTO departments (name, kind) VALUES (?, ?)').run(name, kind)).lastInsertRowid), name, kind });
 const employees = [];
 const used = new Set();
 for (let i = 0; i < 46; i++) {
@@ -52,19 +55,19 @@ for (let i = 0; i < 46; i++) {
   const d = deptIds[i % deptIds.length];
   const number = `EMP${String(1001 + i)}`;
   const code = `DEMO${String(1001 + i)}`;
-  const r = db.prepare('INSERT INTO employees (employee_number, full_name, job_title, department_id, access_code_hash, access_code_set_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(number, name, pick(TITLES[d.kind]), d.id, hashAccessCode(code, config.secret), new Date().toISOString());
+  const r = (await db.prepare('INSERT INTO employees (employee_number, full_name, job_title, department_id, access_code_hash, access_code_set_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(number, name, pick(TITLES[d.kind]), d.id, hashAccessCode(code, config.secret), new Date().toISOString()));
   employees.push({ id: Number(r.lastInsertRowid), number, code, name, department_id: d.id, job_title: null });
 }
 
 const DEMO_PASSWORD = 'Demo-Pass-2026';
 for (const [u, n, role] of [['owner', 'مالك النظام (تجريبي)', 'owner'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager'], ['analyst', 'محلل البيانات (تجريبي)', 'analyst']]) {
-  db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role);
+  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role));
 }
 
-const surveyId = createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' });
-const survey = db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId);
-const sections = loadStructure(db, surveyId);
+const surveyId = (await createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' }));
+const survey = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId));
+const sections = (await loadStructure(db, surveyId));
 
 const TEXT = {
   js_change: ['زيادة الرواتب بما يتناسب مع غلاء المعيشة', 'وضوح نظام الحوافز والمكافآت', 'تحسين جدول الدوام في أيام الذروة', 'تقدير جهود الموظفين بشكل معلن', 'إتاحة فرص ترقية واضحة', 'تقليل ضغط العمل في نهاية الشهر'],
@@ -96,7 +99,7 @@ const popularLeader = [employees[5], employees[10], employees[22]];
 const respondents = [...employees].sort(() => rand() - 0.5).slice(0, responsesTarget);
 const start = Date.now() - 9 * 24 * 3600_000;
 
-respondents.forEach((emp, idx) => {
+for (const [idx, emp] of respondents.entries()) {
   const mood = rand() * 1.6 - 0.6; // ميل عام لكل موظف
   const answers = {};
   for (const s of sections) {
@@ -105,7 +108,7 @@ respondents.forEach((emp, idx) => {
       switch (q.type) {
         case 'profile':
           if (q.settings.field === 'department') answers[q.key] = emp.department_id;
-          if (q.settings.field === 'job_title') answers[q.key] = db.prepare('SELECT job_title FROM employees WHERE id = ?').get(emp.id).job_title;
+          if (q.settings.field === 'job_title') answers[q.key] = (await db.prepare('SELECT job_title FROM employees WHERE id = ?').get(emp.id)).job_title;
           break;
         case 'rating': answers[q.key] = clamp(3.4 + mood + bias + (rand() - 0.5) * 1.8); break;
         case 'single':
@@ -134,20 +137,22 @@ respondents.forEach((emp, idx) => {
     }
   }
   const when = new Date(start + idx * (8.5 * 24 * 3600_000 / respondents.length) + rand() * 3600_000 * 5);
-  try { saveSubmission(db, survey, emp, answers, { submittedAt: when }); } catch (e) {
+  try { (await saveSubmission(db, survey, emp, answers, { submittedAt: when })); } catch (e) {
     console.error(`تعذر حفظ إجابة ${emp.number}:`, e.message, e.fields || '');
   }
-});
+}
 
 // بعض الإجابات تمت مراجعتها
-db.prepare("UPDATE survey_responses SET review_status = 'reviewed' WHERE id IN (SELECT id FROM survey_responses ORDER BY id LIMIT 6)").run();
-db.prepare("UPDATE survey_responses SET review_status = 'follow_up', review_note = 'متابعة ملاحظة ضغط العمل مع مدير الفرع' WHERE id IN (SELECT id FROM survey_responses ORDER BY id DESC LIMIT 3)").run();
+(await db.prepare("UPDATE survey_responses SET review_status = 'reviewed' WHERE id IN (SELECT id FROM survey_responses ORDER BY id LIMIT 6)").run());
+(await db.prepare("UPDATE survey_responses SET review_status = 'follow_up', review_note = 'متابعة ملاحظة ضغط العمل مع مدير الفرع' WHERE id IN (SELECT id FROM survey_responses ORDER BY id DESC LIMIT 3)").run());
 
-const count = db.prepare('SELECT COUNT(*) c FROM survey_responses').get().c;
-const remaining = employees.filter((e) => !db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id)).slice(0, 3);
+const count = (await db.prepare('SELECT COUNT(*) c FROM survey_responses').get()).c;
+const remaining = [];
+for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id))) remaining.push(e);
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
 console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');
 for (const e of remaining) console.log(`    الرقم الوظيفي: ${e.number}   رمز الدخول: ${e.code}`);
 db.close();
+})().catch((e) => { console.error(e); process.exit(1); });

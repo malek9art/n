@@ -16,9 +16,9 @@ function argv() {
   return out;
 }
 
-function open(args = argv()) {
+async function open(args = argv()) {
   const config = loadConfig({ demo: args.demo ? true : undefined, dbFile: args.db });
-  return { config, db: openDatabase(config.dbFile), args };
+  return { config, db: (await openDatabase(config.dbFile)), args };
 }
 
 module.exports = { argv, open };

@@ -4,12 +4,13 @@ const { openDatabase } = require('./db');
 const { createApp } = require('./app');
 const { createBackup } = require('./lib/backup');
 
+(async () => {
 const config = loadConfig();
-const db = openDatabase(config.dbFile);
+const db = (await openDatabase(config.dbFile));
 const app = createApp(config, db);
 
-const admins = db.prepare('SELECT COUNT(*) c FROM admin_users').get().c;
-const surveys = db.prepare('SELECT COUNT(*) c FROM surveys').get().c;
+const admins = (await db.prepare('SELECT COUNT(*) c FROM admin_users').get()).c;
+const surveys = (await db.prepare('SELECT COUNT(*) c FROM surveys').get()).c;
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  نظام استبيان الموظفين يعمل${config.demo ? ' (وضع البيانات التجريبية)' : ''}`);
@@ -25,9 +26,9 @@ app.listen(config.port, config.host, () => {
 
 // نسخ احتياطي تلقائي دوري
 if (config.backupIntervalHours > 0 && config.dbFile !== ':memory:') {
-  const run = () => {
+  const run = async () => {
     try {
-      const r = createBackup(db, config.backupDir, { label: 'auto' });
+      const r = (await createBackup(db, config.backupDir, { label: 'auto' }));
       console.log(`[backup] ${r.file}`);
     } catch (e) {
       console.error('[backup] failed:', e.message);
@@ -39,3 +40,4 @@ if (config.backupIntervalHours > 0 && config.dbFile !== ':memory:') {
 
 process.on('SIGINT', () => { db.close(); process.exit(0); });
 process.on('SIGTERM', () => { db.close(); process.exit(0); });
+})().catch((e) => { console.error(e); process.exit(1); });

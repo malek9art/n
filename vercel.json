@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "node scripts/vercel-build.js",
+  "outputDirectory": ".vercel-out",
+  "regions": ["sin1"],
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "{server/db/schema.pg.sql,public/**,node_modules/chart.js/dist/chart.umd.min.js,node_modules/@fontsource/ibm-plex-sans-arabic/files/**}"
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
+}

@@ -12,21 +12,33 @@ const SurveyLogic = require('../public/assets/survey-logic.js');
 const ROOT = path.resolve(__dirname, '..');
 const PASSWORD = 'Demo-Pass-2026';
 
+async function pgAdmin(url, sql) {
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: url });
+  await c.connect();
+  try { await c.query(sql); } finally { await c.end(); }
+}
+
 /** يبدأ خادماً على قاعدة بيانات مؤقتة؛ seed=true يملؤها ببيانات تجريبية (34 إجابة). */
 async function startServer({ seed = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-test-'));
-  const dbFile = path.join(dir, 'test.db');
+  // TEST_PG_URL=postgres://… يشغّل نفس الاختبارات على PostgreSQL في مخطط مؤقت يُحذف بعد الانتهاء
+  const pgUrl = process.env.TEST_PG_URL;
+  const schema = pgUrl ? 'hs_t_' + Math.random().toString(36).slice(2, 10) : null;
+  const dbFile = pgUrl || path.join(dir, 'test.db');
+  const env = { ...process.env, ...(pgUrl ? { PG_SCHEMA: schema, PG_SET_SEARCH_PATH: '1' } : {}) };
+  if (pgUrl) await pgAdmin(pgUrl, `CREATE SCHEMA ${schema}`);
   if (seed) {
-    execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'scripts', 'seed-demo.js'), `--db=${dbFile}`], { stdio: 'pipe' });
+    execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'scripts', 'seed-demo.js'), `--db=${dbFile}`], { stdio: 'pipe', env });
   }
   const config = loadConfig({ demo: true, dbFile, backupDir: path.join(dir, 'backups'), cookieSecure: false });
-  const db = openDatabase(dbFile);
+  const db = (await openDatabase(dbFile, pgUrl ? { schema, searchPathOption: true } : {}));
   const app = createApp(config, db);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     base, db, config, dir,
-    async close() { await new Promise((r) => server.close(r)); db.close(); fs.rmSync(dir, { recursive: true, force: true }); },
+    async close() { await new Promise((r) => server.close(r)); await db.close(); if (pgUrl) await pgAdmin(pgUrl, `DROP SCHEMA ${schema} CASCADE`); fs.rmSync(dir, { recursive: true, force: true }); },
   };
 }
 

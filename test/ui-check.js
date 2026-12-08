@@ -135,7 +135,7 @@ async function fillAccountForm(p, tag) {
       await p.click('text=تأكيد وإرسال الإجابات');
       await p.waitForSelector('.success-mark');
       await shot(p, `${label}-thanks`);
-      const stored = srv.db.prepare('SELECT COUNT(*) c FROM survey_responses r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number = ?').get(num).c;
+      const stored = (await srv.db.prepare('SELECT COUNT(*) c FROM survey_responses r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number = ?').get(num)).c;
       assert.equal(stored, 1, 'الإجابة محفوظة في قاعدة البيانات');
       assert.equal(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hs_draft_')).length), 0, 'المسودة حُذفت بعد الإرسال');
 
@@ -154,7 +154,7 @@ async function fillAccountForm(p, tag) {
       const ref = (await p.textContent('.ref-big')).trim();
       assert.match(ref, /^AC-\d{4}-\d{5}$/);
       await shot(p, label + '-account-done');
-      const app = srv.db.prepare('SELECT a.phone, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs FROM customer_applications a WHERE reference = ?').get(ref);
+      const app = (await srv.db.prepare('SELECT a.phone, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs FROM customer_applications a WHERE reference = ?').get(ref));
       assert.equal(app.status, 'new');
       assert.equal(app.docs, 1, 'صورة الهوية محفوظة');
       assert.match(app.phone, /^7771234/, 'الأرقام العربية حُوّلت');
@@ -168,7 +168,7 @@ async function fillAccountForm(p, tag) {
       await p.waitForSelector('.kpis');
       await p.waitForTimeout(700);
       const kpi = await p.$$eval('.kpi-value', (e) => e.map((x) => x.textContent));
-      const participants = srv.db.prepare('SELECT COUNT(*) c FROM survey_participations').get().c;
+      const participants = (await srv.db.prepare('SELECT COUNT(*) c FROM survey_participations').get()).c;
       assert.ok(kpi[1].includes(String(participants)), 'عدد المشاركين في البطاقة يطابق القاعدة');
       await shot(p, `${label}-admin-overview`);
 
@@ -207,7 +207,7 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.drawer .drawer-head .badge-success');
         await shot(p, 'desktop-admin-customer-drawer');
         await p.keyboard.press('Escape');
-        assert.equal(srv.db.prepare("SELECT status FROM customer_applications WHERE account_number = '100200300'").get().status, 'approved');
+        assert.equal((await srv.db.prepare("SELECT status FROM customer_applications WHERE account_number = '100200300'").get()).status, 'approved');
 
         log('desktop: روابط المشاركة');
         await p.goto(srv.base + '/#/links');

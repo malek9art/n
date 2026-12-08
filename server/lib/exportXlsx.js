@@ -41,7 +41,7 @@ function answerToCell(q, v, ds) {
 }
 
 async function buildWorkbook(db, surveyId, analytics, insights, { canSeeIdentity }) {
-  const ds = loadDataset(db, surveyId);
+  const ds = (await loadDataset(db, surveyId));
   const showIdentity = canSeeIdentity && ds.survey.identity_mode === 'confidential';
   const wb = new ExcelJS.Workbook();
   wb.creator = 'نظام استبيان الموظفين — أبو حذيفة للصرافة والتحويلات';

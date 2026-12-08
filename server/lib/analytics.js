@@ -9,36 +9,36 @@ const pct = (part, whole) => (whole ? round((part / whole) * 100, 1) : 0);
 const toPercentScore = (avg) => (avg == null ? null : round(((avg - 1) / 4) * 100, 1));
 
 /** Loads survey, structure and every response with decoded answers (in memory — sized for a company's staff). */
-function loadDataset(db, surveyId) {
-  const survey = db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId);
+async function loadDataset(db, surveyId) {
+  const survey = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId));
   if (!survey) return null;
-  const sections = loadStructure(db, surveyId);
+  const sections = (await loadStructure(db, surveyId));
   const questions = sections.flatMap((s) => s.questions);
   const qById = new Map(questions.map((q) => [q.id, q]));
   const qByKey = new Map(questions.map((q) => [q.key, q]));
 
-  const responses = db.prepare(`
+  const responses = (await db.prepare(`
       SELECT r.*, e.full_name AS employee_name, e.employee_number, d.name AS department_name
       FROM survey_responses r
       LEFT JOIN employees e ON e.id = r.employee_id
       LEFT JOIN departments d ON d.id = r.department_id
-      WHERE r.survey_id = ? ORDER BY r.submitted_at DESC, r.id DESC`).all(surveyId);
+      WHERE r.survey_id = ? ORDER BY r.submitted_at DESC, r.id DESC`).all(surveyId));
   const byId = new Map(responses.map((r) => [r.id, { ...r, answers: {} }]));
-  const answers = db.prepare(`
+  const answers = (await db.prepare(`
       SELECT a.response_id, a.question_id, a.value_number, a.value_text, a.value_json
       FROM response_answers a JOIN survey_responses r ON r.id = a.response_id
-      WHERE r.survey_id = ?`).all(surveyId);
+      WHERE r.survey_id = ?`).all(surveyId));
   for (const a of answers) {
     const q = qById.get(a.question_id);
     const r = byId.get(a.response_id);
     if (!q || !r) continue;
     r.answers[q.key] = decodeAnswer(q, a);
   }
-  const settings = getSettings(db, surveyId);
-  const employees = db.prepare(`SELECT e.id, e.full_name, e.department_id, d.name AS department_name
-                                FROM employees e LEFT JOIN departments d ON d.id = e.department_id`).all();
+  const settings = (await getSettings(db, surveyId));
+  const employees = (await db.prepare(`SELECT e.id, e.full_name, e.department_id, d.name AS department_name
+                                FROM employees e LEFT JOIN departments d ON d.id = e.department_id`).all());
   const empById = new Map(employees.map((e) => [e.id, e]));
-  const departments = db.prepare('SELECT * FROM departments ORDER BY kind, name').all();
+  const departments = (await db.prepare('SELECT * FROM departments ORDER BY kind, name').all());
   return { survey, sections, questions, qByKey, responses: [...byId.values()], settings, empById, departments };
 }
 
@@ -260,12 +260,12 @@ function departmentBreakdown(ds) {
   }).filter((d) => d.n > 0);
 }
 
-function computeAnalytics(db, surveyId) {
-  const ds = loadDataset(db, surveyId);
+async function computeAnalytics(db, surveyId) {
+  const ds = (await loadDataset(db, surveyId));
   if (!ds) return null;
   const responses = ds.responses;
-  const totalEmployees = db.prepare('SELECT COUNT(*) c FROM employees WHERE is_active = 1').get().c;
-  const participants = db.prepare('SELECT COUNT(*) c FROM survey_participations WHERE survey_id = ?').get(surveyId).c;
+  const totalEmployees = (await db.prepare('SELECT COUNT(*) c FROM employees WHERE is_active = 1').get()).c;
+  const participants = (await db.prepare('SELECT COUNT(*) c FROM survey_participations WHERE survey_id = ?').get(surveyId)).c;
 
   const sections = ds.sections.map((s) => {
     const idx = sectionIndex(s, responses);
@@ -323,8 +323,8 @@ function computeAnalytics(db, surveyId) {
 }
 
 // ───────────── قائمة الإجابات والتفاصيل ─────────────
-function listResponses(db, surveyId, filters = {}, { canSeeIdentity }) {
-  const ds = loadDataset(db, surveyId);
+async function listResponses(db, surveyId, filters = {}, { canSeeIdentity }) {
+  const ds = (await loadDataset(db, surveyId));
   if (!ds) return null;
   const envSection = ds.sections.find((s) => s.key === 'environment');
   const foodQ = ds.questions.find((q) => q.settings.analytics === 'food_choice');
@@ -409,10 +409,10 @@ function formatAnswer(q, v, ds) {
   }
 }
 
-function responseDetail(db, responseId, { canSeeIdentity }) {
-  const row = db.prepare('SELECT survey_id FROM survey_responses WHERE id = ?').get(responseId);
+async function responseDetail(db, responseId, { canSeeIdentity }) {
+  const row = (await db.prepare('SELECT survey_id FROM survey_responses WHERE id = ?').get(responseId));
   if (!row) return null;
-  const ds = loadDataset(db, row.survey_id);
+  const ds = (await loadDataset(db, row.survey_id));
   const r = ds.responses.find((x) => x.id === Number(responseId));
   const showIdentity = canSeeIdentity && ds.survey.identity_mode === 'confidential';
   const sections = ds.sections.map((s) => {

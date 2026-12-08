@@ -1,33 +1,54 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+
 const { SECTIONS } = require('./surveyTemplate');
+const { createSqliteDriver, createPgDriver } = require('./driver');
 
 const SCHEMA_VERSION = '1';
 
-function openDatabase(file) {
+/**
+ * يفتح قاعدة البيانات ويهيّئ الجداول.
+ * - مسار ملف (أو ':memory:') → SQLite.
+ * - رابط postgres:// → PostgreSQL، وكل الجداول داخل المخطط PG_SCHEMA فقط.
+ */
+async function openDatabase(target, { schema = process.env.PG_SCHEMA || 'hudhaifa_hr', searchPathOption = process.env.PG_SET_SEARCH_PATH === '1' } = {}) {
+  if (/^postgres(ql)?:\/\//.test(String(target))) {
+    const pg = require('pg');
+    pg.types.setTypeParser(20, (v) => Number(v));       // bigint (COUNT/SUM) → number
+    pg.types.setTypeParser(1700, (v) => parseFloat(v)); // numeric (AVG) → number
+    if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error('PG_SCHEMA غير صالح');
+    const url = new URL(target);
+    const ssl = url.hostname === 'localhost' || url.hostname === '127.0.0.1' ? false : { rejectUnauthorized: false };
+    url.searchParams.delete('sslmode');
+    const pool = new pg.Pool({
+      connectionString: url.toString(), ssl, max: Number(process.env.PG_POOL_MAX || 3),
+      idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000,
+      // على Supabase يُضبط search_path على مستوى الدور؛ محلياً نمرّره عند الاتصال
+      ...(searchPathOption ? { options: `-c search_path=${schema}` } : {}),
+    });
+    const db = createPgDriver(pool, { schema });
+    if (process.env.PG_SKIP_MIGRATE !== '1') {
+      await db.exec(fs.readFileSync(path.join(__dirname, 'schema.pg.sql'), 'utf8'));
+      await db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING').run('schema_version', SCHEMA_VERSION);
+    }
+    db.file = null;
+    return db;
+  }
+  const file = target;
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
-  db.prepare('INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?, ?)').run('schema_version', SCHEMA_VERSION);
+  const { DatabaseSync } = require('node:sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  raw.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  raw.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING').run('schema_version', SCHEMA_VERSION);
+  const db = createSqliteDriver(raw);
   db.file = file;
   return db;
 }
 
-/** Runs fn inside a transaction (node:sqlite has no helper). */
-function tx(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
-    throw err;
-  }
-}
+/** ينفّذ fn داخل معاملة؛ fn تستقبل مقبض المعاملة ويجب أن تستخدمه لكل الاستعلامات. */
+async function tx(db, fn) { return (await db.tx(fn)); }
 
 const now = () => new Date().toISOString();
 
@@ -46,88 +67,88 @@ const DEFAULT_SURVEY_SETTINGS = {
   welcome_text: 'رأيك يصنع الفرق. نود الاستماع إليك بصراحة لنطوّر بيئة العمل معاً.',
 };
 
-function getSettings(db, surveyId) {
+async function getSettings(db, surveyId) {
   const defaults = surveyId === 0 ? DEFAULT_GLOBAL_SETTINGS : DEFAULT_SURVEY_SETTINGS;
-  const rows = db.prepare('SELECT key, value FROM survey_settings WHERE survey_id = ?').all(surveyId);
+  const rows = (await db.prepare('SELECT key, value FROM survey_settings WHERE survey_id = ?').all(surveyId));
   const out = { ...defaults };
   for (const r of rows) out[r.key] = r.value;
   return out;
 }
 
-function setSetting(db, surveyId, key, value) {
-  db.prepare(`INSERT INTO survey_settings (survey_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+async function setSetting(db, surveyId, key, value) {
+  (await db.prepare(`INSERT INTO survey_settings (survey_id, key, value, updated_at) VALUES (?, ?, ?, ?)
               ON CONFLICT(survey_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
-    .run(surveyId, key, value == null ? null : String(value), now());
+    .run(surveyId, key, value == null ? null : String(value), now()));
 }
 
 // ───────────── survey creation ─────────────
-function insertSection(db, surveyId, s, order) {
-  const r = db.prepare(`INSERT INTO survey_sections (survey_id, key, title, description, icon, sort_order, is_active)
+async function insertSection(db, surveyId, s, order) {
+  const r = (await db.prepare(`INSERT INTO survey_sections (survey_id, key, title, description, icon, sort_order, is_active)
                         VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(surveyId, s.key, s.title, s.description || null, s.icon || null, order, s.is_active ?? 1);
+    .run(surveyId, s.key, s.title, s.description || null, s.icon || null, order, s.is_active ?? 1));
   return Number(r.lastInsertRowid);
 }
 
-function insertQuestion(db, surveyId, sectionId, q, order) {
-  const r = db.prepare(`INSERT INTO survey_questions
+async function insertQuestion(db, surveyId, sectionId, q, order) {
+  const r = (await db.prepare(`INSERT INTO survey_questions
       (survey_id, section_id, key, text, help_text, type, scale, is_required, reverse_scored, show_if, settings, sort_order, is_active)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(surveyId, sectionId, q.key, q.text, q.help_text || null, q.type, q.scale || null,
       q.is_required ? 1 : 0, q.reverse_scored ? 1 : 0,
       q.show_if ? (typeof q.show_if === 'string' ? q.show_if : JSON.stringify(q.show_if)) : null,
       q.settings ? (typeof q.settings === 'string' ? q.settings : JSON.stringify(q.settings)) : null,
-      order, q.is_active ?? 1);
+      order, q.is_active ?? 1));
   const qid = Number(r.lastInsertRowid);
-  (q.options || []).forEach((o, i) => insertOption(db, qid, o, i));
+  for (const [i, o] of (q.options || []).entries()) await insertOption(db, qid, o, i);
   return qid;
 }
 
-function insertOption(db, questionId, o, order) {
-  db.prepare(`INSERT INTO survey_options (question_id, value, label, description, icon, is_exclusive, sort_order)
+async function insertOption(db, questionId, o, order) {
+  (await db.prepare(`INSERT INTO survey_options (question_id, value, label, description, icon, is_exclusive, sort_order)
               VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(questionId, String(o.value), String(o.label), o.description || null, o.icon || null,
-      (o.exclusive || o.is_exclusive) ? 1 : 0, order);
+      (o.exclusive || o.is_exclusive) ? 1 : 0, order));
 }
 
-function createSurveyFromTemplate(db, { title, description, createdBy = null, status = 'draft', identityMode = 'confidential' } = {}) {
-  return tx(db, () => {
-    const r = db.prepare(`INSERT INTO surveys (title, description, version, status, identity_mode, created_by)
+async function createSurveyFromTemplate(db, { title, description, createdBy = null, status = 'draft', identityMode = 'confidential' } = {}) {
+  return (await tx(db, async (db) => {
+    const r = (await db.prepare(`INSERT INTO surveys (title, description, version, status, identity_mode, created_by)
                           VALUES (?, ?, 1, ?, ?, ?)`)
       .run(title || 'استبيان رضا الموظفين وتطوير بيئة العمل',
         description || 'استبيان دوري لقياس رضا الموظفين وتطوير بيئة العمل.',
-        status, identityMode, createdBy);
+        status, identityMode, createdBy));
     const surveyId = Number(r.lastInsertRowid);
-    SECTIONS.forEach((s, si) => {
-      const sectionId = insertSection(db, surveyId, s, si);
-      s.questions.forEach((q, qi) => insertQuestion(db, surveyId, sectionId, q, qi));
-    });
+    for (const [si, s] of SECTIONS.entries()) {
+      const sectionId = (await insertSection(db, surveyId, s, si));
+      for (const [qi, q] of s.questions.entries()) await insertQuestion(db, surveyId, sectionId, q, qi);
+    }
     return surveyId;
-  });
+  }));
 }
 
 /** نسخة جديدة من استبيان قائم (الأسئلة فقط، دون الإجابات). */
-function cloneSurvey(db, sourceId, { createdBy = null, title } = {}) {
-  return tx(db, () => {
-    const src = db.prepare('SELECT * FROM surveys WHERE id = ?').get(sourceId);
+async function cloneSurvey(db, sourceId, { createdBy = null, title } = {}) {
+  return (await tx(db, async (db) => {
+    const src = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(sourceId));
     if (!src) throw Object.assign(new Error('الاستبيان غير موجود'), { status: 404 });
-    const maxV = db.prepare('SELECT MAX(version) v FROM surveys').get().v || 1;
-    const r = db.prepare(`INSERT INTO surveys (title, description, version, status, identity_mode, parent_survey_id, created_by)
+    const maxV = (await db.prepare('SELECT MAX(version) v FROM surveys').get()).v || 1;
+    const r = (await db.prepare(`INSERT INTO surveys (title, description, version, status, identity_mode, parent_survey_id, created_by)
                           VALUES (?, ?, ?, 'draft', ?, ?, ?)`)
-      .run(title || src.title, src.description, maxV + 1, src.identity_mode, src.id, createdBy);
+      .run(title || src.title, src.description, maxV + 1, src.identity_mode, src.id, createdBy));
     const newId = Number(r.lastInsertRowid);
-    for (const s of db.prepare('SELECT * FROM survey_sections WHERE survey_id = ? ORDER BY sort_order').all(sourceId)) {
-      const newSection = insertSection(db, newId, s, s.sort_order);
-      for (const q of db.prepare('SELECT * FROM survey_questions WHERE section_id = ? ORDER BY sort_order').all(s.id)) {
-        const options = db.prepare('SELECT * FROM survey_options WHERE question_id = ? ORDER BY sort_order').all(q.id);
-        const qid = insertQuestion(db, newId, newSection, { ...q, options: [] }, q.sort_order);
-        for (const o of options) insertOption(db, qid, o, o.sort_order);
+    for (const s of (await db.prepare('SELECT * FROM survey_sections WHERE survey_id = ? ORDER BY sort_order').all(sourceId))) {
+      const newSection = (await insertSection(db, newId, s, s.sort_order));
+      for (const q of (await db.prepare('SELECT * FROM survey_questions WHERE section_id = ? ORDER BY sort_order').all(s.id))) {
+        const options = (await db.prepare('SELECT * FROM survey_options WHERE question_id = ? ORDER BY sort_order').all(q.id));
+        const qid = (await insertQuestion(db, newId, newSection, { ...q, options: [] }, q.sort_order));
+        for (const o of options) (await insertOption(db, qid, o, o.sort_order));
       }
     }
-    for (const row of db.prepare('SELECT key, value FROM survey_settings WHERE survey_id = ?').all(sourceId)) {
-      setSetting(db, newId, row.key, row.value);
+    for (const row of (await db.prepare('SELECT key, value FROM survey_settings WHERE survey_id = ?').all(sourceId))) {
+      (await setSetting(db, newId, row.key, row.value));
     }
     return newId;
-  });
+  }));
 }
 
 function parseJSON(s, fallback = null) {
@@ -136,12 +157,12 @@ function parseJSON(s, fallback = null) {
 }
 
 /** Loads the full structure of a survey (sections → questions → options). */
-function loadStructure(db, surveyId, { includeInactive = false } = {}) {
+async function loadStructure(db, surveyId, { includeInactive = false } = {}) {
   const active = includeInactive ? '' : ' AND is_active = 1';
-  const sections = db.prepare(`SELECT * FROM survey_sections WHERE survey_id = ?${active} ORDER BY sort_order, id`).all(surveyId);
-  const questions = db.prepare(`SELECT * FROM survey_questions WHERE survey_id = ?${active} ORDER BY sort_order, id`).all(surveyId);
-  const options = db.prepare(`SELECT o.* FROM survey_options o JOIN survey_questions q ON q.id = o.question_id
-                              WHERE q.survey_id = ? ORDER BY o.sort_order, o.id`).all(surveyId);
+  const sections = (await db.prepare(`SELECT * FROM survey_sections WHERE survey_id = ?${active} ORDER BY sort_order, id`).all(surveyId));
+  const questions = (await db.prepare(`SELECT * FROM survey_questions WHERE survey_id = ?${active} ORDER BY sort_order, id`).all(surveyId));
+  const options = (await db.prepare(`SELECT o.* FROM survey_options o JOIN survey_questions q ON q.id = o.question_id
+                              WHERE q.survey_id = ? ORDER BY o.sort_order, o.id`).all(surveyId));
   const optsByQ = new Map();
   for (const o of options) {
     const item = { id: o.id, value: o.value, label: o.label, description: o.description || null, icon: o.icon || null, exclusive: !!o.is_exclusive };
@@ -163,8 +184,8 @@ function loadStructure(db, surveyId, { includeInactive = false } = {}) {
   return [...bySection.values()];
 }
 
-function hasResponses(db, surveyId) {
-  return !!db.prepare('SELECT 1 FROM survey_responses WHERE survey_id = ? LIMIT 1').get(surveyId);
+async function hasResponses(db, surveyId) {
+  return !!(await db.prepare('SELECT 1 FROM survey_responses WHERE survey_id = ? LIMIT 1').get(surveyId));
 }
 
 module.exports = {
