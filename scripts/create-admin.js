@@ -17,13 +17,13 @@ function askHidden(question) {
 }
 
 (async () => {
-  const { db, args, config } = open();
+  const { db, args, config } = (await open());
   const username = String(args.username || 'admin');
   const name = String(args.name || 'مدير النظام');
   const role = String(args.role || 'owner');
   if (!['owner', 'manager', 'analyst'].includes(role)) { console.error('الدور يجب أن يكون owner أو manager أو analyst'); process.exit(1); }
   if (!/^[A-Za-z0-9._-]{3,60}$/.test(username)) { console.error('اسم المستخدم: أحرف إنجليزية وأرقام فقط'); process.exit(1); }
-  if (db.prepare('SELECT 1 FROM admin_users WHERE username = ?').get(username)) { console.error(`اسم المستخدم "${username}" موجود مسبقاً`); process.exit(1); }
+  if ((await db.prepare('SELECT 1 FROM admin_users WHERE lower(username) = lower(?)').get(username))) { console.error(`اسم المستخدم "${username}" موجود مسبقاً`); process.exit(1); }
   let password = process.env.ADMIN_PASSWORD;
   if (!password) {
     password = await askHidden('كلمة المرور: ');
@@ -32,7 +32,7 @@ function askHidden(question) {
   }
   const problems = passwordProblems(password);
   if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
-  db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(username, name, hashPassword(password), role);
-  db.prepare("INSERT INTO admin_activity_logs (username, action, entity_type, details) VALUES (?, 'admin_created_cli', 'admin', ?)").run(username, JSON.stringify({ role }));
+  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(username, name, hashPassword(password), role));
+  (await db.prepare("INSERT INTO admin_activity_logs (username, action, entity_type, details) VALUES (?, 'admin_created_cli', 'admin', ?)").run(username, JSON.stringify({ role })));
   console.log(`✓ تم إنشاء الحساب "${username}" بدور ${role} في ${config.dbFile}`);
 })();

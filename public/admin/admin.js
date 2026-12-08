@@ -1265,7 +1265,11 @@
         ])));
         var bk = el('button', { class: 'btn btn-primary btn-sm' }, [icon('database', 16), 'إنشاء نسخة احتياطية الآن']);
         bk.addEventListener('click', function () { UI.setBusy(bk, true); api('/backups', { method: 'POST', body: {} }).then(function (x) { UI.toast('تم إنشاء النسخة: ' + x.name, 'success'); load(); }).catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(bk, false); }); });
-        grid.appendChild(panel('النسخ الاحتياطي', 'نسخة تلقائية يومية (آخر 30 نسخة) في مجلد backups بجانب قاعدة البيانات.', el('div', null, [
+        if (r.remote_db) {
+          grid.appendChild(panel('النسخ الاحتياطي', 'قاعدة البيانات سحابية (PostgreSQL). نزّل نسخة من البيانات بصيغة JSON واحفظها في مكان آمن بشكل دوري. صور المستندات لا تُضمَّن في الملف وتبقى محفوظة في قاعدة البيانات.', el('div', null, [
+            el('a', { class: 'btn btn-primary btn-sm', href: '/api/admin/backups/export.json' }, [icon('download', 16), 'تصدير نسخة البيانات']),
+          ])));
+        } else grid.appendChild(panel('النسخ الاحتياطي', 'نسخة تلقائية يومية (آخر 30 نسخة) في مجلد backups بجانب قاعدة البيانات.', el('div', null, [
           r.backups.length ? el('div', { class: 'table-wrap', style: 'max-height:260px;margin-bottom:12px' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, [el('th', { text: 'الملف' }), el('th', { text: 'الحجم' })])), el('tbody', null, r.backups.map(function (b) { return el('tr', null, [el('td', null, el('code', { text: b.name, style: 'font-size:12px' })), el('td', { class: 'num', text: Math.round(b.size / 1024) + ' KB' })]); }))])) : el('p', { class: 'subtle', style: 'margin-bottom:12px', text: 'لا توجد نسخ بعد.' }),
           bk,
         ])));
@@ -1508,7 +1512,7 @@
         file.addEventListener('change', function () {
           var fl = file.files && file.files[0];
           if (!fl) return;
-          if (fl.size > 6 * 1024 * 1024) { UI.toast('حجم الملف يتجاوز 6 ميجابايت.', 'error'); file.value = ''; return; }
+          if (fl.size > 2.5 * 1024 * 1024) { UI.toast('حجم الملف يتجاوز 2.5 ميجابايت.', 'error'); file.value = ''; return; }
           UI.setBusy(btn, true, 'جارٍ الرفع…');
           var rd = new FileReader();
           rd.onload = function () {

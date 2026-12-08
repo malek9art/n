@@ -22,7 +22,7 @@ test('قاعدة بيانات فارغة', async (t) => {
     assert.equal(v.status, 403);
   });
 
-  srv.db.prepare("INSERT INTO admin_users (username, full_name, password_hash, role) VALUES ('owner', 'مالك', ?, 'owner')").run(hashPassword(PASSWORD));
+  (await srv.db.prepare("INSERT INTO admin_users (username, full_name, password_hash, role) VALUES ('owner', 'مالك', ?, 'owner')").run(hashPassword(PASSWORD)));
   const owner = await adminLogin(srv.base, 'owner');
 
   await t.test('لوحة بلا استبيانات', async () => {
@@ -32,7 +32,7 @@ test('قاعدة بيانات فارغة', async (t) => {
   });
 
   await t.test('استبيان بلا إجابات: تحليلات صفرية وتوصيات تصرّح بعدم كفاية البيانات', async () => {
-    const id = createSurveyFromTemplate(srv.db, { status: 'open', title: 'فارغ' });
+    const id = (await createSurveyFromTemplate(srv.db, { status: 'open', title: 'فارغ' }));
     const a = (await owner.get(`/api/admin/surveys/${id}/analytics`)).body;
     assert.equal(a.totals.responses, 0);
     assert.equal(a.totals.participation_rate, 0);
@@ -69,7 +69,7 @@ test('قاعدة بيانات فارغة', async (t) => {
   });
 
   await t.test('قفل الحساب بعد محاولات فاشلة متكررة', async () => {
-    srv.db.prepare("INSERT INTO admin_users (username, full_name, password_hash, role) VALUES ('locky', 'اختبار', ?, 'analyst')").run(hashPassword(PASSWORD));
+    (await srv.db.prepare("INSERT INTO admin_users (username, full_name, password_hash, role) VALUES ('locky', 'اختبار', ?, 'analyst')").run(hashPassword(PASSWORD)));
     for (let i = 0; i < 5; i++) await client(srv.base).post('/api/admin/login', { username: 'locky', password: 'wrong-pass-9' });
     const r = await client(srv.base).post('/api/admin/login', { username: 'locky', password: PASSWORD });
     assert.notEqual(r.status, 200, 'الحساب مقفل مؤقتاً حتى مع كلمة المرور الصحيحة');
@@ -99,11 +99,11 @@ test('وحدات: تصنيف النصوص العربية', () => {
   assert.equal(normalizeArabic('أإآ ة ى'), normalizeArabic('ااا ه ي'));
 });
 
-test('وحدات: التوصيات لا تُنتج بلا بيانات', () => {
+test('وحدات: التوصيات لا تُنتج بلا بيانات', async () => {
   const { openDatabase } = require('../server/db');
-  const db = openDatabase(':memory:');
-  const id = createSurveyFromTemplate(db, { status: 'open', title: 't' });
-  const ins = buildInsights(computeAnalytics(db, id));
+  const db = (await openDatabase(':memory:'));
+  const id = (await createSurveyFromTemplate(db, { status: 'open', title: 't' }));
+  const ins = buildInsights((await computeAnalytics(db, id)));
   assert.equal(ins.data_sufficiency.level, 'insufficient');
   assert.equal(ins.recommendations.length, 0);
   assert.ok(ins.executive_summary.some((s) => /غير كاف/.test(s)));

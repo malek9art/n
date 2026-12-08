@@ -2,12 +2,12 @@
 const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
-const { openDatabase } = require('./db');
 const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
 const { createAccountsRouter } = require('./routes/accounts');
 
-function createApp(config, db = openDatabase(config.dbFile)) {
+function createApp(config, db) {
+  if (!db) throw new Error("createApp: db required");
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
@@ -48,7 +48,15 @@ function createApp(config, db = openDatabase(config.dbFile)) {
   // نموذج فتح الحساب يحمل صور المستندات (حتى 4 ملفات × 6 ميجابايت بترميز base64)
   app.use(['/api/accounts/submit', '/api/admin/customers'], express.json({ limit: '36mb' }));
   app.use('/api', express.json({ limit: '3mb' }));
-  app.get('/api/health', (req, res) => res.json({ ok: true, demo: !!config.demo }));
+  app.get('/api/health', async (req, res) => {
+    try {
+      await db.prepare('SELECT 1 AS ok').get();
+      res.json({ ok: true, db: db.dialect || 'sqlite', demo: !!config.demo });
+    } catch (e) {
+      console.error('[health] db error:', e.message);
+      res.status(503).json({ ok: false, error: 'تعذّر الاتصال بقاعدة البيانات.' });
+    }
+  });
   app.use('/api/employee', createEmployeeRouter({ db, config }));
   app.use('/api/admin', createAdminRouter({ db, config }));
   app.use('/api/accounts', createAccountsRouter({ db, config }));

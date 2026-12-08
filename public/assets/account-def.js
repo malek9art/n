@@ -6,7 +6,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var MAX_FILE_BYTES = 6 * 1024 * 1024;
+  // حدود الحجم متوافقة مع الاستضافة السحابية (حد الطلب الواحد 4.5 ميجابايت بعد ترميز base64)
+  var MAX_FILE_BYTES = Math.round(2.5 * 1024 * 1024);
+  var MAX_TOTAL_BYTES = 3 * 1024 * 1024;
   var FILE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
   function o(value, label) { return { value: value, label: label }; }
@@ -55,7 +57,7 @@
         { key: 'id_issue_date', label: 'تاريخ الإصدار', type: 'date', required: true, past: true },
         { key: 'id_expiry_date', label: 'تاريخ الانتهاء', type: 'date', required: true, future: true },
         { key: 'id_issue_place', label: 'مكان الإصدار', type: 'text', max: 80 },
-        { key: 'doc_id_front', label: 'صورة الوثيقة (الوجه الأمامي)', type: 'file', required: true, help: 'صورة واضحة أو ملف PDF، بحد أقصى 6 ميجابايت.' },
+        { key: 'doc_id_front', label: 'صورة الوثيقة (الوجه الأمامي)', type: 'file', required: true, help: 'صورة واضحة أو ملف PDF، بحد أقصى 2.5 ميجابايت.' },
         { key: 'doc_id_back', label: 'صورة الوثيقة (الوجه الخلفي)', type: 'file' },
         { key: 'doc_photo', label: 'صورة شخصية حديثة', type: 'file' },
       ],
@@ -228,7 +230,7 @@
   ];
 
   return {
-    SECTIONS: SECTIONS, FIELDS: FIELDS, BY_KEY: BY_KEY, STATUSES: STATUSES, MAX_FILE_BYTES: MAX_FILE_BYTES, FILE_TYPES: FILE_TYPES,
+    SECTIONS: SECTIONS, FIELDS: FIELDS, BY_KEY: BY_KEY, STATUSES: STATUSES, MAX_FILE_BYTES: MAX_FILE_BYTES, MAX_TOTAL_BYTES: MAX_TOTAL_BYTES, FILE_TYPES: FILE_TYPES,
     normalizeDigits: normalizeDigits, isEmpty: isEmpty, visible: visible, sectionVisible: sectionVisible, fieldVisible: fieldVisible,
     validateField: validateField, validate: validate, visibleFileFields: visibleFileFields, displayValue: displayValue,
   };

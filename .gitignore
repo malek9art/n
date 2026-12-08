@@ -7,3 +7,5 @@ data/
 .secret
 access-codes*.csv
 .env
+.vercel-out/
+.vercel/
