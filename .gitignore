@@ -1,0 +1,9 @@
+node_modules/
+# قواعد البيانات والأسرار والنسخ الاحتياطية لا تُرفع إلى المستودع أبداً
+data/
+*.db
+*.db-shm
+*.db-wal
+.secret
+access-codes*.csv
+.env

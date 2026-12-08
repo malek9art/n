@@ -1,0 +1,153 @@
+'use strict';
+/**
+ * بيانات تجريبية في قاعدة بيانات منفصلة تماماً (data/demo.db) — لا تختلط بالنتائج الحقيقية.
+ *   npm run seed-demo            → ينشئ/يعيد إنشاء data/demo.db
+ *   npm run demo                 → يشغّل الخادم على قاعدة البيانات التجريبية
+ * الأسماء وهمية، والإجابات مولّدة عشوائياً لأغراض العرض والاختبار فقط.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { loadConfig } = require('../server/config');
+const { openDatabase, createSurveyFromTemplate, loadStructure } = require('../server/db');
+const { hashPassword, hashAccessCode } = require('../server/lib/security');
+const { saveSubmission } = require('../server/lib/submission');
+
+const args = process.argv.slice(2);
+const dbFile = (args.find((a) => a.startsWith('--db=')) || '').slice(5) || path.join(__dirname, '..', 'data', 'demo.db');
+const responsesTarget = Number((args.find((a) => a.startsWith('--responses=')) || '').slice(12)) || 34;
+const resolvedDb = path.resolve(dbFile);
+if (/survey\.db$/.test(resolvedDb)) { console.error('رفض: لا تُكتب البيانات التجريبية فوق قاعدة البيانات الحقيقية.'); process.exit(1); }
+for (const f of [resolvedDb, `${resolvedDb}-wal`, `${resolvedDb}-shm`]) if (fs.existsSync(f)) fs.unlinkSync(f);
+
+const config = loadConfig({ demo: true, dbFile: resolvedDb });
+const db = openDatabase(resolvedDb);
+
+// بذرة ثابتة لنتائج قابلة للتكرار
+let seed = 20261208;
+const rand = () => { // mulberry32
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+const weighted = (pairs) => { const t = pairs.reduce((a, [, w]) => a + w, 0); let r = rand() * t; for (const [v, w] of pairs) { if ((r -= w) <= 0) return v; } return pairs[pairs.length - 1][0]; };
+const clamp = (x) => Math.max(1, Math.min(5, Math.round(x)));
+
+const DEPARTMENTS = [
+  ['الفرع الرئيسي', 'branch'], ['فرع السوق المركزي', 'branch'], ['فرع الشارع التجاري', 'branch'],
+  ['قسم التحويلات', 'department'], ['قسم المحاسبة', 'department'], ['خدمة العملاء', 'department'], ['تقنية المعلومات', 'department'],
+];
+const FIRST = ['أحمد', 'محمد', 'خالد', 'عبدالله', 'يوسف', 'سالم', 'عمر', 'فهد', 'ناصر', 'إبراهيم', 'سارة', 'مريم', 'هدى', 'نور', 'ريم', 'أسماء', 'حسن', 'علي', 'طارق', 'ماجد', 'هاني', 'وليد', 'منى', 'ليلى'];
+const LAST = ['العمري', 'الحسني', 'السالمي', 'الكثيري', 'البكري', 'الزبيدي', 'المهدي', 'الشامي', 'العطاس', 'باوزير', 'الجابري', 'القحطاني', 'النهدي', 'الهاشمي'];
+const TITLES = { branch: ['صرّاف', 'صرّاف أول', 'مدير فرع', 'موظف خدمة عملاء'], department: ['محاسب', 'موظف تحويلات', 'مسؤول خدمة عملاء', 'فني دعم تقني', 'رئيس قسم'] };
+
+const deptIds = DEPARTMENTS.map(([name, kind]) => ({ id: Number(db.prepare('INSERT INTO departments (name, kind) VALUES (?, ?)').run(name, kind).lastInsertRowid), name, kind }));
+const employees = [];
+const used = new Set();
+for (let i = 0; i < 46; i++) {
+  let name;
+  do { name = `${pick(FIRST)} ${pick(LAST)}`; } while (used.has(name));
+  used.add(name);
+  const d = deptIds[i % deptIds.length];
+  const number = `EMP${String(1001 + i)}`;
+  const code = `DEMO${String(1001 + i)}`;
+  const r = db.prepare('INSERT INTO employees (employee_number, full_name, job_title, department_id, access_code_hash, access_code_set_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(number, name, pick(TITLES[d.kind]), d.id, hashAccessCode(code, config.secret), new Date().toISOString());
+  employees.push({ id: Number(r.lastInsertRowid), number, code, name, department_id: d.id, job_title: null });
+}
+
+const DEMO_PASSWORD = 'Demo-Pass-2026';
+for (const [u, n, role] of [['owner', 'مالك النظام (تجريبي)', 'owner'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager'], ['analyst', 'محلل البيانات (تجريبي)', 'analyst']]) {
+  db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role);
+}
+
+const surveyId = createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' });
+const survey = db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId);
+const sections = loadStructure(db, surveyId);
+
+const TEXT = {
+  js_change: ['زيادة الرواتب بما يتناسب مع غلاء المعيشة', 'وضوح نظام الحوافز والمكافآت', 'تحسين جدول الدوام في أيام الذروة', 'تقدير جهود الموظفين بشكل معلن', 'إتاحة فرص ترقية واضحة', 'تقليل ضغط العمل في نهاية الشهر'],
+  env_productivity: ['بطء النظام وتعطل الشبكة أحياناً', 'كثرة المعاملات في أوقات الذروة مع نقص الموظفين', 'الازعاج داخل الصالة وازدحام العملاء', 'انقطاع الانترنت يؤخر التحويلات', 'عدم وضوح بعض التعليمات الجديدة'],
+  env_procedures_improve: ['إجراءات الموافقة على التحويلات الكبيرة تحتاج تبسيط', 'توثيق إجراءات فتح الحساب في دليل واحد', 'تقليل الأوراق والتواقيع المطلوبة', 'لا يوجد'],
+  env_admin_action: ['توفير موظف إضافي في الفرع وقت الذروة', 'تحسين التكييف والإضاءة في الفرع', 'اجتماع شهري للاستماع للموظفين', 'تحديث أجهزة الكمبيوتر والطابعات', 'توضيح نظام الحوافز'],
+  ch_main: ['ضغط العمل الكبير في نهاية الشهر', 'بطء النظام عند ارسال الحوالات', 'التعامل مع العملاء الغاضبين في أوقات الازدحام', 'تأخر الرد من قسم المحاسبة على الاستفسارات', 'نقص الموظفين في الفرع'],
+  ch_recurring: ['تعطل النظام وانقطاع الشبكة', 'تأخر الموافقات على المعاملات', 'ازدحام العملاء وطول الطوابير', 'عدم وضوح التعليمات عند تغيير الإجراءات', 'لا شيء'],
+  ch_support_needed: ['دورات في استخدام النظام الجديد', 'دعم تقني أسرع عند الأعطال', 'زيادة عدد الموظفين في الفروع', 'تواصل أوضح من الإدارة عند التغييرات'],
+  problem_categories_other: ['مشكلة في المواصلات إلى الفرع', 'نقص في قطع النقد الصغيرة'],
+  food_choice_reason: ['الوجبات الحالية متكررة وغير متنوعة', 'البدل يعطيني حرية اختيار ما يناسبني', 'المطعم الخارجي يوفر جودة أفضل', 'النظام الحالي مناسب ولا يحتاج تغيير', 'أفضل وجبة صحية تعد خصيصاً للموظفين', 'التوقيت الحالي يتأخر كثيراً'],
+  food_choice_other: ['وجبة خفيفة صباحية مع بدل نقدي للغداء', 'التناوب بين مطعمين أسبوعياً'],
+  food_suggestions: ['تنويع الوجبات خلال الأسبوع', 'تقديم الغداء في وقت أبكر', 'إضافة خيارات صحية', 'زيادة كمية الطعام', 'لا يوجد'],
+  dev_skill: ['استخدام برنامج التحويلات بشكل متقدم', 'مهارات التواصل مع العملاء', 'اللغة الإنجليزية', 'كشف العملات المزورة', 'إدارة الوقت'],
+  gen_like: ['روح الفريق والتعاون بين الزملاء', 'سمعة الشركة الطيبة', 'الاستقرار الوظيفي', 'تعامل الإدارة باحترام', 'الخبرة التي أكتسبها في مجال الصرافة'],
+  gen_improve: ['الرواتب والحوافز', 'سرعة الأنظمة التقنية', 'التواصل بين الأقسام', 'نظام التغذية', 'وضوح مسار الترقي'],
+  gen_change_one: ['تبسيط إجراءات الموافقة', 'توزيع المناوبات بعدالة', 'إضافة بدل تغذية', 'تحديث النظام التقني'],
+  gen_suggestion: ['برنامج تقدير شهري للموظف المتميز', 'مكافأة سنوية مرتبطة بالأداء', 'دورات تدريبية منتظمة', 'اجتماع دوري مفتوح مع الإدارة', 'زيادة الرواتب'],
+  gen_message: ['شكراً على هذا الاستبيان ونتمنى أن نرى نتائجه', 'نرجو الاهتمام بالفروع المزدحمة', 'نحتاج تواصلاً أكثر من الإدارة', 'نقدر جهودكم'],
+  gen_notes: ['أتمنى أن يتكرر الاستبيان كل ستة أشهر', 'التكييف في الفرع يحتاج صيانة', ''],
+  nominee_cooperative_reason: ['دائماً يساعد الجميع دون تردد', 'متفهم ويحل المشكلات بهدوء', 'يشرح للموظفين الجدد بصبر', 'يتعاون مع كل الأقسام'],
+  nominee_leader_reason: ['ينظم العمل وقت الضغط بشكل ممتاز', 'يحفز الفريق ويرفع المعنويات', 'قدوة في الالتزام والانضباط'],
+  training_areas_other: ['اللغة الإنجليزية'],
+};
+
+// "مرشحون" محتملون يتكرر اختيارهم بشكل واقعي
+const popularCoop = [employees[3], employees[10], employees[17]];
+const popularLeader = [employees[5], employees[10], employees[22]];
+const respondents = [...employees].sort(() => rand() - 0.5).slice(0, responsesTarget);
+const start = Date.now() - 9 * 24 * 3600_000;
+
+respondents.forEach((emp, idx) => {
+  const mood = rand() * 1.6 - 0.6; // ميل عام لكل موظف
+  const answers = {};
+  for (const s of sections) {
+    for (const q of s.questions) {
+      const bias = { js_salary: -1.1, js_growth: -0.6, env_workload: -0.7, env_stress: 0.8, ch_systems: 0.4, food_quality: -0.7, food_variety: -0.9, food_timing: -0.3, rel_respect: 0.5, rel_help: 0.4, gen_like: 0, mg_listening: -0.3, mg_informed: -0.4, env_tools: -0.2, js_stability: 0.4 }[q.key] || 0;
+      switch (q.type) {
+        case 'profile':
+          if (q.settings.field === 'department') answers[q.key] = emp.department_id;
+          if (q.settings.field === 'job_title') answers[q.key] = db.prepare('SELECT job_title FROM employees WHERE id = ?').get(emp.id).job_title;
+          break;
+        case 'rating': answers[q.key] = clamp(3.4 + mood + bias + (rand() - 0.5) * 1.8); break;
+        case 'single':
+          if (q.key === 'food_choice') answers[q.key] = weighted([['current', 5], ['restaurant', 7], ['kitchen', 4], ['allowance', 11], ['menu', 5], ['other', 1]]);
+          else if (q.key === 'profile_tenure') answers[q.key] = weighted([['lt1', 4], ['1to3', 9], ['3to5', 8], ['5to10', 6], ['gt10', 3]]);
+          else if (q.key === 'dev_training_wish') answers[q.key] = weighted([['yes', 7], ['maybe', 3], ['no', 1]]);
+          else answers[q.key] = pick(q.options).value;
+          break;
+        case 'multi':
+          if (q.key === 'problem_categories') {
+            if (rand() < 0.12) answers[q.key] = ['none'];
+            else answers[q.key] = [...new Set([weighted([['workload', 6], ['tech', 5], ['admin', 3], ['communication', 3], ['resources', 2], ['tasks', 2], ['other', 0.5]]), weighted([['workload', 3], ['tech', 3], ['resources', 3], ['communication', 2], ['admin', 2]])])];
+          } else if (q.key === 'training_areas') {
+            answers[q.key] = [...new Set([weighted([['systems', 5], ['customer_service', 4], ['exchange', 4], ['communication', 2], ['leadership', 2], ['security', 2], ['accounting', 2], ['other', 0.4]]), weighted([['exchange', 3], ['systems', 3], ['security', 2], ['leadership', 2]])])];
+          }
+          break;
+        case 'employee': {
+          const pool = (q.key === 'nominee_cooperative' ? popularCoop : popularLeader).filter((e) => e.id !== emp.id);
+          const r = rand();
+          answers[q.key] = r < 0.15 ? 'none' : r < 0.75 ? pick(pool).id : pick(employees.filter((e) => e.id !== emp.id)).id;
+          break;
+        }
+        default:
+          if (TEXT[q.key] && (q.is_required || rand() < (q.key.endsWith('_reason') ? 0.7 : 0.75))) answers[q.key] = pick(TEXT[q.key]);
+      }
+    }
+  }
+  const when = new Date(start + idx * (8.5 * 24 * 3600_000 / respondents.length) + rand() * 3600_000 * 5);
+  try { saveSubmission(db, survey, emp, answers, { submittedAt: when }); } catch (e) {
+    console.error(`تعذر حفظ إجابة ${emp.number}:`, e.message, e.fields || '');
+  }
+});
+
+// بعض الإجابات تمت مراجعتها
+db.prepare("UPDATE survey_responses SET review_status = 'reviewed' WHERE id IN (SELECT id FROM survey_responses ORDER BY id LIMIT 6)").run();
+db.prepare("UPDATE survey_responses SET review_status = 'follow_up', review_note = 'متابعة ملاحظة ضغط العمل مع مدير الفرع' WHERE id IN (SELECT id FROM survey_responses ORDER BY id DESC LIMIT 3)").run();
+
+const count = db.prepare('SELECT COUNT(*) c FROM survey_responses').get().c;
+const remaining = employees.filter((e) => !db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id)).slice(0, 3);
+console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
+console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
+console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst`);
+console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');
+for (const e of remaining) console.log(`    الرقم الوظيفي: ${e.number}   رمز الدخول: ${e.code}`);
+db.close();

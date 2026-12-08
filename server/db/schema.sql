@@ -1,0 +1,191 @@
+-- نظام استبيان رضا الموظفين — أبو حذيفة للصرافة والتحويلات
+-- SQLite schema (node:sqlite). All statements are idempotent.
+
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- الأقسام والفروع
+CREATE TABLE IF NOT EXISTS departments (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL UNIQUE,
+  kind        TEXT NOT NULL DEFAULT 'department' CHECK (kind IN ('department','branch')),
+  is_active   INTEGER NOT NULL DEFAULT 1,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- الموظفون (بيانات تعريفية فقط — لا تحوي أي إجابة)
+CREATE TABLE IF NOT EXISTS employees (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_number   TEXT NOT NULL UNIQUE,
+  full_name         TEXT NOT NULL,
+  job_title         TEXT,
+  department_id     INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+  access_code_hash  TEXT,
+  access_code_set_at TEXT,
+  is_active         INTEGER NOT NULL DEFAULT 1,
+  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_employees_department ON employees(department_id);
+CREATE INDEX IF NOT EXISTS idx_employees_active ON employees(is_active);
+
+-- الاستبيانات (كل نسخة استبيان مستقل؛ النسخ السابقة تحتفظ بنتائجها)
+CREATE TABLE IF NOT EXISTS surveys (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  title             TEXT NOT NULL,
+  description       TEXT,
+  version           INTEGER NOT NULL DEFAULT 1,
+  status            TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','closed','archived')),
+  identity_mode     TEXT NOT NULL DEFAULT 'confidential' CHECK (identity_mode IN ('confidential','anonymous')),
+  starts_at         TEXT,
+  ends_at           TEXT,
+  parent_survey_id  INTEGER REFERENCES surveys(id) ON DELETE SET NULL,
+  created_by        INTEGER,
+  created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- إعدادات (survey_id = 0 للإعدادات العامة للنظام)
+CREATE TABLE IF NOT EXISTS survey_settings (
+  survey_id   INTEGER NOT NULL,
+  key         TEXT NOT NULL,
+  value       TEXT,
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (survey_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS survey_sections (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  survey_id    INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  key          TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  description  TEXT,
+  icon         TEXT,
+  sort_order   INTEGER NOT NULL DEFAULT 0,
+  is_active    INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (survey_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_sections_survey ON survey_sections(survey_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS survey_questions (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  survey_id       INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  section_id      INTEGER NOT NULL REFERENCES survey_sections(id) ON DELETE CASCADE,
+  key             TEXT NOT NULL,
+  text            TEXT NOT NULL,
+  help_text       TEXT,
+  type            TEXT NOT NULL CHECK (type IN ('rating','single','multi','text','textarea','employee','profile')),
+  scale           TEXT,
+  is_required     INTEGER NOT NULL DEFAULT 0,
+  reverse_scored  INTEGER NOT NULL DEFAULT 0,
+  show_if         TEXT,
+  settings        TEXT,
+  sort_order      INTEGER NOT NULL DEFAULT 0,
+  is_active       INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (survey_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_questions_section ON survey_questions(section_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS survey_options (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id  INTEGER NOT NULL REFERENCES survey_questions(id) ON DELETE CASCADE,
+  value        TEXT NOT NULL,
+  label        TEXT NOT NULL,
+  description  TEXT,
+  icon         TEXT,
+  is_exclusive INTEGER NOT NULL DEFAULT 0,  -- خيار يلغي غيره في الاختيار المتعدد (مثل: لا أواجه مشكلات)
+  sort_order   INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (question_id, value)
+);
+
+-- سجل المشاركة: يمنع تكرار الإرسال (موظف واحد = مشاركة واحدة لكل استبيان)
+-- منفصل عن الإجابات حتى يعمل منع التكرار حتى في الوضع مجهول الهوية.
+CREATE TABLE IF NOT EXISTS survey_participations (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  survey_id     INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  employee_id   INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  submitted_on  TEXT NOT NULL,
+  UNIQUE (survey_id, employee_id)
+);
+
+-- الإجابات التحليلية. employee_id يُملأ فقط في الوضع "سري" ويبقى فارغاً في الوضع "مجهول".
+CREATE TABLE IF NOT EXISTS survey_responses (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  public_id       TEXT NOT NULL UNIQUE,
+  survey_id       INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  employee_id     INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  department_id   INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+  job_title       TEXT,
+  tenure          TEXT,
+  submitted_at    TEXT NOT NULL,
+  review_status   TEXT NOT NULL DEFAULT 'new' CHECK (review_status IN ('new','reviewed','follow_up')),
+  review_note     TEXT,
+  reviewed_by     INTEGER,
+  reviewed_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_responses_survey ON survey_responses(survey_id, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_responses_department ON survey_responses(department_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_responses_employee ON survey_responses(survey_id, employee_id) WHERE employee_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS response_answers (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  response_id   INTEGER NOT NULL REFERENCES survey_responses(id) ON DELETE CASCADE,
+  question_id   INTEGER NOT NULL REFERENCES survey_questions(id) ON DELETE CASCADE,
+  value_number  REAL,
+  value_text    TEXT,
+  value_json    TEXT,
+  UNIQUE (response_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS idx_answers_question ON response_answers(question_id, value_number);
+
+CREATE TABLE IF NOT EXISTS admin_users (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  username         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  full_name        TEXT NOT NULL,
+  password_hash    TEXT NOT NULL,
+  role             TEXT NOT NULL CHECK (role IN ('owner','manager','analyst')),
+  is_active        INTEGER NOT NULL DEFAULT 1,
+  failed_attempts  INTEGER NOT NULL DEFAULT 0,
+  locked_until     TEXT,
+  last_login_at    TEXT,
+  created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  id          TEXT PRIMARY KEY,           -- SHA-256 of the session token (the raw token is never stored)
+  admin_id    INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  csrf_token  TEXT NOT NULL,
+  ip          TEXT,
+  user_agent  TEXT,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions(admin_id);
+
+CREATE TABLE IF NOT EXISTS admin_activity_logs (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id     INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  username     TEXT,
+  action       TEXT NOT NULL,
+  entity_type  TEXT,
+  entity_id    TEXT,
+  details      TEXT,
+  ip           TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_logs_created ON admin_activity_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS ai_insights (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  survey_id       INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  source          TEXT NOT NULL CHECK (source IN ('rules','llm')),
+  content         TEXT NOT NULL,
+  response_count  INTEGER NOT NULL,
+  created_by      INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_insights_survey ON ai_insights(survey_id, created_at);
