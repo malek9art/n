@@ -34,7 +34,6 @@
       fields: [
         { key: 'full_name', label: 'الاسم الرباعي (كما في الهوية)', type: 'text', required: true, max: 120, min_words: 3, half: false },
         { key: 'full_name_en', label: 'الاسم بالإنجليزية (كما في الجواز)', type: 'text', max: 120, latin: true, dir: 'ltr' },
-        { key: 'mother_name', label: 'اسم الأم', type: 'text', max: 80 },
         { key: 'gender', label: 'الجنس', type: 'radio', required: true, options: [o('male', 'ذكر'), o('female', 'أنثى')] },
         { key: 'birth_date', label: 'تاريخ الميلاد', type: 'date', required: true, past: true, min_age: 18 },
         { key: 'birth_place', label: 'مكان الميلاد', type: 'text', max: 80 },
@@ -59,13 +58,15 @@
         { key: 'id_issue_place', label: 'مكان الإصدار', type: 'text', max: 80 },
         { key: 'doc_id_front', label: 'صورة الوثيقة (الوجه الأمامي)', type: 'file', required: true, help: 'صورة واضحة أو ملف PDF، بحد أقصى 2.5 ميجابايت.' },
         { key: 'doc_id_back', label: 'صورة الوثيقة (الوجه الخلفي)', type: 'file' },
-        { key: 'doc_photo', label: 'صورة شخصية حديثة', type: 'file' },
+        { key: 'doc_selfie', label: 'صورة سيلفي وأنت تحمل وثيقة الهوية', type: 'camera', required: true,
+          help: 'تُلتقط مباشرة من كاميرا جهازك (لا يمكن رفعها من المعرض). أمسك الوثيقة بجانب وجهك بحيث يظهر الوجه والوثيقة بوضوح.' },
       ],
     },
     {
       key: 'contact', title: 'التواصل والعنوان', icon: 'home',
       fields: [
         { key: 'phone', label: 'رقم الجوال', type: 'tel', required: true, help: 'سنتواصل معك على هذا الرقم لإكمال فتح الحساب.' },
+        { key: 'whatsapp', label: 'رقم الواتساب', type: 'tel', required: true, same_as: 'phone', help: 'سنرسل لك تحديثات حالة طلبك على واتساب. اكتب الرقم مع مفتاح الدولة إن كان خارج اليمن (مثل ‎+966…).' },
         { key: 'phone_alt', label: 'رقم جوال إضافي', type: 'tel' },
         { key: 'email', label: 'البريد الإلكتروني', type: 'email', max: 120 },
         { key: 'city', label: 'المحافظة / المدينة', type: 'text', required: true, max: 80 },
@@ -101,6 +102,21 @@
   var BY_KEY = {};
   FIELDS.forEach(function (f) { BY_KEY[f.key] = f; });
 
+  /**
+   * رقم دولي لروابط واتساب (wa.me) بلا «+» ولا أصفار بادئة.
+   * الأرقام المحلية اليمنية (7xxxxxxxx أو 07xxxxxxxx) تُسبق بـ 967، والسعودية (05xxxxxxxx) بـ 966.
+   */
+  function waNumber(raw) {
+    if (!raw) return null;
+    var t = normalizeDigits(String(raw)).replace(/[^\d+]/g, '');
+    if (/^\+/.test(t)) t = t.slice(1);
+    else if (/^00/.test(t)) t = t.slice(2);
+    else if (/^0?7\d{8}$/.test(t)) t = '967' + t.replace(/^0/, '');
+    else if (/^05\d{8}$/.test(t)) t = '966' + t.slice(1);
+    t = t.replace(/\D/g, '');
+    return /^\d{8,15}$/.test(t) ? t : null;
+  }
+
   /** يحوّل الأرقام العربية والفارسية إلى أرقام لاتينية. */
   function normalizeDigits(s) {
     return String(s).replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
@@ -125,11 +141,15 @@
   function isISODate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')); }
 
   /** يتحقق من حقل واحد. ctx: { branchIds, files: {fieldKey: true} } */
+  function isFileField(f) { return f.type === 'file' || f.type === 'camera'; }
+
   function validateField(f, raw, ctx) {
     ctx = ctx || {};
-    if (f.type === 'file') {
+    if (isFileField(f)) {
       var has = ctx.files && ctx.files[f.key];
-      return has || !f.required ? { value: null } : { error: 'أرفق هذا المستند' };
+      // الطلب المُدخل بواسطة الموظف في الفرع (العميل حاضر) لا يُلزم بصورة الكاميرا
+      var required = f.required && !(f.type === 'camera' && ctx.staff);
+      return has || !required ? { value: null } : { error: f.type === 'camera' ? 'التقط صورة السيلفي مع الهوية' : 'أرفق هذا المستند' };
     }
     if (f.type === 'consent') return raw === true ? { value: true } : { error: 'يجب الموافقة على الإقرار للمتابعة' };
     if (isEmpty(raw)) return f.required ? { error: 'هذا الحقل مطلوب' } : { value: null };
@@ -202,7 +222,7 @@
         if (!visible(s.show_if, effective) || !visible(f.show_if, effective)) return;
         var r = validateField(f, data[f.key], ctx);
         if (r.error) errors[f.key] = r.error;
-        else if (r.value != null && f.type !== 'file') { clean[f.key] = r.value; effective[f.key] = r.value; }
+        else if (r.value != null && !isFileField(f)) { clean[f.key] = r.value; effective[f.key] = r.value; }
       });
     });
     if (clean.id_issue_date && clean.id_expiry_date && clean.id_issue_date >= clean.id_expiry_date) errors.id_expiry_date = 'تاريخ الانتهاء يجب أن يكون بعد تاريخ الإصدار';
@@ -211,7 +231,7 @@
 
   /** الحقول المطلوبة من نوع ملف والظاهرة حسب البيانات. */
   function visibleFileFields(data) {
-    return FIELDS.filter(function (f) { return f.type === 'file' && fieldVisible(f, data || {}); });
+    return FIELDS.filter(function (f) { return isFileField(f) && fieldVisible(f, data || {}); });
   }
 
   function displayValue(f, v, ctx) {
@@ -231,7 +251,7 @@
 
   return {
     SECTIONS: SECTIONS, FIELDS: FIELDS, BY_KEY: BY_KEY, STATUSES: STATUSES, MAX_FILE_BYTES: MAX_FILE_BYTES, MAX_TOTAL_BYTES: MAX_TOTAL_BYTES, FILE_TYPES: FILE_TYPES,
-    normalizeDigits: normalizeDigits, isEmpty: isEmpty, visible: visible, sectionVisible: sectionVisible, fieldVisible: fieldVisible,
+    normalizeDigits: normalizeDigits, waNumber: waNumber, isFileField: isFileField, isEmpty: isEmpty, visible: visible, sectionVisible: sectionVisible, fieldVisible: fieldVisible,
     validateField: validateField, validate: validate, visibleFileFields: visibleFileFields, displayValue: displayValue,
   };
 });

@@ -61,8 +61,9 @@ for (let i = 0; i < 46; i++) {
 }
 
 const DEMO_PASSWORD = 'Demo-Pass-2026';
-for (const [u, n, role] of [['owner', 'مالك النظام (تجريبي)', 'owner'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager'], ['analyst', 'محلل البيانات (تجريبي)', 'analyst']]) {
-  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role));
+for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريبي)', 'owner', 'surveys,customers'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager', 'surveys,customers'],
+  ['analyst', 'محلل البيانات (تجريبي)', 'analyst', 'surveys'], ['clerk', 'موظف خدمة العملاء (تجريبي)', 'manager', 'customers']]) {
+  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role, scopes));
 }
 
 const surveyId = (await createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' }));
@@ -151,7 +152,7 @@ const remaining = [];
 for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id))) remaining.push(e);
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
-console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst`);
+console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');
 for (const e of remaining) console.log(`    الرقم الوظيفي: ${e.number}   رمز الدخول: ${e.code}`);
 db.close();

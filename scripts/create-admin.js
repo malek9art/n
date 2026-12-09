@@ -32,7 +32,7 @@ function askHidden(question) {
   }
   const problems = passwordProblems(password);
   if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
-  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)').run(username, name, hashPassword(password), role));
+  (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)').run(username, name, hashPassword(password), role, role === 'analyst' ? 'surveys' : 'surveys,customers'));
   (await db.prepare("INSERT INTO admin_activity_logs (username, action, entity_type, details) VALUES (?, 'admin_created_cli', 'admin', ?)").run(username, JSON.stringify({ role })));
   console.log(`✓ تم إنشاء الحساب "${username}" بدور ${role} في ${config.dbFile}`);
 })();

@@ -40,7 +40,7 @@
 
   // ───────────── form ─────────────
   function renderForm() {
-    state.nodes = {}; state.sectionNodes = {};
+    state.nodes = {}; state.sectionNodes = {}; state.syncers = [];
     var wrap = el('div');
     wrap.appendChild(el('section', { class: 'af-intro' }, [
       el('div', null, [
@@ -52,7 +52,8 @@
         el('h2', null, [icon('list', 18), 'جهّز قبل البدء']),
         el('ul', null, [
           el('li', { text: 'وثيقة هوية سارية (بطاقة شخصية، جواز سفر، أو إقامة).' }),
-          el('li', { text: 'رقم جوال فعّال للتواصل.' }),
+          el('li', { text: 'رقم جوال فعّال ورقم واتساب لاستلام تحديثات الطلب.' }),
+          el('li', { text: 'جهاز بكاميرا: ستلتقط صورة سيلفي وأنت تحمل وثيقة الهوية.' }),
           el('li', { text: 'للحساب التجاري: بيانات وصورة السجل التجاري.' }),
         ]),
         el('div', { class: 'privacy' }, [icon('shield', 16), el('span', { text: 'تُستخدم بياناتك لفتح الحساب والتحقق من الهوية وفق المتطلبات التنظيمية فقط، وتُحفظ بشكل آمن ولا يطّلع عليها إلا الموظفون المخوّلون. لا تُحفظ أي نسخة من بياناتك على هذا الجهاز.' })]),
@@ -87,16 +88,17 @@
   }
 
   function fieldId(f) { return 'f_' + f.key; }
+  function runSyncers() { (state.syncers || []).forEach(function (fn) { fn(); }); }
 
   function renderField(f) {
     var id = fieldId(f);
-    var full = ['textarea', 'multi', 'consent', 'file', 'radio'].indexOf(f.type) !== -1 || f.key === 'full_name' || (f.label.length > 45);
+    var full = ['textarea', 'multi', 'consent', 'file', 'camera', 'radio'].indexOf(f.type) !== -1 || f.key === 'full_name' || (f.label.length > 45);
     var wrap = el('div', { class: 'af-field' + (full ? ' full' : ''), dataset: { key: f.key } });
     var labelText = [f.label, f.required && f.type !== 'consent' ? el('span', { class: 'req', 'aria-hidden': 'true', text: '*' }) : null];
     var error = el('div', { class: 'q-error', id: id + '_err', role: 'alert' });
     var control;
     var describedBy = id + '_err';
-    var set = function (v) { state.data[f.key] = v; clearError(f.key); refreshVisibility(); };
+    var set = function (v) { state.data[f.key] = v; clearError(f.key); runSyncers(); refreshVisibility(); };
 
     switch (f.type) {
       case 'text': case 'tel': case 'email': case 'date': {
@@ -109,9 +111,10 @@
           if (f.past) control.setAttribute('max', today);
           if (f.future) control.setAttribute('min', today);
         }
-        control.addEventListener('input', function () { state.data[f.key] = control.value; clearError(f.key); });
+        control.addEventListener('input', function () { state.data[f.key] = control.value; clearError(f.key); runSyncers(); });
         control.addEventListener('change', function () { set(control.value); });
         control.addEventListener('blur', function () { if (control.value) validateOne(f); });
+        if (f.same_as) control = sameAs(f, control);
         break;
       }
       case 'textarea':
@@ -153,14 +156,122 @@
       case 'file':
         control = renderUpload(f, id, describedBy);
         break;
+      case 'camera':
+        control = renderCamera(f, id, describedBy);
+        break;
       default: control = el('span');
     }
-    if (labelText) wrap.appendChild(el(f.type === 'radio' || f.type === 'multi' || f.type === 'file' ? 'div' : 'label', { class: 'label', id: id + '_lbl', for: ['radio', 'multi', 'file'].indexOf(f.type) === -1 ? id : null }, labelText));
+    var divLabel = ['radio', 'multi', 'file', 'camera'].indexOf(f.type) !== -1;
+    if (labelText) wrap.appendChild(el(divLabel ? 'div' : 'label', { class: 'label', id: id + '_lbl', for: divLabel ? null : id }, labelText));
     wrap.appendChild(control);
     if (f.help) wrap.appendChild(el('span', { class: 'hint', text: f.help }));
     wrap.appendChild(error);
     state.nodes[f.key] = { wrap: wrap, error: error, def: f, control: control };
     return wrap;
+  }
+
+  /** حقل «نفس رقم الجوال»: مفعّل افتراضياً، ويُخفي حقل الإدخال وينسخ رقم الجوال. */
+  function sameAs(f, input) {
+    var src = f.same_as;
+    var cb = el('input', { type: 'checkbox', id: 'same_' + f.key, checked: true });
+    var box = el('div', { class: 'same-as' }, [
+      el('label', { class: 'check-inline', for: 'same_' + f.key }, [cb, el('span', { text: 'نفس رقم الجوال' })]),
+      input,
+    ]);
+    function sync() {
+      input.hidden = cb.checked;
+      if (cb.checked) { state.data[f.key] = state.data[src] || null; clearError(f.key); }
+    }
+    cb.addEventListener('change', function () { if (!cb.checked) { input.value = ''; state.data[f.key] = null; } sync(); if (!cb.checked) input.focus(); });
+    state.syncers = state.syncers || [];
+    state.syncers.push(function () { if (cb.checked) state.data[f.key] = state.data[src] || null; });
+    sync();
+    return box;
+  }
+
+  // ───────────── live camera (selfie with ID) ─────────────
+  /**
+   * التقاط مباشر من الكاميرا عبر getUserMedia — لا يوجد اختيار ملف من المعرض.
+   * المعاينة معكوسة (كالمرآة) لسهولة الضبط، والصورة المحفوظة غير معكوسة حتى تبقى كتابة الوثيقة مقروءة.
+   */
+  function renderCamera(f, id, describedBy) {
+    var box = el('div', { class: 'camera', id: id, 'aria-describedby': describedBy, tabindex: '-1' });
+    var stream = null, facing = 'user';
+    function stop() { if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } }
+    function supported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && window.isSecureContext !== false; }
+    function idle() {
+      stop(); clear(box);
+      var d = state.docs[f.key];
+      if (d) {
+        box.appendChild(el('div', { class: 'cam-done' }, [
+          el('img', { class: 'cam-shot', src: d.data, alt: 'صورة السيلفي مع الهوية' }),
+          el('div', { class: 'meta' }, [el('strong', null, [icon('check', 16), ' تم التقاط الصورة']), el('span', { text: fmtSize(d.size) + ' · ' + new Date(d.captured_at).toLocaleTimeString('ar') })]),
+          el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: open }, [icon('refresh', 16), 'إعادة الالتقاط']),
+        ]));
+        return;
+      }
+      box.appendChild(el('div', { class: 'cam-empty' }, [
+        el('div', { class: 'cam-illus', 'aria-hidden': 'true' }, [el('span', { class: 'face' }), el('span', { class: 'card-id' })]),
+        el('div', { class: 'meta' }, [el('strong', { text: 'صورة مباشرة من الكاميرا' }), el('span', { text: 'وجهك ووثيقة الهوية ظاهران معاً، بإضاءة جيدة ودون نظارات شمسية.' })]),
+        el('button', { class: 'btn btn-primary btn-sm cam-open', type: 'button', onclick: open }, [icon('camera', 16), 'فتح الكاميرا']),
+      ]));
+    }
+    function fail(msg) {
+      idle();
+      showError(f.key, msg);
+    }
+    function open() {
+      clearError(f.key);
+      if (!supported()) { fail('المتصفح لا يدعم الكاميرا أو الصفحة غير آمنة. افتح الرابط من متصفح حديث (Chrome أو Safari) على جوال مزوّد بكاميرا.'); return; }
+      stop(); clear(box);
+      box.appendChild(el('div', { class: 'cam-loading' }, [el('div', { class: 'spinner' }), el('span', { text: 'جارٍ تشغيل الكاميرا… اسمح للمتصفح باستخدامها عند الطلب.' })]));
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }).then(function (s) {
+        stream = s;
+        var video = el('video', { class: 'cam-video' + (facing === 'user' ? ' mirror' : ''), autoplay: true, playsinline: true, muted: true });
+        video.setAttribute('playsinline', ''); video.muted = true;
+        video.srcObject = s;
+        var shoot = el('button', { class: 'btn btn-accent cam-shoot', type: 'button' }, [icon('camera', 18), 'التقاط']);
+        var flip = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { facing = facing === 'user' ? 'environment' : 'user'; open(); } }, [icon('refresh', 16), 'تبديل الكاميرا']);
+        var cancel = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: idle }, 'إلغاء');
+        shoot.addEventListener('click', function () {
+          if (!video.videoWidth) return;
+          capture(video).then(function (d) { state.docs[f.key] = d; clearError(f.key); idle(); })
+            .catch(function (e) { fail(e.message); });
+        });
+        clear(box);
+        box.appendChild(el('div', { class: 'cam-live' }, [
+          el('div', { class: 'cam-stage' }, [video, el('div', { class: 'cam-guide', 'aria-hidden': 'true' }, [el('span', { class: 'g-face' }), el('span', { class: 'g-card' })])]),
+          el('p', { class: 'cam-tip', text: 'ضع وجهك داخل الإطار البيضاوي وأمسك الوثيقة داخل المستطيل، ثم اضغط «التقاط».' }),
+          el('div', { class: 'cam-actions' }, [shoot, flip, cancel]),
+        ]));
+        video.play && video.play().catch(function () { /* autoplay */ });
+        setTimeout(function () { var live = box.querySelector('.cam-live'); if (live) live.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50);
+      }).catch(function (e) {
+        var name = e && e.name;
+        fail(name === 'NotAllowedError' || name === 'SecurityError' ? 'لم يُسمح باستخدام الكاميرا. اسمح بالوصول إلى الكاميرا من إعدادات المتصفح ثم أعد المحاولة.'
+          : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'لا توجد كاميرا متاحة على هذا الجهاز. استخدم جوالاً مزوّداً بكاميرا.'
+            : 'تعذّر تشغيل الكاميرا. أغلق التطبيقات التي تستخدمها ثم أعد المحاولة.');
+      });
+    }
+    function capture(video) {
+      return new Promise(function (resolve, reject) {
+        var w = video.videoWidth, h = video.videoHeight, out, size;
+        var tries = [[1600, 0.85], [1280, 0.8], [1024, 0.72], [900, 0.65]];
+        for (var t = 0; t < tries.length; t++) {
+          var k = Math.min(1, tries[t][0] / Math.max(w, h));
+          var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+          c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+          out = c.toDataURL('image/jpeg', tries[t][1]);
+          size = Math.round((out.length - out.indexOf(',') - 1) * 3 / 4);
+          if (size < 700 * 1024) break;
+        }
+        if (!/^data:image\/jpeg/.test(out)) { reject(new Error('تعذّر حفظ الصورة. أعد المحاولة.')); return; }
+        resolve({ name: 'selfie-with-id.jpg', mime: 'image/jpeg', size: size, data: out, captured_at: Date.now() });
+      });
+    }
+    window.addEventListener('pagehide', stop);
+    idle();
+    return box;
   }
 
   // ───────────── uploads ─────────────
@@ -249,7 +360,7 @@
   function showError(key, msg) { var n = state.nodes[key]; if (!n) return; n.error.textContent = msg; n.wrap.classList.add('has-error'); }
   function ctx() {
     var files = {}; Object.keys(state.docs).forEach(function (k) { files[k] = true; });
-    return { branchIds: state.info.branches.length ? state.info.branches.map(function (b) { return b.id; }) : null, files: files };
+    return { branchIds: state.info.branches.length ? state.info.branches.map(function (b) { return b.id; }) : null, files: files, staff: !!state.staff };
   }
   function validateOne(f) {
     var r = D.validateField(f, state.data[f.key], ctx());
@@ -261,7 +372,7 @@
     D.FIELDS.forEach(function (f) { if (errors[f.key]) { showError(f.key, errors[f.key]); if (!first) first = state.nodes[f.key]; } });
     if (first) {
       first.wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      var focusable = first.wrap.querySelector('input:not([type=file]), select, textarea, button');
+      var focusable = first.wrap.querySelector('input:not([type=file]):not([hidden]), select, textarea, button');
       if (focusable) setTimeout(function () { focusable.focus({ preventScroll: true }); }, 350);
     }
     return first;
@@ -270,6 +381,7 @@
   // ───────────── submit ─────────────
   function submit(btn, err) {
     err.hidden = true;
+    runSyncers();
     var res = D.validate(state.data, ctx());
     if (!state.info.branches.length) delete res.errors.branch_id;
     if (Object.keys(res.errors).length) {
@@ -304,7 +416,7 @@
       el('h1', { text: 'تم استلام طلبك بنجاح' }),
       el('p', { text: 'رقم الطلب المرجعي:' }),
       el('div', { class: 'ref-big', text: reference }),
-      el('p', { text: state.staff ? 'تم حفظ الطلب في سجلات العملاء بلوحة التحكم.' : 'احتفظ بهذا الرقم. سيتواصل معك فريقنا على رقم جوالك لاستكمال إجراءات فتح الحساب، وقد يُطلب منك إحضار أصل وثيقة الهوية إلى الفرع.' }),
+      el('p', { text: state.staff ? 'تم حفظ الطلب في سجلات العملاء بلوحة التحكم.' : 'احتفظ بهذا الرقم. سنرسل لك تحديثات حالة الطلب على واتساب، وسيتواصل معك فريقنا لاستكمال إجراءات فتح الحساب، وقد يُطلب منك إحضار أصل وثيقة الهوية إلى الفرع.' }),
       el('div', { style: 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap' }, [
         el('button', { class: 'btn btn-secondary', type: 'button', onclick: renderForm }, [icon('plus', 18), 'تقديم طلب جديد']),
         state.staff ? el('a', { class: 'btn btn-primary', href: '/#/customers' }, 'العودة إلى سجلات العملاء') : null,

@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   full_name        TEXT NOT NULL,
   password_hash    TEXT NOT NULL,
   role             TEXT NOT NULL CHECK (role IN ('owner','manager','analyst')),
+  scopes           TEXT NOT NULL DEFAULT 'surveys,customers',  -- نطاق المستخدم: surveys و/أو customers
   is_active        INTEGER NOT NULL DEFAULT 1,
   failed_attempts  INTEGER NOT NULL DEFAULT 0,
   locked_until     TEXT,
@@ -198,6 +199,7 @@ CREATE TABLE IF NOT EXISTS customer_applications (
   account_type    TEXT NOT NULL CHECK (account_type IN ('individual','business')),
   full_name       TEXT NOT NULL,
   phone           TEXT NOT NULL,
+  whatsapp        TEXT,
   id_type         TEXT,
   id_number       TEXT,
   branch_id       INTEGER REFERENCES departments(id) ON DELETE SET NULL,

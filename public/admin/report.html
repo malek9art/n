@@ -13,14 +13,17 @@
 </head>
 <body class="report-body">
   <div class="report-toolbar">
+    <button class="btn btn-accent btn-sm" id="pdfBtn" type="button" hidden>تنزيل PDF</button>
     <button class="btn btn-primary btn-sm" id="printBtn" type="button">طباعة / حفظ PDF</button>
-    <span class="subtle">اختر «حفظ بتنسيق PDF» من نافذة الطباعة. الرسوم والنصوص العربية تُحفظ كما تظهر.</span>
+    <span class="subtle" id="pdfStatus" role="status">اختر «حفظ بتنسيق PDF» من نافذة الطباعة. الرسوم والنصوص العربية تُحفظ كما تظهر.</span>
   </div>
   <main id="report" class="report"><div class="boot"><div class="spinner"></div></div></main>
   <script src="/vendor/chart.umd.min.js"></script>
   <script src="/assets/icons.js"></script>
   <script src="/assets/ui.js"></script>
   <script src="/admin/charts.js"></script>
+  <script src="/vendor/jspdf.umd.min.js"></script>
+  <script src="/vendor/html2canvas.min.js"></script>
   <script src="/admin/report.js"></script>
 </body>
 </html>

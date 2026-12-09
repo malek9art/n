@@ -25,6 +25,12 @@ body { background: var(--bg); }
 .side-brand img { border-radius: 10px; }
 .side-brand strong { display: block; font-size: 14px; color: var(--primary); line-height: 1.3; }
 .side-brand span { font-size: 11.5px; color: var(--text-3); }
+.nav-list { display: flex; flex-direction: column; gap: 4px; }
+.ws-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 2px 8px; background: var(--surface-2, rgba(8,45,89,.05)); border: 1px solid var(--border); border-radius: 12px; }
+.ws-tab { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; text-align: center; transition: background .15s, color .15s, box-shadow .15s; }
+.ws-tab:hover { color: var(--primary); }
+.ws-tab.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,.08)); }
+.ws-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .nav-group { font-size: 11.5px; color: var(--text-3); padding: 14px 10px 6px; font-weight: 500; letter-spacing: .02em; }
 .nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; color: var(--text-2); font-size: 14px; text-decoration: none !important; transition: background .15s, color .15s; }
 .nav-item:hover { background: var(--surface-2); color: var(--text); }
@@ -318,3 +324,7 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
 .link-note svg { flex: none; margin-top: 3px; }
 @media (max-width: 1200px) { .kpis-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .kpis-6 { grid-template-columns: 1fr 1fr; } .timeline-item { flex-direction: column; gap: 2px; } }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.wa-to { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: #E9F9EF; color: #0B6B3A; }
+.wa-to .num { margin-inline-start: auto; }
+.wa-btn { color: #128C4A; }

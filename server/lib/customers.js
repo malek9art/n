@@ -10,8 +10,9 @@ class CustomerError extends Error {
 }
 
 const STATUS_LABEL = Object.fromEntries(AccountDef.STATUSES.map((s) => [s.value, s.label]));
-const FILE_FIELDS = AccountDef.FIELDS.filter((f) => f.type === 'file');
-const FILE_LABEL = Object.fromEntries(FILE_FIELDS.map((f) => [f.key, f.label]));
+const FILE_FIELDS = AccountDef.FIELDS.filter((f) => AccountDef.isFileField(f));
+// doc_photo: حقل قديم (صورة شخصية) يبقى معروفاً لعرض السجلات السابقة
+const FILE_LABEL = { ...Object.fromEntries(FILE_FIELDS.map((f) => [f.key, f.label])), doc_photo: 'صورة شخصية' };
 
 /** الفروع المتاحة في النموذج: الفروع النشطة، وإن لم توجد فكل الأقسام النشطة. */
 async function listBranches(db) {
@@ -60,22 +61,25 @@ async function createApplication(db, { data, documents, source = 'online', ip = 
   const docsIn = documents && typeof documents === 'object' && !Array.isArray(documents) ? documents : {};
   const files = {};
   for (const f of FILE_FIELDS) if (docsIn[f.key]) files[f.key] = true;
-  const result = AccountDef.validate(data, { branchIds: branches.length ? branches.map((b) => b.id) : null, files });
+  const result = AccountDef.validate(data, { branchIds: branches.length ? branches.map((b) => b.id) : null, files, staff: source === 'staff' });
   if (!branches.length) delete result.errors.branch_id;
   if (Object.keys(result.errors).length) throw new CustomerError('يرجى تصحيح الحقول المحددة.', result.errors);
   const clean = result.data;
   // فك المستندات الظاهرة فقط
   const decoded = [];
   for (const f of AccountDef.visibleFileFields(clean)) {
-    if (docsIn[f.key]) decoded.push({ field: f, doc: decodeDocument(docsIn[f.key], f.key) });
+    if (!docsIn[f.key]) continue;
+    const doc = decodeDocument(docsIn[f.key], f.key);
+    if (f.type === 'camera' && doc.mime !== 'image/jpeg') throw new CustomerError('صورة السيلفي غير صالحة', { [f.key]: 'التقط الصورة من الكاميرا مباشرة' });
+    decoded.push({ field: f, doc });
   }
   if (decoded.reduce((t, d) => t + d.doc.size, 0) > AccountDef.MAX_TOTAL_BYTES) {
     throw new CustomerError('إجمالي حجم المرفقات يتجاوز 3 ميجابايت', { [decoded[0].field.key]: 'إجمالي حجم المرفقات كبير؛ استبدل ملفات PDF بصور' });
   }
   return (await tx(db, async (db) => {
-    const r = (await db.prepare(`INSERT INTO customer_applications (account_type, full_name, phone, id_type, id_number, branch_id, business_name, data, source, submitted_ip)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(clean.account_type, clean.full_name, clean.phone, clean.id_type || null, clean.id_number || null, clean.branch_id || null,
+    const r = (await db.prepare(`INSERT INTO customer_applications (account_type, full_name, phone, whatsapp, id_type, id_number, branch_id, business_name, data, source, submitted_ip)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(clean.account_type, clean.full_name, clean.phone, clean.whatsapp || null, clean.id_type || null, clean.id_number || null, clean.branch_id || null,
         clean.business_name || null, JSON.stringify(clean), source, ip));
     const id = Number(r.lastInsertRowid);
     const reference = `AC-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
@@ -103,15 +107,15 @@ async function listApplications(db, f = {}) {
     const q = AccountDef.normalizeDigits(String(f.q)).trim().slice(0, 100);
     const qc = q.replace(/[\s\-()]/g, '');
     where.push(`(a.reference LIKE ? ESCAPE '\\' OR a.full_name LIKE ? ESCAPE '\\' OR a.business_name LIKE ? ESCAPE '\\'
-                 OR a.phone LIKE ? ESCAPE '\\' OR a.id_number LIKE ? ESCAPE '\\' OR a.account_number LIKE ? ESCAPE '\\')`);
-    params.push(like(q), like(q), like(q), like(qc), like(qc.toUpperCase()), like(q));
+                 OR a.phone LIKE ? ESCAPE '\\' OR a.whatsapp LIKE ? ESCAPE '\\' OR a.id_number LIKE ? ESCAPE '\\' OR a.account_number LIKE ? ESCAPE '\\')`);
+    params.push(like(q), like(q), like(q), like(qc), like(qc), like(qc.toUpperCase()), like(q));
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = (await db.prepare(`SELECT COUNT(*) c FROM customer_applications a ${w}`).get(...params)).c;
   const pageSize = Math.min(100, Math.max(5, Number(f.page_size) || 20));
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(pages, Math.max(1, Number(f.page) || 1));
-  const items = (await db.prepare(`SELECT a.id, a.reference, a.status, a.account_type, a.full_name, a.business_name, a.phone, a.id_type, a.id_number,
+  const items = (await db.prepare(`SELECT a.id, a.reference, a.status, a.account_type, a.full_name, a.business_name, a.phone, a.whatsapp, a.id_type, a.id_number,
                                    a.account_number, a.source, a.created_at, a.updated_at, d.name AS branch,
                                    (SELECT COUNT(*) FROM customer_documents c WHERE c.application_id = a.id) AS documents
                             FROM customer_applications a LEFT JOIN departments d ON d.id = a.branch_id ${w}
@@ -140,7 +144,7 @@ async function getApplication(db, id) {
   const branches = (await db.prepare('SELECT id, name FROM departments').all());
   const sections = AccountDef.SECTIONS.filter((s) => AccountDef.sectionVisible(s, data)).map((s) => ({
     key: s.key, title: s.title, icon: s.icon,
-    fields: s.fields.filter((f) => f.type !== 'file' && f.type !== 'consent' && AccountDef.fieldVisible(f, data))
+    fields: s.fields.filter((f) => !AccountDef.isFileField(f) && f.type !== 'consent' && AccountDef.fieldVisible(f, data))
       .map((f) => ({ key: f.key, label: f.label, value: AccountDef.displayValue(f, data[f.key], { branches }), long: f.type === 'textarea' })),
   }));
   const documents = (await db.prepare(`SELECT c.id, c.kind, c.label, c.filename, c.mime, c.size, c.created_at, u.full_name AS uploaded_by_name
@@ -152,7 +156,7 @@ async function getApplication(db, id) {
     .all(a.id, a.id_number, a.phone)).map((r) => ({ ...r, status_label: STATUS_LABEL[r.status] }));
   delete a.data;
   return {
-    ...a, status_label: STATUS_LABEL[a.status], consent: data.consent === true, is_pep: data.is_pep === 'yes', acts_for_self: data.acts_for_self !== 'no',
+    ...a, wa_number: AccountDef.waNumber(a.whatsapp || a.phone), status_label: STATUS_LABEL[a.status], consent: data.consent === true, is_pep: data.is_pep === 'yes', acts_for_self: data.acts_for_self !== 'no',
     sections, documents, events: events.map((e) => ({ ...e, from_label: STATUS_LABEL[e.from_status] || null, to_label: STATUS_LABEL[e.to_status] || null })), related,
   };
 }
@@ -185,7 +189,7 @@ async function buildCustomersWorkbook(db, filters) {
   const rows = ids.length ? (await db.prepare(`SELECT a.*, d.name AS branch FROM customer_applications a LEFT JOIN departments d ON d.id = a.branch_id
                                         WHERE a.id IN (${ids.map(() => '?').join(',')}) ORDER BY a.id`).all(...ids)) : [];
   const branches = (await db.prepare('SELECT id, name FROM departments').all());
-  const fields = AccountDef.FIELDS.filter((f) => f.type !== 'file');
+  const fields = AccountDef.FIELDS.filter((f) => !AccountDef.isFileField(f));
   const wb = new ExcelJS.Workbook();
   wb.creator = 'أبو حذيفة للصرافة والتحويلات';
   const ws = wb.addWorksheet('سجلات العملاء', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });

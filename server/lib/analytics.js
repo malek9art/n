@@ -127,10 +127,13 @@ function nominationAnalysis(ds) {
     const tally = new Map();
     let preferNot = 0;
     let unanswered = 0;
+    let excludedDeleted = 0;
     for (const r of ds.responses) {
       const v = r.answers[q.key];
       if (v == null) { unanswered++; continue; }
       if (v === 'none') { preferNot++; continue; }
+      // لا يُعتمد ترشيح لموظف محذوف
+      if (!ds.empById.has(Number(v))) { excludedDeleted++; continue; }
       if (!tally.has(v)) tally.set(v, { count: 0, reasons: [] });
       const t = tally.get(v);
       t.count++;
@@ -142,7 +145,7 @@ function nominationAnalysis(ds) {
       .map(([id, t]) => {
         const e = ds.empById.get(Number(id));
         return {
-          employee_id: Number(id), name: e ? e.full_name : 'موظف محذوف', department: e ? e.department_name : null,
+          employee_id: Number(id), name: e.full_name, department: e.department_name,
           count: t.count, pct_of_participants: pct(t.count, participants), pct_of_nominations: pct(t.count, totalNominations),
           reasons: t.reasons,
         };
@@ -152,7 +155,7 @@ function nominationAnalysis(ds) {
     ranking.forEach((x, i) => { if (x.count !== prev) { rank = i + 1; prev = x.count; } x.rank = rank; });
     return {
       key: q.key, text: q.text, label: q.settings.nomination_label || q.text,
-      participants, total_nominations: totalNominations, prefer_not: preferNot, unanswered, ranking,
+      participants, total_nominations: totalNominations, prefer_not: preferNot, unanswered, excluded_deleted: excludedDeleted, ranking,
     };
   });
 }

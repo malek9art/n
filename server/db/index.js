@@ -42,9 +42,21 @@ async function openDatabase(target, { schema = process.env.PG_SCHEMA || 'hudhaif
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   raw.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   raw.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING').run('schema_version', SCHEMA_VERSION);
+  migrateSqlite(raw);
   const db = createSqliteDriver(raw);
   db.file = file;
   return db;
+}
+
+/** ترقيات قواعد SQLite القائمة (إضافة الأعمدة الجديدة). */
+function migrateSqlite(raw) {
+  const cols = (t) => raw.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!cols('admin_users').includes('scopes')) {
+    raw.exec("ALTER TABLE admin_users ADD COLUMN scopes TEXT NOT NULL DEFAULT 'surveys,customers'");
+    // المحلل كان يرى الاستبيانات فقط؛ نحافظ على ذلك
+    raw.exec("UPDATE admin_users SET scopes = 'surveys' WHERE role = 'analyst'");
+  }
+  if (!cols('customer_applications').includes('whatsapp')) raw.exec('ALTER TABLE customer_applications ADD COLUMN whatsapp TEXT');
 }
 
 /** ينفّذ fn داخل معاملة؛ fn تستقبل مقبض المعاملة ويجب أن تستخدمه لكل الاستعلامات. */
