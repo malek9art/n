@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
 const { createAccountsRouter } = require('./routes/accounts');
+const { createPortalRouter } = require('./routes/portal');
 
 function createApp(config, db) {
   if (!db) throw new Error("createApp: db required");
@@ -49,6 +50,7 @@ function createApp(config, db) {
   app.use('/api', noStore, jsonOnly);
   // نموذج فتح الحساب يحمل صور المستندات (حتى 4 ملفات × 6 ميجابايت بترميز base64)
   app.use(['/api/accounts/submit', '/api/admin/customers'], express.json({ limit: '36mb' }));
+  app.use(['/api/admin/hr'], express.json({ limit: '8mb' }));
   app.use('/api', express.json({ limit: '3mb' }));
   app.get('/api/health', async (req, res) => {
     try {
@@ -62,6 +64,7 @@ function createApp(config, db) {
   app.use('/api/employee', createEmployeeRouter({ db, config }));
   app.use('/api/admin', createAdminRouter({ db, config }));
   app.use('/api/accounts', createAccountsRouter({ db, config }));
+  app.use('/api/portal', createPortalRouter({ db, config }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
 
   // vendor assets served locally (no CDN; nothing leaves the company network)
@@ -81,6 +84,10 @@ function createApp(config, db) {
   app.get('/', page('admin/index.html'));
   app.get(['/survey', '/survey/'], page('survey.html'));
   app.get(['/open-account', '/open-account/'], page('open-account.html'));
+  // بوابة الموظف (تُثبَّت على الجوال كتطبيق)
+  app.get(['/employee', '/employee/'], page('employee.html'));
+  app.get('/employee-sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/employee'); res.sendFile(path.join(pub, 'employee-sw.js')); });
+  app.get('/employee.webmanifest', (req, res) => { res.type('application/manifest+json').setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'employee.webmanifest')); });
   app.get(['/admin', '/admin/', '/admin/index.html'], (req, res) => res.redirect(301, '/'));
   app.use('/admin', noStore, express.static(path.join(pub, 'admin'), { index: false }));
   app.use(express.static(pub, { index: false, maxAge: '1h' }));

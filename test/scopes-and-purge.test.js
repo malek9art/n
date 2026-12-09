@@ -32,7 +32,8 @@ test('نطاقات الصلاحية: سجلات العملاء فقط / الاس
 
   await t.test('المالك ينشئ مستخدماً لسجلات العملاء فقط ويعدّل نطاقه', async () => {
     assert.equal((await owner.post('/api/admin/admins', { username: 'cs1', full_name: 'خدمة عملاء', role: 'manager', password: PASSWORD })).status, 400, 'النطاق مطلوب');
-    assert.equal((await owner.post('/api/admin/admins', { username: 'cs1', full_name: 'خدمة عملاء', role: 'manager', scopes: ['hr'], password: PASSWORD })).status, 400);
+    assert.equal((await owner.post('/api/admin/admins', { username: 'cs1', full_name: 'خدمة عملاء', role: 'manager', scopes: ['payroll'], password: PASSWORD })).status, 400, 'الرواتب دون الموارد البشرية');
+    assert.equal((await owner.post('/api/admin/admins', { username: 'cs0', full_name: 'خطأ', role: 'manager', scopes: ['finance'], password: PASSWORD })).status, 400);
     const r = await owner.post('/api/admin/admins', { username: 'cs1', full_name: 'خدمة عملاء', role: 'manager', scopes: ['customers'], password: PASSWORD });
     assert.equal(r.status, 201, r.text);
     const cs = await adminLogin(srv.base, 'cs1');
@@ -40,7 +41,7 @@ test('نطاقات الصلاحية: سجلات العملاء فقط / الاس
     assert.equal((await cs.get('/api/admin/surveys')).status, 403);
     const list = (await owner.get('/api/admin/admins')).body.items;
     assert.deepEqual(list.find((u) => u.username === 'cs1').scopes, ['customers']);
-    assert.deepEqual(list.find((u) => u.username === 'owner').scopes, ['surveys', 'customers'], 'المالك يملك النطاقين دائماً');
+    assert.deepEqual(list.find((u) => u.username === 'owner').scopes, ['surveys', 'customers', 'hr', 'payroll'], 'المالك يملك كل النطاقات دائماً');
     // توسيع النطاق يسري فوراً في الجلسة القائمة (الصلاحيات تُقرأ من قاعدة البيانات مع كل طلب)
     assert.equal((await owner.patch('/api/admin/admins/' + r.body.id, { scopes: 'surveys,customers' })).status, 200);
     assert.equal((await cs.get('/api/admin/surveys')).status, 200);
@@ -48,7 +49,7 @@ test('نطاقات الصلاحية: سجلات العملاء فقط / الاس
     assert.ok(me.permissions.includes('view_logs'));
     // نطاق المالك لا يُقيَّد (يبقى النطاقان)
     assert.equal((await owner.patch('/api/admin/admins/1', { scopes: ['customers'] })).status, 200);
-    assert.deepEqual((await owner.get('/api/admin/me')).body.user.scopes, ['surveys', 'customers']);
+    assert.deepEqual((await owner.get('/api/admin/me')).body.user.scopes, ['surveys', 'customers', 'hr', 'payroll']);
   });
 });
 

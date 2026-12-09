@@ -20,23 +20,30 @@ const { isMeaningful } = require('../lib/textThemes');
 const customers = require('../lib/customers');
 const { purgeEmployee } = require('../lib/employees');
 const QRCode = require('qrcode');
+const { registerHrRoutes } = require('./hr');
+const { registerAdminRequestRoutes } = require('./hr-requests');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
 // الصلاحيات حسب الدور، ثم تُقيَّد بنطاق المستخدم: الاستبيانات و/أو سجلات العملاء.
-const SCOPES = ['surveys', 'customers'];
-const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء' };
+const SCOPES = ['surveys', 'customers', 'hr', 'payroll'];
+const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب' };
 const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external'];
 const CUSTOMER_PERMS = ['view_customers', 'manage_customers', 'export_customers', 'delete_customers'];
-const ALL_PERMS = [...SURVEY_PERMS, ...CUSTOMER_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
+const HR_PERMS = ['view_hr', 'manage_hr', 'manage_portal'];
+// الرواتب حساسة: نطاق مستقل يكشف الراتب في العقود ويسمح بتعديله (ويتطلب نطاق الموارد البشرية)
+const PAYROLL_PERMS = ['view_salaries', 'manage_salaries'];
+const ALL_PERMS = [...SURVEY_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
-  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers'],
-  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers'],
+  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers',
+    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries'],
+  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr'],
 };
+const DEFAULT_SCOPES = 'surveys,customers';
 function parseScopes(v, role) {
   if (role === 'owner') return [...SCOPES];
-  const list = String(v == null ? SCOPES.join(',') : v).split(',').map((x) => x.trim()).filter((x) => SCOPES.includes(x));
+  const list = String(v == null ? DEFAULT_SCOPES : v).split(',').map((x) => x.trim()).filter((x) => SCOPES.includes(x));
   return SCOPES.filter((x) => list.includes(x));
 }
 /** Effective permissions: role permissions filtered by the user's scopes (owner has everything). */
@@ -46,7 +53,9 @@ function permsOf(role, scopes) {
   const sc = parseScopes(scopes, role);
   return PERMISSIONS[role].filter((p) => (SURVEY_PERMS.includes(p) ? sc.includes('surveys')
     : CUSTOMER_PERMS.includes(p) ? sc.includes('customers')
-      : sc.length === SCOPES.length)); // general permissions (logs) only for users with both scopes
+      : HR_PERMS.includes(p) ? sc.includes('hr')
+        : PAYROLL_PERMS.includes(p) ? sc.includes('payroll') && sc.includes('hr')
+          : sc.includes('surveys') && sc.includes('customers'))); // general permissions (logs) for users with surveys + customers
 }
 /** can({role, scopes}, perm) */
 const can = (admin, perm) => !!admin && permsOf(admin.role, admin.scopes).includes(perm);
@@ -634,6 +643,8 @@ function createAdminRouter({ db, config }) {
   router.delete('/employees/:eid', need('manage_employees'), wrap(async (req, res) => {
     const e = (await db.prepare('SELECT * FROM employees WHERE id = ?').get(Number(req.params.eid)));
     if (!e) throw new HttpError(404, 'الموظف غير موجود');
+    const hrData = (await db.prepare('SELECT (SELECT COUNT(*) FROM hr_contracts WHERE employee_id = ?) + (SELECT COUNT(*) FROM hr_documents WHERE employee_id = ?) c').get(e.id, e.id)).c;
+    if (hrData) throw bad('لهذا الموظف ملف في الموارد البشرية (عقود أو مستندات)، لذلك لا يمكن حذفه نهائياً. أوقفه من التعديل بدلاً من ذلك.');
     // حذف نهائي: لا يُعتمد أي تحليل لموظف محذوف (إجاباته المرتبطة به وترشيحاته تُحذف معه)
     const r = (await tx(db, async (db) => purgeEmployee(db, e.id)));
     (await audit(db, req, 'employee_deleted', { entityType: 'employee', entityId: e.id, details: { employee_number: e.employee_number, ...r } }));
@@ -707,14 +718,15 @@ function createAdminRouter({ db, config }) {
   }));
 
   // ───────────── admin users (owner) ─────────────
-  /** يقبل مصفوفة أو نصاً مفصولاً بفواصل؛ المالك يملك النطاقين دائماً. */
+  /** يقبل مصفوفة أو نصاً مفصولاً بفواصل؛ المالك يملك كل النطاقات دائماً. */
   function scopesIn(v, role) {
     if (role === 'owner') return SCOPES.join(',');
     const raw = Array.isArray(v) ? v : String(v == null ? '' : v).split(',');
     const list = raw.map((x) => String(x).trim()).filter(Boolean);
     if (list.some((x) => !SCOPES.includes(x))) throw bad('نطاق الصلاحية غير صالح');
     const out = SCOPES.filter((x) => list.includes(x));
-    if (!out.length) throw bad('اختر نطاق صلاحية واحداً على الأقل: الاستبيانات أو سجلات العملاء');
+    if (!out.length) throw bad('اختر نطاق صلاحية واحداً على الأقل');
+    if (out.includes('payroll') && !out.includes('hr')) throw bad('نطاق الرواتب يتطلب نطاق الموارد البشرية');
     return out.join(',');
   }
   router.get('/admins', need('manage_admins'), async (req, res) => {
@@ -742,7 +754,7 @@ function createAdminRouter({ db, config }) {
     const role = 'role' in b ? oneOf(b.role, ['owner', 'manager', 'analyst'], 'الدور') : u.role;
     const active = 'is_active' in b ? (bool(b.is_active) ? 1 : 0) : u.is_active;
     const scopes = 'scopes' in b || role !== u.role ? scopesIn('scopes' in b ? b.scopes : u.scopes, role) : u.scopes;
-    if (u.id === req.admin.id && (role !== u.role || !active || scopes !== u.scopes)) throw bad('لا يمكنك تغيير دورك أو نطاقك أو إيقاف حسابك بنفسك');
+    if (u.id === req.admin.id && (role !== u.role || !active || scopes !== parseScopes(u.scopes, u.role).join(','))) throw bad('لا يمكنك تغيير دورك أو نطاقك أو إيقاف حسابك بنفسك');
     if (u.role === 'owner' && (role !== 'owner' || !active)) {
       const owners = (await db.prepare("SELECT COUNT(*) c FROM admin_users WHERE role = 'owner' AND is_active = 1").get()).c;
       if (owners <= 1) throw bad('يجب أن يبقى مالك واحد نشط على الأقل');
@@ -934,6 +946,10 @@ function createAdminRouter({ db, config }) {
     res.send(Buffer.from(d.content));
   }));
 
+  // ───────────── الموارد البشرية ─────────────
+  registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
+  registerAdminRequestRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
+
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {
     const text = str(req.query.text, { max: 500, required: true, name: 'النص' });
@@ -953,4 +969,4 @@ function createAdminRouter({ db, config }) {
   return router;
 }
 
-module.exports = { createAdminRouter, PERMISSIONS, can, permsOf };
+module.exports = { createAdminRouter, PERMISSIONS, can, permsOf, SCOPES };

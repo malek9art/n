@@ -61,9 +61,61 @@ for (let i = 0; i < 46; i++) {
 }
 
 const DEMO_PASSWORD = 'Demo-Pass-2026';
-for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريبي)', 'owner', 'surveys,customers'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager', 'surveys,customers'],
-  ['analyst', 'محلل البيانات (تجريبي)', 'analyst', 'surveys'], ['clerk', 'موظف خدمة العملاء (تجريبي)', 'manager', 'customers']]) {
+for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريبي)', 'owner', 'surveys,customers'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager', 'surveys,customers,hr,payroll'],
+  ['analyst', 'محلل البيانات (تجريبي)', 'analyst', 'surveys'], ['clerk', 'موظف خدمة العملاء (تجريبي)', 'manager', 'customers'],
+  ['hrofficer', 'موظف شؤون الموظفين (تجريبي)', 'manager', 'hr']]) {
   (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role, scopes));
+}
+
+// ───── بيانات تجريبية للموارد البشرية ─────
+{
+  const { DEFAULT_TEMPLATE } = require('../server/lib/contracts');
+  const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const tpl = JSON.stringify(DEFAULT_TEMPLATE);
+  const nat = ['national_id', 'national_id', 'passport', 'national_id', 'residence', 'national_id'];
+  for (let i = 0; i < 6; i++) {
+    const e = employees[i];
+    (await db.prepare(`INSERT INTO hr_profiles (employee_id, national_id, id_type, id_expiry, nationality, gender, phone, whatsapp, address, hire_date, emergency_name, emergency_phone)
+                       VALUES (?, ?, ?, ?, 'يمني', ?, ?, ?, 'صنعاء', ?, 'قريب الموظف', '777000111')`)
+      .run(e.id, String(10000000 + i * 1111), nat[i], i === 4 ? day(12) : day(800), i % 2 ? 'female' : 'male', `77${String(1234560 + i)}`, `77${String(1234560 + i)}`, day(-400 + i * 30)));
+  }
+  const contract = async (e, kind, status, start, end, probation, salary, ref) => (await db.prepare(`INSERT INTO hr_contracts (reference, employee_id, kind, status, job_title, department_id,
+      work_location, start_date, end_date, probation_months, basic_salary, allowances, currency, weekly_hours, annual_leave_days, notice_days, clauses, activated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'الفرع الرئيسي', ?, ?, ?, ?, ?, 'YER', 48, 30, 30, ?, ?)`)
+    .run(ref, e.id, kind, status, 'صرّاف', e.department_id, start, end, probation, salary,
+      salary ? JSON.stringify([{ name: 'بدل مواصلات', amount: 20000 }]) : '[]', tpl, status === 'active' ? new Date().toISOString() : null));
+  const y = new Date().getFullYear();
+  await contract(employees[0], 'full_time', 'active', day(-400), null, 3, 180000, `CT-${y}-0001`);
+  await contract(employees[1], 'temporary', 'active', day(-345), day(20), 0, 150000, `CT-${y}-0002`);
+  await contract(employees[2], 'full_time', 'active', day(-70), null, 3, 140000, `CT-${y}-0003`);
+  await contract(employees[3], 'full_time', 'draft', day(5), null, 3, null, `CT-${y}-0004`);
+  // حساب بوابة جاهز لـ EMP1001 (كلمة المرور التجريبية نفسها)، وحساب بكلمة مرور مؤقتة لـ EMP1002
+  (await db.prepare('INSERT INTO employee_accounts (employee_id, password_hash, must_change) VALUES (?, ?, 0)').run(employees[0].id, hashPassword(DEMO_PASSWORD)));
+  (await db.prepare('INSERT INTO employee_accounts (employee_id, password_hash, must_change) VALUES (?, ?, 1)').run(employees[1].id, hashPassword('TEMP2026')));
+  for (const [t, b] of [['مرحباً بك في بوابة الموظف', 'من هنا تقدّم طلباتك وتتابع مستنداتك وإشعارات الموارد البشرية.'], ['تعميم: تحديث جدول الدوام', 'يبدأ العمل بجدول الورديات الجديد من الأسبوع القادم.']]) {
+    (await db.prepare("INSERT INTO employee_notifications (employee_id, batch_id, kind, title, body) VALUES (?, ?, 'announcement', ?, ?)").run(employees[0].id, 'demo-' + t.length, t, b));
+  }
+  // طلبات تجريبية
+  const dd = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const yr = new Date().getFullYear();
+  const reqs = [
+    [0, 'leave', 'approved', { leave_type: 'annual', start_date: dd(-40), end_date: dd(-36), days: 5 }, 'إجازة عائلية', 'تمت الموافقة، نتمنى لك إجازة سعيدة.'],
+    [0, 'leave', 'pending', { leave_type: 'annual', start_date: dd(14), end_date: dd(17), days: 4, substitute: 'سالم' }, 'سفر', null],
+    [0, 'letter', 'in_review', { letter_type: 'salary', addressed_to: 'بنك التضامن' }, 'لفتح حساب بنكي', null],
+    [2, 'advance', 'pending', { amount: 50000, installments: 5 }, 'ظرف عائلي طارئ', null],
+    [3, 'permission', 'pending', { date: dd(1), from_time: '10:00', to_time: '12:00' }, 'مراجعة طبية', null],
+    [4, 'complaint', 'pending', { category: 'environment', incident_date: dd(-3) }, 'التكييف في صالة العملاء معطل منذ أسبوع ويؤثر على العمل.', null],
+    [5, 'suggestion', 'completed', {}, 'إضافة شاشة لعرض أسعار الصرف للعملاء في الصالة.', 'شكراً لاقتراحك، تمت إحالته للإدارة.'],
+  ];
+  let rn = 0;
+  for (const [ei, type, status, data, details, note] of reqs) {
+    rn += 1;
+    const r = await db.prepare('INSERT INTO hr_requests (reference, employee_id, type, status, data, details, decision_note, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(`RQ-${yr}-${String(rn).padStart(4, '0')}`, employees[ei].id, type, status, JSON.stringify(data), details, note, note ? new Date().toISOString() : null);
+    if (status !== 'pending') {
+      (await db.prepare("INSERT INTO hr_request_events (request_id, author_type, kind, to_status, body) VALUES (?, 'admin', 'status', ?, ?)").run(Number(r.lastInsertRowid), status, note));
+    }
+  }
 }
 
 const surveyId = (await createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' }));
@@ -152,7 +204,8 @@ const remaining = [];
 for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id))) remaining.push(e);
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
-console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)`);
+console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)`);
+  console.log(`  بوابة الموظف (/employee): EMP1001 / ${DEMO_PASSWORD}   —   EMP1002 / TEMP2026 (كلمة مرور مؤقتة)`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');
 for (const e of remaining) console.log(`    الرقم الوظيفي: ${e.number}   رمز الدخول: ${e.code}`);
 db.close();

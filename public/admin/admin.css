@@ -26,7 +26,7 @@ body { background: var(--bg); }
 .side-brand strong { display: block; font-size: 14px; color: var(--primary); line-height: 1.3; }
 .side-brand span { font-size: 11.5px; color: var(--text-3); }
 .nav-list { display: flex; flex-direction: column; gap: 4px; }
-.ws-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 2px 8px; background: var(--surface-2, rgba(8,45,89,.05)); border: 1px solid var(--border); border-radius: 12px; }
+.ws-switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; margin: 0 2px 8px; background: var(--surface-2, rgba(8,45,89,.05)); border: 1px solid var(--border); border-radius: 12px; }
 .ws-tab { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; text-align: center; transition: background .15s, color .15s, box-shadow .15s; }
 .ws-tab:hover { color: var(--primary); }
 .ws-tab.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,.08)); }
@@ -328,3 +328,81 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
 .wa-to { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: #E9F9EF; color: #0B6B3A; }
 .wa-to .num { margin-inline-start: auto; }
 .wa-btn { color: #128C4A; }
+
+/* ═════════════ الموارد البشرية ═════════════ */
+.scope-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.hr-chips { margin-bottom: 12px; }
+.hr-alerts { display: flex; flex-direction: column; }
+.hr-alert { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 6px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: start; cursor: pointer; border-radius: 8px; }
+.hr-alert:first-child { border-top: 0; }
+.hr-alert:hover { background: var(--surface-2); }
+.hr-alert .txt { flex: 1; min-width: 0; }
+.hr-alert .badge { flex: none; min-width: 96px; justify-content: center; }
+.row-link { cursor: pointer; }
+.row-link:hover td { background: var(--surface-2); }
+.row-link:focus-visible { outline: 2px solid var(--turq); outline-offset: -2px; }
+.sticky-actions { position: sticky; bottom: -1px; padding: 12px 0 4px; background: linear-gradient(transparent, var(--bg) 35%); display: flex; justify-content: flex-start; }
+.hr-doc { position: relative; display: flex; flex-direction: column; gap: 3px; }
+.hr-doc > a { display: block; }
+.doc-tools { display: flex; gap: 2px; margin-top: 4px; }
+.text-danger { color: var(--danger) !important; }
+.contract-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.cc-head { display: flex; align-items: center; gap: 10px; }
+.cc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+.cc-grid .qa { grid-template-columns: 1fr 1.3fr; padding: 6px 0; font-size: 13px; }
+.cc-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.action-list { display: flex; flex-direction: column; gap: 6px; }
+.action-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; text-align: start; cursor: pointer; transition: border-color .15s, background .15s; }
+.action-item:hover { border-color: var(--turq); background: var(--surface-2); }
+.action-item strong { display: block; font-size: 14px; }
+.action-item small { color: var(--text-2); font-size: 12.5px; }
+.action-item.danger strong { color: var(--danger); }
+.salary-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2); }
+.allow-list { display: flex; flex-direction: column; gap: 6px; }
+.allow-row { display: grid; grid-template-columns: 1fr 150px auto; gap: 6px; align-items: center; }
+.pick-list { max-height: 220px; overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.cred { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cred > div { padding: 12px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
+.cred span { display: block; font-size: 12px; color: var(--text-2); }
+.cred strong { font-size: 20px; letter-spacing: .06em; }
+.tpl-editor { display: flex; flex-direction: column; gap: 12px; }
+.var-chips { margin-top: 8px; }
+.var-chips .badge { cursor: pointer; border: 0; font: inherit; font-size: 11.5px; }
+.clause-edit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.clause-head { display: grid; grid-template-columns: auto 1fr minmax(160px, 240px) auto; gap: 8px; align-items: center; }
+.clause-no { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ice); color: var(--navy); font-size: 12px; font-weight: 700; }
+.clause-tools { display: flex; gap: 2px; }
+@media (max-width: 720px) {
+  .scope-boxes, .pick-list, .cc-grid, .cred { grid-template-columns: 1fr; }
+  .clause-head { grid-template-columns: auto 1fr; }
+  .clause-head select, .clause-tools { grid-column: 1 / -1; }
+}
+
+/* ───────── طلبات الموظفين ───────── */
+.kv > div { display: contents; }
+.req-type { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.req-type .icon { color: var(--turq); }
+.req-sum { max-width: 320px; color: var(--text-2); font-size: 13px; }
+.req-cm { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 8px; font-size: 12px; }
+.req-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.req-details p { margin-top: 4px; line-height: 1.9; white-space: pre-line; overflow-wrap: anywhere; }
+.req-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.drawer-body .alert span { white-space: pre-line; }
+.req-timeline { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.req-timeline li { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); border-inline-start: 3px solid var(--border-strong); }
+.req-timeline li.hr { border-inline-start-color: var(--turq); }
+.req-timeline li.emp { border-inline-start-color: var(--navy); }
+.req-timeline li.internal { background: var(--warning-bg); border-inline-start-color: var(--warning); }
+.req-timeline strong { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.req-timeline p { font-size: 13.5px; color: var(--text-2); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+.req-timeline .subtle { font-size: 11.5px; }
+.req-reply { display: flex; flex-direction: column; gap: 8px; }
+.req-reply-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.req-others { display: flex; flex-direction: column; gap: 6px; }
+.req-other { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: right; cursor: pointer; }
+.req-other:hover { background: var(--surface-2); }
+.req-other > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hr-req-kpi { cursor: pointer; }
+.kpis-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .kpis-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .kpis-5 { grid-template-columns: 1fr 1fr; } }
