@@ -71,6 +71,19 @@ const DEFAULT_GLOBAL_SETTINGS = {
   ai_external_consent_at: '',
   company_name: 'أبو حذيفة للصرافة والتحويلات',
   accounts_form_open: '1',       // استقبال طلبات فتح الحساب عبر الرابط العام
+  // الموارد البشرية: بيانات الشركة في العقود والقيم الافتراضية (قابلة للتعديل من الإعدادات)
+  hr_company_legal_name: 'أبو حذيفة للصرافة والتحويلات',
+  hr_commercial_reg: '',
+  hr_company_address: '',
+  hr_signatory_name: '',
+  hr_signatory_title: 'المدير العام',
+  hr_work_location: 'الفرع الرئيسي',
+  hr_currency: 'YER',
+  hr_weekly_hours: '48',
+  hr_annual_leave_days: '30',
+  hr_notice_days: '30',
+  hr_probation_months: '3',
+  hr_contract_template: '',      // JSON؛ فارغ = القالب الافتراضي
 };
 const DEFAULT_SURVEY_SETTINGS = {
   verification_mode: 'code',     // code = الرقم الوظيفي + رمز الدخول | number = الرقم الوظيفي فقط

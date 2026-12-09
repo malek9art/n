@@ -87,7 +87,7 @@
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'username', text: 'اسم المستخدم' }), user]),
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'password', text: 'كلمة المرور' }), pass]),
       btn,
-      S.demo || (window.APP_CONFIG && APP_CONFIG.demo) ? el('div', { class: 'alert alert-warning' }, [icon('info', 18), el('span', { text: 'نسخة تجريبية: owner أو manager أو analyst — كلمة المرور Demo-Pass-2026' })]) : null,
+      S.demo || (window.APP_CONFIG && APP_CONFIG.demo) ? el('div', { class: 'alert alert-warning' }, [icon('info', 18), el('span', { text: 'نسخة تجريبية: owner أو manager أو analyst أو clerk أو hrofficer — كلمة المرور Demo-Pass-2026' })]) : null,
     ]);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -136,6 +136,7 @@
   var WORKSPACES = [
     { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
     { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
+    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والعقود والبوابة', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -153,6 +154,13 @@
     { group: 'العملاء', ws: 'customers' },
     { id: 'customers', label: 'سجلات العملاء', icon: 'id', perm: 'view_customers', ws: 'customers' },
     { id: 'customer-links', label: 'رابط نموذج فتح الحساب', icon: 'link', perm: 'view_customers', ws: 'customers' },
+    { group: 'الموارد البشرية', ws: 'hr' },
+    { id: 'hr-home', label: 'لوحة الموارد البشرية', icon: 'home', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-employees', label: 'ملفات الموظفين', icon: 'users', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-contracts', label: 'عقود العمل', icon: 'signature', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-notify', label: 'الإشعارات والتعاميم', icon: 'bell', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-links', label: 'رابط بوابة الموظف', icon: 'link', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-settings', label: 'قالب العقد والإعدادات', icon: 'settings', perm: 'view_hr', ws: 'hr' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
@@ -1203,11 +1211,11 @@
         add.addEventListener('click', function () { adminDialog(null, load); });
         page.appendChild(pageHead('المستخدمون والصلاحيات', 'الصلاحيات مطبقة على الخادم لكل طلب، وليست مجرد إخفاء لعناصر الواجهة.', [add]));
         page.appendChild(el('div', { class: 'grid grid-3', style: 'margin-bottom:14px' }, [
-          panel('مالك النظام', null, el('p', { class: 'muted', text: 'كل الصلاحيات في المساحتين: المستخدمون، الإعدادات، النسخ الاحتياطي، التحليل الخارجي، حذف سجلات العملاء.' })),
-          panel('مدير', null, el('p', { class: 'muted', text: 'الاستبيانات: التحليلات، الإجابات بالأسماء، المراجعة، التصدير، إدارة الاستبيان والموظفين. العملاء: الاطلاع، المراجعة والقبول/الرفض، التصدير.' })),
-          panel('محلل', null, el('p', { class: 'muted', text: 'الاستبيانات: التحليلات المجمّعة والإجابات دون أسماء. العملاء: اطلاع فقط. لا تصدير ولا تعديل.' })),
+          panel('مالك النظام', null, el('p', { class: 'muted', text: 'كل الصلاحيات في كل المساحات: المستخدمون، الإعدادات، النسخ الاحتياطي، التحليل الخارجي، حذف سجلات العملاء، والرواتب.' })),
+          panel('مدير', null, el('p', { class: 'muted', text: 'الاستبيانات: التحليلات، الإجابات بالأسماء، المراجعة، إدارة الاستبيان. العملاء: المراجعة والقبول/الرفض، التصدير. الموارد البشرية: الملفات والعقود وبوابة الموظف. الرواتب: رؤية الراتب وتعديله.' })),
+          panel('محلل', null, el('p', { class: 'muted', text: 'اطلاع فقط: التحليلات المجمّعة دون أسماء، سجلات العملاء، وملفات الموارد البشرية دون الرواتب. لا تصدير ولا تعديل.' })),
         ]));
-        page.appendChild(el('div', { class: 'card panel', style: 'margin-bottom:14px' }, el('p', { class: 'muted', style: 'margin:0' }, [icon('info', 14), ' نطاق الصلاحية يحدد ما يصل إليه المستخدم: «سجلات العملاء فقط» لا يرى الاستبيانات ولا الموظفين ولا تحليلاتهم إطلاقاً، و«الاستبيانات فقط» لا يرى بيانات العملاء. سجل العمليات متاح للمدير ذي النطاقين فقط.'])));
+        page.appendChild(el('div', { class: 'card panel', style: 'margin-bottom:14px' }, el('p', { class: 'muted', style: 'margin:0' }, [icon('info', 14), ' نطاق الصلاحية يحدد المساحات التي يصل إليها المستخدم: الاستبيانات، سجلات العملاء، الموارد البشرية، والرواتب. من لا يملك نطاقاً لا يرى بياناته إطلاقاً، و«الرواتب» يكشف الرواتب في العقود ويتطلب نطاق الموارد البشرية. سجل العمليات متاح للمدير الذي يملك نطاقي الاستبيانات والعملاء.'])));
         var tb = el('tbody', null, r.items.map(function (u) {
           return el('tr', null, [
             el('td', null, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: initials(u.full_name) }), el('div', null, [el('span', { text: u.full_name }), el('small', { text: u.username, dir: 'ltr' })])])),
@@ -1229,16 +1237,23 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
-    var SCOPE_OPTS = [['surveys,customers', 'الاستبيانات وسجلات العملاء معاً'], ['customers', 'سجلات العملاء فقط'], ['surveys', 'الاستبيانات والتحليلات فقط']];
-    var scope = el('select', { class: 'select' }, SCOPE_OPTS.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
-    scope.value = u ? (u.scopes || []).join(',') : 'customers';
-    if (!scope.value) scope.value = 'surveys,customers';
+    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)']];
+    var boxes = {};
+    var scope = el('div', { class: 'scope-boxes' }, SCOPE_OPTS.map(function (o) {
+      var cb = el('input', { type: 'checkbox', value: o[0] });
+      boxes[o[0]] = cb;
+      cb.checked = u ? (u.scopes || []).indexOf(o[0]) !== -1 : o[0] === 'customers';
+      return el('label', { class: 'checkbox' }, [cb, el('span', { text: o[1] })]);
+    }));
+    function scopeValue() { return SCOPE_OPTS.map(function (o) { return o[0]; }).filter(function (k) { return boxes[k].checked; }); }
     var scopeHint = el('span', { class: 'hint' });
-    function syncScope() {
+    function syncScope(ev) {
       var owner = role.value === 'owner';
-      if (owner) scope.value = 'surveys,customers';
-      scope.disabled = owner;
-      scopeHint.textContent = owner ? 'مالك النظام يصل إلى كل شيء دائماً.' : scope.value === 'customers' ? 'لن يرى هذا المستخدم الاستبيانات أو الموظفين أو التحليلات.' : scope.value === 'surveys' ? 'لن يرى هذا المستخدم سجلات العملاء ومستنداتهم.' : 'يصل إلى المساحتين حسب دوره.';
+      if (ev && ev.target === boxes.payroll && boxes.payroll.checked) boxes.hr.checked = true;
+      if (ev && ev.target === boxes.hr && !boxes.hr.checked) boxes.payroll.checked = false;
+      Object.keys(boxes).forEach(function (k) { if (owner) boxes[k].checked = true; boxes[k].disabled = owner; });
+      var v = scopeValue();
+      scopeHint.textContent = owner ? 'مالك النظام يصل إلى كل شيء دائماً.' : !v.length ? 'اختر نطاقاً واحداً على الأقل.' : 'لن يرى هذا المستخدم أي بيانات خارج النطاقات المحددة.' + (v.indexOf('hr') !== -1 && v.indexOf('payroll') === -1 ? ' الرواتب ستكون مخفية عنه.' : '');
     }
     role.addEventListener('change', syncScope); scope.addEventListener('change', syncScope); syncScope();
     var pass = el('input', { class: 'input', type: 'password', dir: 'ltr', autocomplete: 'new-password', placeholder: u ? 'اتركه فارغاً للإبقاء على كلمة المرور' : '' });
@@ -1247,11 +1262,11 @@
     UI.modal({ title: u ? 'تعديل المستخدم' : 'مستخدم جديد', body: el('div', { class: 'form-grid' }, [
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'اسم المستخدم' }), username]), el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الاسم الكامل' }), name]),
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الدور' }), role]),
-      el('div', { class: 'field' }, [el('label', { class: 'label', text: 'نطاق الصلاحية' }), scope, scopeHint]),
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'نطاق الصلاحية' }), scope, scopeHint]),
       el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'كلمة المرور' }), pass, el('span', { class: 'hint', text: '10 أحرف على الأقل، تتضمن أحرفاً وأرقاماً.' })]),
       u ? el('div', { class: 'field full' }, active) : null,
     ]), actions: [{ label: 'حفظ', class: 'btn-primary', onClick: function () {
-      var body = { full_name: name.value, role: role.value, scopes: scope.value.split(',') };
+      var body = { full_name: name.value, role: role.value, scopes: scopeValue() };
       if (pass.value) body.password = pass.value;
       if (!u) body.username = username.value;
       else body.is_active = active.querySelector('input').checked;
@@ -1273,6 +1288,12 @@
     customer_viewed: 'الاطلاع على سجل عميل', customer_status_changed: 'تحديث حالة طلب فتح حساب', customer_created: 'إدخال طلب فتح حساب', customer_deleted: 'حذف سجل عميل',
     customer_document_viewed: 'الاطلاع على مستند عميل', customer_document_added: 'إرفاق مستند لعميل', customers_exported: 'تصدير سجلات العملاء',
     accounts_form_opened: 'فتح نموذج فتح الحساب', customer_whatsapp_sent: 'إرسال رسالة واتساب لعميل', customers_pdf: 'تنزيل سجلات العملاء PDF', accounts_form_closed: 'إيقاف نموذج فتح الحساب',
+    hr_employee_created: 'إضافة موظف (الموارد البشرية)', hr_employee_updated: 'تعديل ملف موظف', hr_employee_viewed: 'الاطلاع على ملف موظف',
+    hr_document_added: 'إرفاق مستند موظف', hr_document_updated: 'تعديل مستند موظف', hr_document_deleted: 'حذف مستند موظف', hr_document_viewed: 'الاطلاع على مستند موظف',
+    hr_contract_created: 'إنشاء مسودة عقد', hr_contract_updated: 'تعديل مسودة عقد', hr_contract_deleted: 'حذف مسودة عقد', hr_contract_viewed: 'الاطلاع على عقد',
+    hr_contract_activated: 'اعتماد عقد عمل', hr_contract_ended: 'إنهاء عقد عمل', hr_contract_renewed: 'تجديد عقد عمل', hr_contract_signed_uploaded: 'رفع عقد موقّع',
+    portal_account_create: 'إنشاء حساب بوابة موظف', portal_account_reset: 'إعادة تعيين كلمة مرور موظف', portal_account_disable: 'إيقاف حساب بوابة موظف', portal_account_enable: 'تفعيل حساب بوابة موظف',
+    hr_notification_sent: 'إرسال إشعار للموظفين', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1663,6 +1684,7 @@
 
   // ───────────── share links ─────────────
   PAGES['customer-links'] = function (page) { PAGES.links(page, null, 'customers'); };
+  PAGES['hr-links'] = function (page) { PAGES.links(page, null, 'hr'); };
   PAGES.links = function (page, params, which) {
     which = which || 'surveys';
     var base = location.origin;
@@ -1686,7 +1708,7 @@
       ]);
     }
     clear(page);
-    page.appendChild(pageHead(which === 'customers' ? 'رابط نموذج فتح الحساب' : 'رابط استبيان الموظفين', 'لكل جمهور رابط مستقل. شارك كل رابط مع الفئة المخصصة له فقط.'));
+    page.appendChild(pageHead(which === 'customers' ? 'رابط نموذج فتح الحساب' : which === 'hr' ? 'رابط بوابة الموظف' : 'رابط استبيان الموظفين', 'لكل جمهور رابط مستقل. شارك كل رابط مع الفئة المخصصة له فقط.'));
     var grid = el('div', { class: 'grid grid-3 links-grid' });
     if (which === 'surveys') grid.appendChild(linkCard('استبيان رضا الموظفين', 'يدخل الموظف برقمه الوظيفي ورمز الدخول الخاص به.', '/survey', 'smile',
       survey ? el('span', { class: 'badge badge-dot ' + STATUS[survey.status][1], text: STATUS[survey.status][0] }) : el('span', { class: 'badge', text: 'لا يوجد استبيان' }),
@@ -1694,6 +1716,9 @@
     var formBadge = el('span', { class: 'badge', text: '…' });
     if (which === 'customers') grid.appendChild(linkCard('نموذج فتح حساب العملاء', 'رابط عام يملأ منه العميل بياناته ويرفق صورة هويته.', '/open-account', 'id', formBadge,
       'للعملاء — يمكن نشره في الواتساب ووسائل التواصل، وطباعة رمز QR في الفروع.'));
+    if (which === 'hr') grid.appendChild(linkCard('بوابة الموظف', 'يدخل الموظف برقمه الوظيفي وكلمة مروره ليتابع عقده ومستنداته وإشعاراته، ويمكن تثبيتها على الجوال كتطبيق.', '/employee', 'user',
+      el('span', { class: 'badge badge-dot badge-success', text: 'متاحة' }),
+      'للموظفين فقط — أنشئ لكل موظف حساباً من «ملفات الموظفين» ثم أرسل له الرابط وكلمة المرور المؤقتة.'));
     grid.appendChild(linkCard('لوحة التحكم (الرابط الأساسي)', 'يتطلب اسم مستخدم وكلمة مرور.', '/', 'shield', el('span', { class: 'badge badge-navy', text: 'محمي بكلمة مرور' }),
       'للإدارة فقط — لا تنشره للعامة. الدخول يتطلب حساباً مخوّلاً وكل العمليات تُسجَّل.', { noQr: true }));
     page.appendChild(grid);
@@ -1701,6 +1726,13 @@
       api('/customers?page_size=5').then(function (r) { formBadge.className = 'badge badge-dot ' + (r.form_open ? 'badge-success' : 'badge-warning'); formBadge.textContent = r.form_open ? 'يستقبل الطلبات' : 'متوقف'; }).catch(function () { formBadge.remove(); });
     } else formBadge.remove();
   };
+
+  // ───────────── وحدات إضافية (الموارد البشرية) ─────────────
+  if (window.AdminHR) window.AdminHR({
+    el: el, icon: icon, clear: clear, fmt: fmt, fmtDate: fmtDate, api: api, can: can, go: go, route: route, PAGES: PAGES,
+    pageHead: pageHead, panel: panel, kpi: kpi, badge: badge, emptyState: emptyState, loading: loading, errorBox: errorBox, initials: initials,
+    download: download, csvCell: csvCell, me: function () { return S.me; },
+  });
 
   // ───────────── boot ─────────────
   UI.api('/api/admin/me').then(function (r) {

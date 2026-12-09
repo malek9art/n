@@ -209,7 +209,7 @@ async function fillAccountForm(p, tag) {
         await p.keyboard.press('Escape');
 
         log('desktop: مساحتا العمل منفصلتان');
-        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 2);
+        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 3, 'الاستبيانات + العملاء + الموارد البشرية');
         assert.equal(await p.isVisible('.survey-select'), true);
         await p.click('.ws-tab[data-ws="customers"]');
         await p.waitForURL(/#\/customers/);
@@ -323,6 +323,109 @@ async function fillAccountForm(p, tag) {
       }
       await ctx.close();
     }
+    // ───────── الموارد البشرية (مستخدم بلا صلاحية رواتب) ─────────
+    {
+      log('hr: دخول مسؤول شؤون الموظفين');
+      const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const p = await ctx.newPage();
+      watch(p, 'hr');
+      await p.goto(srv.base + '/');
+      await p.waitForSelector('#username');
+      await p.fill('#username', 'hrofficer');
+      await p.fill('#password', 'Demo-Pass-2026');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('#page .hr-alerts');
+      assert.match(p.url(), /#\/hr-home/, 'يبدأ في لوحة الموارد البشرية');
+      assert.equal(await p.$('.nav-item[data-route="customers"]'), null, 'لا وصول لسجلات العملاء');
+      await shot(p, 'hr-home');
+      for (const r of ['hr-employees', 'hr-contracts', 'hr-notify', 'hr-links', 'hr-settings']) {
+        log('hr: صفحة ' + r);
+        await p.goto(srv.base + '/#/' + r);
+        await p.waitForFunction(() => document.querySelector('#page .page-head, #page h1') && !document.querySelector('#page .skeleton'));
+        await p.waitForTimeout(150);
+        await shot(p, r);
+      }
+      log('hr: الرواتب مخفية عن مستخدم بلا صلاحية رواتب');
+      const list = await p.evaluate(() => fetch('/api/admin/hr/contracts').then((r) => r.json()));
+      assert.equal(list.salary_hidden, true);
+      assert.ok(list.items.every((c) => !('basic_salary' in c)));
+      log('hr: ملف موظف (الدرج)');
+      await p.goto(srv.base + '/#/hr-employees');
+      await p.waitForSelector('#page tbody tr');
+      await p.click('#page tbody tr');
+      await p.waitForSelector('.drawer, [role=dialog]');
+      await shot(p, 'hr-drawer');
+      log('hr: مستند العقد');
+      const active = list.items.find((c) => c.status === 'active');
+      await p.goto(srv.base + '/contract.html?id=' + active.id);
+      await p.waitForSelector('.pg');
+      await p.waitForSelector('#notice >> text=لا يملك صلاحية الرواتب'); // تنبيه إخفاء الراتب
+      assert.equal(await p.isVisible('#pdfBtn'), false, 'لا تنزيل دون صلاحية الرواتب');
+      await ctx.close();
+    }
+
+    // ───────── بوابة الموظف ─────────
+    {
+      log('portal: دخول خاطئ ثم صحيح');
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar' });
+      const p = await ctx.newPage();
+      watch(p, 'portal');
+      await p.goto(srv.base + '/employee');
+      await p.waitForSelector('#empNum');
+      assert.equal(await p.getAttribute('link[rel=manifest]', 'href'), '/employee.webmanifest');
+      await p.fill('#empNum', 'EMP1001');
+      await p.fill('#empPw', 'wrong-pass-1');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.form-error:not([hidden])');
+      await p.fill('#empPw', 'Demo-Pass-2026');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.emp-hello');
+      await p.waitForSelector('.emp-tabs:not([hidden])');
+      assert.ok(await p.isVisible('text=عقدي الحالي'));
+      await shot(p, 'portal-home');
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'البوابة بلا تمرير أفقي');
+      log('portal: الإشعارات وتعليمها كمقروءة');
+      const unreadBefore = Number(await p.textContent('.emp-dot'));
+      await p.click('.emp-tab[href="#/notifications"]');
+      await p.waitForSelector('.emp-notif.unread');
+      await p.click('.emp-notif.unread');
+      await p.waitForSelector('.modal');
+      await p.keyboard.press('Escape');
+      await p.waitForFunction((n) => { const d = document.querySelector('.emp-dot'); return (d ? Number(d.textContent) : 0) === n - 1; }, unreadBefore);
+      for (const r of ['contract', 'documents', 'profile']) {
+        log('portal: ' + r);
+        await p.click(`.emp-tab[href="#/${r}"]`);
+        await p.waitForFunction((rr) => location.hash === '#/' + rr && document.querySelector('.emp-hello') && !document.querySelector('.loading-screen'), r);
+        await shot(p, 'portal-' + r);
+      }
+      log('portal: مستند العقد من البوابة');
+      await p.click('.emp-tab[href="#/contract"]');
+      await p.waitForSelector('a[href*="src=portal"]');
+      await p.click('a.btn-primary[href*="src=portal"]');
+      await p.waitForSelector('.pg');
+      assert.ok(await p.isVisible('#backBtn'));
+      await ctx.close();
+
+      log('portal: كلمة مؤقتة تفرض التغيير');
+      const c2 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar' });
+      const q = await c2.newPage();
+      watch(q, 'portal-temp');
+      await q.goto(srv.base + '/employee');
+      await q.waitForSelector('#empNum');
+      await q.fill('#empNum', 'EMP1002');
+      await q.fill('#empPw', 'TEMP2026');
+      await q.click('button[type=submit]');
+      await q.waitForSelector('#newPw');
+      assert.equal(await q.isVisible('.emp-tabs'), false, 'لا تنقل قبل تغيير الكلمة المؤقتة');
+      await q.fill('#curPw', 'TEMP2026');
+      await q.fill('#newPw', 'MyNewPass2026');
+      await q.fill('#newPw2', 'MyNewPass2026');
+      await q.click('button[type=submit]');
+      await q.waitForSelector('.emp-hello');
+      await q.waitForSelector('.emp-tabs:not([hidden])');
+      await c2.close();
+    }
+
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
   } catch (e) {

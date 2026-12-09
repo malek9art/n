@@ -31,13 +31,13 @@ function sniffMime(buf) {
 }
 
 /** يفك ترميز مستند base64 ويتحقق من نوعه وحجمه. */
-function decodeDocument(doc, fieldName) {
+function decodeDocument(doc, fieldName, maxBytes = AccountDef.MAX_FILE_BYTES) {
   if (!doc || typeof doc !== 'object' || typeof doc.data !== 'string') throw new CustomerError('مستند غير صالح', { [fieldName]: 'ملف غير صالح' });
   const b64 = doc.data.replace(/^data:[^;]+;base64,/, '');
   if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new CustomerError('مستند غير صالح', { [fieldName]: 'ملف غير صالح' });
   const buf = Buffer.from(b64, 'base64');
   if (!buf.length) throw new CustomerError('مستند فارغ', { [fieldName]: 'الملف فارغ' });
-  if (buf.length > AccountDef.MAX_FILE_BYTES) throw new CustomerError('حجم المستند كبير', { [fieldName]: 'حجم الملف يتجاوز 2.5 ميجابايت' });
+  if (buf.length > maxBytes) throw new CustomerError('حجم المستند كبير', { [fieldName]: `حجم الملف يتجاوز ${+(maxBytes / 1048576).toFixed(1)} ميجابايت` });
   const mime = sniffMime(buf);
   if (!mime) throw new CustomerError('نوع المستند غير مدعوم', { [fieldName]: 'الأنواع المسموحة: JPG أو PNG أو WEBP أو PDF' });
   const name = String(doc.name || '').replace(/[^\p{L}\p{N}._\- ]/gu, '').slice(0, 120) || 'document';
