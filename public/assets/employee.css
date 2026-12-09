@@ -80,3 +80,62 @@ a.emp-row:hover strong { color: var(--turq-600); }
 }
 [data-theme="dark"] .emp-tabs { background: rgba(12, 31, 54, .94); }
 [data-theme="dark"] .emp-tab.active { color: var(--primary); background: var(--info-bg); }
+
+/* ───────── الطلبات ───────── */
+.emp-hello-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.emp-back { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-3); margin-bottom: 6px; text-decoration: none !important; }
+.emp-back:hover { color: var(--turq-600); }
+.emp-reqs { display: flex; flex-direction: column; gap: 6px; }
+.emp-req { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); text-decoration: none !important; background: var(--surface); transition: border-color .15s, background .15s; }
+.emp-req:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.emp-req:focus-visible { outline: none; box-shadow: var(--ring); }
+.emp-req-body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.emp-req-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.emp-req-top strong { font-size: 14px; font-weight: 600; }
+.emp-req-sum { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.emp-req .subtle { font-size: 11.5px; }
+.emp-seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-2); margin-bottom: 12px; }
+.emp-seg button { border: 0; background: none; font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 9px; color: var(--text-2); cursor: pointer; }
+.emp-seg button.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: var(--shadow-sm); }
+.emp-seg button:focus-visible { outline: none; box-shadow: var(--ring); }
+
+.emp-balance { display: grid; grid-template-columns: 1.6fr repeat(3, 1fr); gap: 12px; padding: 16px 20px; align-items: end; }
+.emp-balance > div { display: flex; flex-direction: column; gap: 2px; }
+.emp-balance strong { font-size: 28px; line-height: 1.1; color: var(--primary); }
+.emp-balance b { font-size: 17px; }
+.emp-balance .subtle { font-size: 12px; }
+
+.emp-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.emp-type { display: flex; flex-direction: column; gap: 6px; padding: 16px; color: var(--text); text-decoration: none !important; transition: border-color .15s, transform .15s; }
+.emp-type:hover { border-color: var(--turq); transform: translateY(-1px); }
+.emp-type:focus-visible { outline: none; box-shadow: var(--ring); }
+.emp-type strong { font-size: 14.5px; }
+.emp-type .subtle { font-size: 12px; line-height: 1.6; }
+
+.emp-form { display: flex; flex-direction: column; gap: 14px; }
+.emp-form .req { color: var(--danger); }
+.emp-file { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.emp-file-name { font-size: 13px; overflow-wrap: anywhere; }
+.emp-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.emp-details p { margin-top: 4px; line-height: 1.9; white-space: pre-line; overflow-wrap: anywhere; }
+
+.emp-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.emp-timeline li { position: relative; display: flex; gap: 12px; padding: 0 0 16px; }
+.emp-timeline li::before { content: ''; position: absolute; inset-inline-start: 5px; top: 14px; bottom: 0; width: 2px; background: var(--border); }
+.emp-timeline li:last-child::before { display: none; }
+.emp-tl-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border-strong); flex: none; margin-top: 5px; position: relative; }
+.emp-timeline li.hr .emp-tl-dot { background: var(--turq); }
+.emp-timeline li.mine .emp-tl-dot { background: var(--navy); }
+.emp-timeline li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.emp-timeline strong { font-size: 13.5px; }
+.emp-timeline p { font-size: 13.5px; color: var(--text-2); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+.emp-timeline .subtle { font-size: 11.5px; }
+.emp-reply { display: flex; gap: 8px; align-items: flex-end; margin-top: 4px; }
+.emp-reply .textarea { flex: 1; min-height: 44px; }
+
+@media (max-width: 560px) {
+  .emp-balance { grid-template-columns: repeat(3, 1fr); padding: 14px 16px; }
+  .emp-balance > div:first-child { grid-column: 1 / -1; }
+  .emp-types { gap: 8px; }
+  .emp-type { padding: 14px; }
+}

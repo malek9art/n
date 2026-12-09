@@ -1,12 +1,11 @@
 /* عقد العمل: يُعرض كصفحات A4 قابلة للطباعة والتنزيل PDF.
-   ?id=رقم العقد  &src=portal (بوابة الموظف) أو admin (لوحة التحكم، افتراضي)  &download=1 للتنزيل المباشر */
+   ?id=رقم العقد  &download=1 للتنزيل المباشر. للوحة التحكم فقط (العقد لا يُعرض في بوابة الموظف). */
 (function () {
   'use strict';
   var el = UI.el, clear = UI.clear;
   var root = document.getElementById('report');
   var notice = document.getElementById('notice');
   var qs = new URLSearchParams(location.search);
-  var portal = qs.get('src') === 'portal';
   var pages = [];
   var fileName = 'contract.pdf';
   var docTitle = 'عقد عمل';
@@ -77,7 +76,7 @@
     pages.forEach(function (p, i) { p.no.textContent = 'صفحة ' + (i + 1) + ' من ' + pages.length; });
 
     clear(notice);
-    if (!portal && d.missing && d.missing.length) {
+    if (d.missing && d.missing.length) {
       notice.appendChild(el('div', { class: 'alert alert-warning' }, el('span', { text: 'بيانات ناقصة تظهر كفراغات في العقد: ' + d.missing.join('، ') + '. أكملها من ملف الموظف أو إعدادات الموارد البشرية.' })));
     }
     if (draft) notice.appendChild(el('div', { class: 'alert alert-info' }, el('span', { text: 'هذه مسودة للمراجعة ولا تُعدّ عقداً نافذاً حتى اعتمادها وتوقيعها.' })));
@@ -124,7 +123,6 @@
   }
 
   var id = Number(qs.get('id'));
-  if (portal) document.getElementById('backBtn').hidden = false;
   if (!id) fail(new Error('لم يُحدد العقد.'));
-  else UI.api((portal ? '/api/portal/contracts/' : '/api/admin/hr/contracts/') + id).then(render).catch(fail);
+  else UI.api('/api/admin/hr/contracts/' + id).then(render).catch(fail);
 })();

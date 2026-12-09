@@ -173,15 +173,11 @@ test('الموارد البشرية', async (t) => {
     assert.ok(me.unread >= 2, 'إشعارات اعتماد العقد والمستند');
 
     const home = (await p.get('/api/portal/home')).body;
-    assert.equal(home.contract, null, 'العقد أُنهي في اختبار سابق');
-    const contracts = (await p.get('/api/portal/contracts')).body.items;
-    assert.ok(contracts.length >= 2 && contracts.every((c) => c.status !== 'draft'));
-    const doc = (await p.get('/api/portal/contracts/' + contracts[0].id)).body;
-    assert.ok(doc.document.clauses.length > 5);
-    assert.equal(doc.contract.basic_salary, 120000, 'الموظف يرى راتبه في عقده');
-    // لا يصل إلى عقد زميل
-    const other = (await srv.db.prepare("SELECT id FROM hr_contracts WHERE employee_id != ? AND status = 'active' LIMIT 1").get(emp)).id;
-    assert.equal((await p.get('/api/portal/contracts/' + other)).status, 404);
+    assert.ok(!('contract' in home), 'العقد لا يظهر في البوابة');
+    assert.equal((await p.get('/api/portal/contracts')).status, 404, 'لا مسار للعقود في البوابة');
+    // العقد الموقّع لا يمكن إظهاره للموظف
+    const signed = await hr.post(`/api/admin/hr/employees/${emp}/documents`, { kind: 'signed_contract', visible_to_employee: true, document: { name: 's.png', data: PNG } });
+    assert.equal(signed.status, 201);
 
     const docs = (await p.get('/api/portal/documents')).body.items;
     assert.equal(docs.length, 1, 'المستندات المخفية لا تظهر');
@@ -190,7 +186,7 @@ test('الموارد البشرية', async (t) => {
     assert.ok(!('notes' in prof.profile));
 
     const n = (await p.get('/api/portal/notifications')).body.items;
-    assert.ok(n.some((x) => x.kind === 'contract'));
+    assert.ok(n.some((x) => x.kind === 'contract' && !x.link), 'إشعار العقد بلا رابط للعرض');
     assert.equal((await p.post('/api/portal/notifications/read', { ids: [n[0].id] })).status, 200);
     assert.equal((await p.post('/api/portal/notifications/read', { ids: [n[0].id] }, { headers: { 'x-csrf-token': 'bad' } })).status, 403);
 
@@ -214,12 +210,77 @@ test('الموارد البشرية', async (t) => {
     assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM push_subscriptions WHERE employee_id = ?').get(emp)).c, 0);
   });
 
+  await t.test('طلبات الموظف: إجازة، شكوى سرية، ردود، قرار، إلغاء', async () => {
+    const p = await portalLogin(srv.base, 'EMP1001', PASSWORD);
+    const meta = (await p.get('/api/portal/requests/meta')).body;
+    assert.ok(meta.types.some((x) => x.key === 'leave') && meta.types.some((x) => x.key === 'grievance'));
+    assert.equal(meta.leave_balance.used, 5, 'إجازة سنوية معتمدة في البيانات التجريبية');
+    const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    // تحقق المدخلات
+    assert.equal((await p.post('/api/portal/requests', { type: 'leave', data: { leave_type: 'annual', start_date: day(30), end_date: day(28) } })).status, 400);
+    assert.equal((await p.post('/api/portal/requests', { type: 'nope', data: {} })).status, 400);
+    assert.equal((await p.post('/api/portal/requests', { type: 'complaint', data: { category: 'colleague' } })).status, 400, 'التفاصيل مطلوبة');
+    assert.equal((await p.post('/api/portal/requests', { type: 'leave', data: { leave_type: 'annual', start_date: day(15), end_date: day(16) } })).status, 400, 'تتداخل مع طلب قائم');
+    const lv = await p.post('/api/portal/requests', { type: 'leave', data: { leave_type: 'sick', start_date: day(40), end_date: day(42) }, details: 'عملية', attachment: { name: 'r.png', data: PNG } });
+    assert.equal(lv.status, 201, lv.text);
+    assert.match(lv.body.reference, /^RQ-\d{4}-\d{4}$/);
+    const cp = await p.post('/api/portal/requests', { type: 'complaint', data: { category: 'colleague' }, details: 'تفاصيل الشكوى للاختبار' });
+    assert.equal(cp.status, 201);
+    const mine = (await p.get('/api/portal/requests')).body.items;
+    assert.equal(mine[0].id, cp.body.id);
+    assert.match(mine.find((x) => x.id === lv.body.id).summary, /3 أيام/);
+    // لا يرى طلبات غيره
+    const others = (await srv.db.prepare("SELECT r.id FROM hr_requests r JOIN employees e ON e.id = r.employee_id WHERE e.employee_number != 'EMP1001' LIMIT 1").get()).id;
+    assert.equal((await p.get('/api/portal/requests/' + others)).status, 404);
+
+    // الإدارة: الشكوى سرية عن المحلل ومن يملك العرض فقط
+    const anal2 = (await analyst.get('/api/admin/hr/requests?status=all'));
+    assert.equal(anal2.status, 403, 'المحلل بلا نطاق موارد بشرية');
+    const viewer = (await owner.post('/api/admin/admins', { username: 'hrview', full_name: 'عرض فقط', role: 'analyst', scopes: ['hr'], password: PASSWORD }));
+    assert.equal(viewer.status, 201, viewer.text);
+    const hv = await adminLogin(srv.base, 'hrview');
+    const vlist = (await hv.get('/api/admin/hr/requests?status=all')).body.items;
+    assert.ok(vlist.length && vlist.every((x) => x.type !== 'complaint'), 'الشكاوى مخفية عن صلاحية العرض');
+    assert.equal((await hv.get('/api/admin/hr/requests/' + cp.body.id)).status, 403);
+    assert.equal((await hv.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'approved' })).status, 403);
+    const list = (await hr.get('/api/admin/hr/requests')).body;
+    assert.ok(list.items.some((x) => x.id === cp.body.id) && list.counts.pending >= 2);
+    assert.ok((await hr.get('/api/admin/hr/overview')).body.requests.pending >= 2);
+
+    const det = (await hr.get('/api/admin/hr/requests/' + lv.body.id)).body;
+    assert.equal(det.request.employee_number, 'EMP1001');
+    assert.ok(det.leave_balance && det.request.attachment);
+    assert.equal((await hr.get(`/api/admin/hr/requests/${lv.body.id}/attachment`, { raw: true })).headers.get('content-type'), 'image/png');
+    // رد داخلي لا يراه الموظف، ورد عادي يصله بإشعار
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/comments`, { body: 'ملاحظة داخلية', internal: true })).status, 201);
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/comments`, { body: 'يرجى إرسال التقرير الأصلي' })).status, 201);
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'rejected' })).status, 400, 'الرفض يتطلب سبباً');
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'completed' })).status, 400, 'الإجازة تُقبل أو تُرفض');
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'in_review' })).status, 200);
+    assert.equal((await p.post(`/api/portal/requests/${lv.body.id}/cancel`)).status, 400, 'لا إلغاء بعد بدء المراجعة');
+    assert.equal((await p.post(`/api/portal/requests/${lv.body.id}/comments`, { body: 'أرسلته اليوم' })).status, 201);
+    const ap = await hr.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'approved', days: 2, note: 'اعتُمدت يومان' });
+    assert.equal(ap.status, 200, ap.text);
+    const view = (await p.get('/api/portal/requests/' + lv.body.id)).body;
+    assert.equal(view.request.status, 'approved');
+    assert.equal(view.request.data.days, 2);
+    assert.ok(!view.events.some((e) => e.internal || e.body === 'ملاحظة داخلية'), 'الملاحظة الداخلية مخفية');
+    assert.ok(view.events.some((e) => e.author === 'admin' && e.author_name === 'الموارد البشرية'));
+    assert.equal((await p.post(`/api/portal/requests/${lv.body.id}/comments`, { body: 'شكراً' })).status, 400, 'الطلب مغلق');
+    assert.equal((await hr.post(`/api/admin/hr/requests/${lv.body.id}/status`, { status: 'rejected', note: 'x' })).status, 400, 'لا تغيير بعد الإغلاق');
+    const notes = (await p.get('/api/portal/notifications')).body.items;
+    assert.ok(notes.some((x) => x.kind === 'request' && x.link === '#/requests/' + lv.body.id));
+    // الإلغاء من الموظف
+    assert.equal((await p.post(`/api/portal/requests/${cp.body.id}/cancel`)).status, 200);
+    assert.equal((await p.get('/api/portal/requests/' + cp.body.id)).body.request.status, 'cancelled');
+  });
+
   await t.test('بيانات الدخول التجريبية للبوابة وقفل الحساب بعد محاولات فاشلة', async () => {
     const ok = await portalLogin(srv.base, 'EMP1001', PASSWORD);
     assert.equal(ok.login.status, 200);
     assert.equal(ok.login.body.must_change, false);
     const home = (await ok.get('/api/portal/home')).body;
-    assert.equal(home.contract.kind, 'full_time');
+    assert.ok(home.requests.length >= 1 && home.open_requests >= 1);
     for (let i = 0; i < 5; i++) await portalLogin(srv.base, 'EMP1002', 'nope-nope1');
     assert.equal((await portalLogin(srv.base, 'EMP1002', 'TEMP2026')).login.status, 423);
   });

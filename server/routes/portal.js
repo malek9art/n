@@ -9,8 +9,10 @@ const {
   hashPassword, verifyPassword, randomToken, signToken, verifyToken, parseCookies, cookieString, createRateLimiter,
 } = require('../lib/security');
 const HR = require('../lib/hr');
+const R = require('../lib/requests');
 const { vapidKeys } = require('../lib/notify');
 const { sendDocument } = require('./hr');
+const { registerPortalRequestRoutes } = require('./hr-requests');
 
 const COOKIE = 'hs_portal';
 const SESSION_DAYS = 30;
@@ -114,19 +116,19 @@ function createPortalRouter({ db, config }) {
 
   router.get('/home', ready, wrap(async (req, res) => {
     const id = req.emp.id;
-    const profile = (await db.prepare('SELECT phone, hire_date, id_expiry FROM hr_profiles WHERE employee_id = ?').get(id)) || {};
-    const active = await db.prepare("SELECT * FROM hr_contracts WHERE employee_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1").get(id);
+    const profile = (await db.prepare('SELECT hire_date, id_expiry FROM hr_profiles WHERE employee_id = ?').get(id)) || {};
     const notifications = await db.prepare('SELECT id, kind, title, body, link, read_at, created_at FROM employee_notifications WHERE employee_id = ? ORDER BY id DESC LIMIT 5').all(id);
-    const docs = (await db.prepare('SELECT COUNT(*) c FROM hr_documents WHERE employee_id = ? AND visible_to_employee = 1').get(id)).c;
+    const docs = (await db.prepare("SELECT COUNT(*) c FROM hr_documents WHERE employee_id = ? AND visible_to_employee = 1 AND kind != 'signed_contract'").get(id)).c;
+    const requests = await db.prepare("SELECT id, reference, type, status, data, created_at, updated_at FROM hr_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 3").all(id);
+    const open = (await db.prepare("SELECT COUNT(*) c FROM hr_requests WHERE employee_id = ? AND status IN ('pending','in_review')").get(id)).c;
     const reminders = [];
     const t = HR.today();
     const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
     if (profile.id_expiry && profile.id_expiry <= soon) reminders.push(profile.id_expiry < t ? 'هويتك منتهية — سلّم نسخة محدّثة للموارد البشرية.' : 'تنتهي هويتك قريباً — جدّدها وسلّم نسخة للموارد البشرية.');
-    if (active && active.end_date && active.end_date <= soon) reminders.push('ينتهي عقدك قريباً، وستتواصل معك الموارد البشرية بشأن التجديد.');
     res.json({
-      contract: active ? HR.contractOut(active) : null,
       hire_date: profile.hire_date || null,
       notifications, documents: docs, reminders,
+      requests: requests.map(R.summaryOut), open_requests: open,
     });
   }));
 
@@ -145,17 +147,6 @@ function createPortalRouter({ db, config }) {
     res.json({ ok: true });
   }));
 
-  // ───────────── contracts ─────────────
-  router.get('/contracts', ready, wrap(async (req, res) => {
-    const rows = await db.prepare("SELECT * FROM hr_contracts WHERE employee_id = ? AND status != 'draft' ORDER BY id DESC").all(req.emp.id);
-    res.json({ items: rows.map((c) => HR.contractOut(c)) });
-  }));
-  router.get('/contracts/:id', ready, wrap(async (req, res) => {
-    const c = await db.prepare("SELECT id FROM hr_contracts WHERE id = ? AND employee_id = ? AND status != 'draft'").get(Number(req.params.id) || 0, req.emp.id);
-    if (!c) return fail(res, 404, 'العقد غير موجود.');
-    res.json({ ...(await HR.contractDocument(db, c.id)), can_print: true });
-  }));
-
   // ───────────── profile & documents ─────────────
   router.get('/profile', ready, wrap(async (req, res) => {
     const p = (await db.prepare('SELECT * FROM hr_profiles WHERE employee_id = ?').get(req.emp.id)) || {};
@@ -166,14 +157,16 @@ function createPortalRouter({ db, config }) {
   }));
   router.get('/documents', ready, wrap(async (req, res) => {
     const rows = await db.prepare(`SELECT id, kind, label, expiry_date, mime, size, created_at FROM hr_documents
-                                   WHERE employee_id = ? AND visible_to_employee = 1 ORDER BY id DESC`).all(req.emp.id);
+                                   WHERE employee_id = ? AND visible_to_employee = 1 AND kind != 'signed_contract' ORDER BY id DESC`).all(req.emp.id);
     res.json({ items: rows.map((d) => ({ ...d, kind_label: HR.DOC_KINDS[d.kind] || d.kind })) });
   }));
   router.get('/documents/:id', ready, wrap(async (req, res) => {
-    const d = await db.prepare('SELECT * FROM hr_documents WHERE id = ? AND employee_id = ? AND visible_to_employee = 1').get(Number(req.params.id) || 0, req.emp.id);
+    const d = await db.prepare('SELECT * FROM hr_documents WHERE id = ? AND employee_id = ? AND visible_to_employee = 1 AND kind != \'signed_contract\'').get(Number(req.params.id) || 0, req.emp.id);
     if (!d) return fail(res, 404, 'المستند غير موجود.');
     sendDocument(res, d, req.query.download);
   }));
+
+  registerPortalRequestRoutes(router, { db, config, ready, wrap, fail });
 
   // ───────────── push ─────────────
   router.get('/push/key', wrap(async (req, res) => {

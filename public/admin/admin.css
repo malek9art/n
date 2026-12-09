@@ -377,3 +377,32 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
   .clause-head { grid-template-columns: auto 1fr; }
   .clause-head select, .clause-tools { grid-column: 1 / -1; }
 }
+
+/* ───────── طلبات الموظفين ───────── */
+.kv > div { display: contents; }
+.req-type { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.req-type .icon { color: var(--turq); }
+.req-sum { max-width: 320px; color: var(--text-2); font-size: 13px; }
+.req-cm { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 8px; font-size: 12px; }
+.req-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.req-details p { margin-top: 4px; line-height: 1.9; white-space: pre-line; overflow-wrap: anywhere; }
+.req-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.drawer-body .alert span { white-space: pre-line; }
+.req-timeline { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.req-timeline li { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); border-inline-start: 3px solid var(--border-strong); }
+.req-timeline li.hr { border-inline-start-color: var(--turq); }
+.req-timeline li.emp { border-inline-start-color: var(--navy); }
+.req-timeline li.internal { background: var(--warning-bg); border-inline-start-color: var(--warning); }
+.req-timeline strong { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.req-timeline p { font-size: 13.5px; color: var(--text-2); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+.req-timeline .subtle { font-size: 11.5px; }
+.req-reply { display: flex; flex-direction: column; gap: 8px; }
+.req-reply-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.req-others { display: flex; flex-direction: column; gap: 6px; }
+.req-other { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: right; cursor: pointer; }
+.req-other:hover { background: var(--surface-2); }
+.req-other > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hr-req-kpi { cursor: pointer; }
+.kpis-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .kpis-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .kpis-5 { grid-template-columns: 1fr 1fr; } }

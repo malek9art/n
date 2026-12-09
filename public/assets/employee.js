@@ -1,4 +1,4 @@
-/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، الإشعارات (داخل التطبيق + الجوال)، العقد، المستندات، البيانات. */
+/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، الإشعارات (داخل التطبيق + الجوال)، الطلبات، المستندات، البيانات. العقد لا يُعرض هنا. */
 (function () {
   'use strict';
   var el = UI.el, icon = UI.icon, clear = UI.clear;
@@ -51,17 +51,18 @@
   var TABS = [
     { id: '', label: 'الرئيسية', icon: 'home' },
     { id: 'notifications', label: 'الإشعارات', icon: 'bell' },
-    { id: 'contract', label: 'عقدي', icon: 'signature' },
+    { id: 'requests', label: 'طلباتي', icon: 'list' },
     { id: 'documents', label: 'مستنداتي', icon: 'file' },
     { id: 'profile', label: 'بياناتي', icon: 'user' },
   ];
   function current() { return (location.hash.replace(/^#\/?/, '') || '').split('?')[0]; }
+  function section0() { return current().split('/')[0]; }
   function renderChrome() {
     clear(topActions); clear(tabsBar);
     if (!state.me || state.me.must_change) { tabsBar.hidden = true; document.body.classList.remove('has-tabs'); return; }
     topActions.appendChild(el('span', { class: 'emp-who' }, [el('strong', { text: state.me.employee.full_name }), el('span', { class: 'num', text: state.me.employee.employee_number })]));
     topActions.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-icon', title: 'تسجيل الخروج', 'aria-label': 'تسجيل الخروج', onclick: logout }, icon('logout', 18)));
-    var cur = current();
+    var cur = section0();
     TABS.forEach(function (t) {
       var a = el('a', { href: '#/' + t.id, class: 'emp-tab' + (cur === t.id ? ' active' : ''), 'aria-current': cur === t.id ? 'page' : null }, [icon(t.icon, 20), el('span', { text: t.label })]);
       if (t.id === 'notifications' && state.me.unread) a.appendChild(el('span', { class: 'emp-dot num', text: state.me.unread > 99 ? '99+' : String(state.me.unread) }));
@@ -150,29 +151,24 @@
   }
 
   // ───────── home ─────────
-  function contractSummary(c) {
-    if (!c) return emptyNote('لا يوجد عقد ساري حالياً. ستصلك رسالة عند إصدار عقدك.');
-    var rows = [
-      ['رقم العقد', c.reference, true],
-      ['النوع', c.kind_label],
-      ['المسمى الوظيفي', c.job_title || '—'],
-      ['تاريخ البداية', fmtDate(c.start_date), true],
-      ['تاريخ النهاية', c.end_date ? fmtDate(c.end_date) : 'غير محدد المدة', !!c.end_date],
-    ];
-    if (c.probation_end) rows.push(['نهاية فترة التجربة', fmtDate(c.probation_end), true]);
-    if (c.total_salary != null) rows.push(['إجمالي الراتب الشهري', UI.fmtNum(c.total_salary) + ' ' + (c.currency_label || ''), true]);
-    return el('div', null, [
-      el('dl', { class: 'emp-dl' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { class: r[2] ? 'num' : null, text: r[1] })]); })),
-      el('div', { class: 'emp-actions' }, [
-        el('a', { class: 'btn btn-primary', href: '/contract.html?id=' + c.id + '&src=portal' }, [icon('eye', 16), el('span', { text: 'عرض العقد' })]),
-        el('a', { class: 'btn btn-secondary', href: '/contract.html?id=' + c.id + '&src=portal&download=1' }, [icon('download', 16), el('span', { text: 'تنزيل PDF' })]),
+  var LINK_RE = /^#\/[a-z]+(\/\d+)?$/;
+  var ST_CLASS = { pending: 'badge-info', in_review: 'badge-warning', approved: 'badge-success', completed: 'badge-success', rejected: 'badge-danger', cancelled: '' };
+  var TYPE_ICON = { leave: 'calendar', permission: 'clock', advance: 'wallet', letter: 'file', shift_swap: 'refresh', data_update: 'edit', complaint: 'alert', grievance: 'shield', suggestion: 'idea', other: 'message' };
+  function statusBadge(r) { return el('span', { class: 'badge badge-dot ' + (ST_CLASS[r.status] || ''), text: r.status_label }); }
+  function requestRow(r) {
+    return el('a', { class: 'emp-req', href: '#/requests/' + r.id }, [
+      el('span', { class: 'icon-badge' }, icon(TYPE_ICON[r.type] || 'list', 18)),
+      el('span', { class: 'emp-req-body' }, [
+        el('span', { class: 'emp-req-top' }, [el('strong', { text: r.type_label }), statusBadge(r)]),
+        r.summary ? el('span', { class: 'emp-req-sum', text: r.summary }) : null,
+        el('span', { class: 'subtle' }, [el('span', { class: 'num', text: r.reference }), ' · ', fmtWhen(r.created_at)]),
       ]),
     ]);
   }
   function notifItem(n, onOpen) {
     var unread = !n.read_at;
     return el('button', { type: 'button', class: 'emp-notif' + (unread ? ' unread' : ''), onclick: function () { onOpen(n); } }, [
-      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'contract' ? 'signature' : n.kind === 'document' ? 'file' : 'bell', 18)),
+      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : 'bell', 18)),
       el('span', { class: 'emp-notif-body' }, [
         el('strong', { text: n.title }),
         n.body ? el('span', { class: 'emp-notif-text', text: n.body }) : null,
@@ -182,7 +178,7 @@
     ]);
   }
   function openNotif(n) {
-    var go = function () { if (n.link && /^#\/[a-z]*$/.test(n.link)) location.hash = n.link; else location.hash = '#/notifications'; };
+    var go = function () { if (n.link && LINK_RE.test(n.link)) location.hash = n.link; else location.hash = '#/notifications'; };
     if (!n.read_at) {
       api('/notifications/read', { method: 'POST', body: { ids: [n.id] } }).then(function () {
         n.read_at = new Date().toISOString(); setUnread(Math.max(0, (state.me.unread || 1) - 1)); go(); route();
@@ -203,7 +199,16 @@
       ]);
       h.reminders.forEach(function (r) { wrap.appendChild(el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: r })])); });
       wrap.appendChild(pushCard());
-      wrap.appendChild(section('عقدي الحالي', 'signature', contractSummary(h.contract)));
+      var rq = el('div', { class: 'emp-reqs' });
+      if (!h.requests.length) rq.appendChild(emptyNote('لم تقدّم أي طلب بعد. يمكنك طلب إجازة أو استئذان أو سلفة أو خطاب، أو تقديم شكوى أو تظلّم.'));
+      h.requests.forEach(function (r) { rq.appendChild(requestRow(r)); });
+      wrap.appendChild(section('طلباتي', 'list', el('div', null, [
+        rq,
+        el('div', { class: 'emp-actions' }, [
+          el('a', { class: 'btn btn-primary', href: '#/requests/new' }, [icon('plus', 16), el('span', { text: 'طلب جديد' })]),
+          h.requests.length ? el('a', { class: 'btn btn-ghost', href: '#/requests', text: 'كل الطلبات' + (h.open_requests ? ' (' + h.open_requests + ' مفتوح)' : '') }) : null,
+        ]),
+      ])));
       var list = el('div', { class: 'emp-notifs' });
       if (!h.notifications.length) list.appendChild(emptyNote('لا توجد إشعارات بعد.'));
       h.notifications.forEach(function (n) { list.appendChild(notifItem(n, openNotif)); });
@@ -214,7 +219,7 @@
       ]));
       wrap.appendChild(el('div', { class: 'card card-pad emp-soon' }, [
         icon('sparkles', 18),
-        el('span', { text: 'قريباً في البوابة: جدول الدوام، تسجيل الحضور، وطلبات الإجازات والسلف.' }),
+        el('span', { text: 'قريباً في البوابة: جدول الدوام وتسجيل الحضور.' }),
       ]));
       render(wrap);
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageHome)); });
@@ -280,7 +285,7 @@
       var btn = el('button', { type: 'button', class: 'btn btn-accent', onclick: function () { enablePush(btn); } }, [icon('bell', 16), el('span', { text: 'تفعيل الإشعارات' })]);
       box.appendChild(el('div', { class: 'card card-pad emp-push' }, [
         el('span', { class: 'icon-badge turq' }, icon('bell', 20)),
-        el('div', null, [el('strong', { text: 'فعّل إشعارات الجوال' }), el('p', { class: 'muted', text: 'لتصلك التعاميم وتحديثات العقد والمستندات فوراً حتى والبوابة مغلقة.' })]),
+        el('div', null, [el('strong', { text: 'فعّل إشعارات الجوال' }), el('p', { class: 'muted', text: 'لتصلك التعاميم وردود طلباتك فوراً حتى والبوابة مغلقة.' })]),
         btn,
       ]));
     }).catch(function () {});
@@ -312,7 +317,7 @@
         n.body ? el('p', { text: n.body }) : null,
         el('p', { class: 'subtle', text: fmtWhen(n.created_at) }),
       ]), actions: [
-        n.link && /^#\/[a-z]+$/.test(n.link) ? { label: 'فتح', class: 'btn-primary', onClick: function () { location.hash = n.link; } } : null,
+        n.link && LINK_RE.test(n.link) ? { label: 'فتح', class: 'btn-primary', onClick: function () { location.hash = n.link; } } : null,
         { label: 'إغلاق', class: 'btn-ghost' },
       ].filter(Boolean) });
       if (!n.read_at) {
@@ -346,25 +351,220 @@
     return box;
   }
 
-  // ───────── contract ─────────
-  function pageContract() {
+  // ───────── requests ─────────
+  var reqMeta = null;
+  function loadMeta() {
+    return api('/requests/meta').then(function (m) { reqMeta = m; return m; });
+  }
+  function typeDef(key) { return (reqMeta.types.filter(function (t) { return t.key === key; })[0]) || null; }
+  function pageRequests(args) {
+    args = args || [];
+    if (args[0] === 'new') return args[1] ? pageNewRequest(args[1]) : pageRequestTypes();
+    if (/^\d+$/.test(args[0] || '')) return pageRequestDetail(Number(args[0]));
     loading();
-    api('/contracts').then(function (r) {
-      var wrap = el('div', { class: 'emp-stack' }, [el('div', { class: 'emp-hello' }, [el('h1', { text: 'عقد العمل' }), el('p', { class: 'muted', text: 'عقدك الحالي والعقود السابقة.' })])]);
-      if (!r.items.length) wrap.appendChild(el('div', { class: 'card card-pad' }, emptyNote('لم يصدر لك عقد بعد. ستصلك رسالة عند إصداره.')));
-      var active = r.items.filter(function (c) { return c.status === 'active'; })[0];
-      if (active) wrap.appendChild(section('العقد الساري', 'signature', contractSummary(active), el('span', { class: 'badge badge-success badge-dot', text: active.status_label })));
-      var past = r.items.filter(function (c) { return c !== active; });
-      if (past.length) {
-        wrap.appendChild(section('عقود سابقة', 'clock', el('div', { class: 'emp-list' }, past.map(function (c) {
-          return el('a', { class: 'emp-row', href: '/contract.html?id=' + c.id + '&src=portal' }, [
-            el('span', null, [el('strong', { class: 'num', text: c.reference }), el('span', { class: 'subtle', text: c.kind_label + ' · ' + fmtDate(c.start_date) + (c.end_date || c.ended_at ? ' — ' + fmtDate(c.end_date || c.ended_at) : '') })]),
-            el('span', { class: 'badge', text: c.status_label }),
-          ]);
-        }))));
+    Promise.all([api('/requests'), loadMeta()]).then(function (x) {
+      var items = x[0].items;
+      var filter = 'open';
+      var listBox = el('div', { class: 'emp-reqs' });
+      var OPEN = { pending: 1, in_review: 1 };
+      function draw() {
+        clear(listBox);
+        var shown = items.filter(function (r) { return filter === 'all' || (filter === 'open' ? OPEN[r.status] : !OPEN[r.status]); });
+        if (!shown.length) listBox.appendChild(emptyNote(filter === 'open' ? 'لا توجد طلبات مفتوحة.' : 'لا توجد طلبات.'));
+        shown.forEach(function (r) { listBox.appendChild(requestRow(r)); });
+        Array.prototype.forEach.call(seg.children, function (b) { b.classList.toggle('active', b.dataset.f === filter); b.setAttribute('aria-pressed', b.dataset.f === filter); });
       }
-      render(wrap);
-    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageContract)); });
+      var seg = el('div', { class: 'emp-seg', role: 'group', 'aria-label': 'تصفية الطلبات' }, [['open', 'المفتوحة'], ['closed', 'المغلقة'], ['all', 'الكل']].map(function (f) {
+        return el('button', { type: 'button', dataset: { f: f[0] }, text: f[1], onclick: function () { filter = f[0]; draw(); } });
+      }));
+      if (!items.some(function (r) { return OPEN[r.status]; }) && items.length) filter = 'all';
+      draw();
+      render(el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello emp-hello-row' }, [
+          el('div', null, [el('h1', { text: 'طلباتي' }), el('p', { class: 'muted', text: 'قدّم طلبك وتابع حالته وردود الموارد البشرية.' })]),
+          el('a', { class: 'btn btn-primary', href: '#/requests/new' }, [icon('plus', 16), el('span', { text: 'طلب جديد' })]),
+        ]),
+        leaveCard(reqMeta.leave_balance),
+        section('الطلبات', 'list', el('div', null, [seg, listBox])),
+      ]));
+    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageRequests(args); })); });
+  }
+  function leaveCard(b) {
+    if (!b || b.entitled == null) return null;
+    return el('div', { class: 'card emp-balance' }, [
+      el('div', null, [el('span', { class: 'subtle', text: 'رصيد الإجازة السنوية ' + b.year }), el('strong', { class: 'num', text: String(b.remaining) }), el('span', { class: 'subtle', text: 'يوم متبقٍ' })]),
+      el('div', null, [el('span', { class: 'subtle', text: 'المستحق' }), el('b', { class: 'num', text: String(b.entitled) })]),
+      el('div', null, [el('span', { class: 'subtle', text: 'المعتمد' }), el('b', { class: 'num', text: String(b.used) })]),
+      el('div', null, [el('span', { class: 'subtle', text: 'قيد الطلب' }), el('b', { class: 'num', text: String(b.pending) })]),
+    ]);
+  }
+
+  function pageRequestTypes() {
+    var go = function () {
+      render(el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello' }, [el('a', { href: '#/requests', class: 'emp-back' }, [icon('chevronLeft', 14), 'طلباتي']), el('h1', { text: 'طلب جديد' }), el('p', { class: 'muted', text: 'اختر نوع الطلب.' })]),
+        el('div', { class: 'emp-types' }, reqMeta.types.map(function (t) {
+          return el('a', { class: 'card emp-type', href: '#/requests/new/' + t.key }, [
+            el('span', { class: 'icon-badge' + (t.confidential ? ' navy' : '') }, icon(t.icon, 20)),
+            el('strong', { text: t.label }),
+            el('span', { class: 'subtle', text: t.hint }),
+          ]);
+        })),
+        el('p', { class: 'subtle emp-center', text: 'كل طلب يُسجَّل باسمك ورقمك الوظيفي، وتطّلع عليه الموارد البشرية.' }),
+      ]));
+    };
+    if (reqMeta) go(); else { loading(); loadMeta().then(go).catch(function (e) { render(errorView(e, pageRequestTypes)); }); }
+  }
+
+  function readFile(file) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve({ name: file.name, data: r.result }); };
+      r.onerror = function () { reject(new Error('تعذّرت قراءة الملف.')); };
+      r.readAsDataURL(file);
+    });
+  }
+  function daysText(n) { return n + ' ' + (n >= 3 && n <= 10 ? 'أيام' : 'يوماً'); }
+  function dayDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000); }
+
+  function pageNewRequest(key) {
+    if (!reqMeta) { loading(); return loadMeta().then(function () { pageNewRequest(key); }).catch(function (e) { render(errorView(e)); }); }
+    var t = typeDef(key);
+    if (!t) { location.hash = '#/requests/new'; return; }
+    var inputs = {};
+    var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
+    function showErr(m) { clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode(m)); err.hidden = false; err.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    var fields = t.fields.map(function (f) {
+      var id = 'rq_' + f.key; var input;
+      if (f.type === 'select') {
+        input = el('select', { class: 'select', id: id }, [el('option', { value: '', text: 'اختر…' })].concat(Object.keys(f.options).map(function (k) { return el('option', { value: k, text: f.options[k] }); })));
+      } else {
+        input = el('input', { class: 'input', id: id, type: f.type === 'number' ? 'text' : f.type, inputmode: f.type === 'number' ? 'numeric' : null, maxlength: f.max || null, dir: f.type === 'number' || f.type === 'time' ? 'ltr' : null });
+      }
+      inputs[f.key] = input;
+      return el('div', { class: 'field' }, [el('label', { class: 'label', for: id }, [f.label, f.required ? el('span', { class: 'req', text: ' *' }) : el('span', { class: 'subtle', text: ' (اختياري)' })]), input]);
+    });
+    var details = el('textarea', { class: 'textarea', id: 'rq_details', rows: 4, maxlength: 4000 });
+    var fileInput = el('input', { type: 'file', id: 'rq_file', accept: 'image/jpeg,image/png,image/webp,application/pdf', class: 'sr-only' });
+    var fileName = el('span', { class: 'subtle emp-file-name', text: 'لم يُختر ملف' });
+    var fileClear = el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'إزالة المرفق', hidden: true, onclick: function () { fileInput.value = ''; fileInput.dispatchEvent(new Event('change')); } }, icon('x', 14));
+    fileInput.addEventListener('change', function () {
+      var f = fileInput.files && fileInput.files[0];
+      fileName.textContent = f ? f.name : 'لم يُختر ملف';
+      fileClear.hidden = !f;
+    });
+    var filePick = el('div', { class: 'emp-file' }, [el('label', { class: 'btn btn-secondary btn-sm', for: 'rq_file' }, [icon('upload', 15), el('span', { text: 'اختيار ملف' })]), fileName, fileClear, fileInput]);
+    var fileNote = el('span', { class: 'hint', text: (t.attachment ? t.attachment + ' — ' : '') + 'صورة أو PDF حتى 2 ميجابايت.' });
+    var leaveInfo = el('div', { class: 'alert alert-info', hidden: true });
+    function updateLeave() {
+      if (key !== 'leave') return;
+      var a = inputs.start_date.value, b = inputs.end_date.value;
+      if (!a || !b) { leaveInfo.hidden = true; return; }
+      var n = dayDiff(a, b) + 1;
+      clear(leaveInfo);
+      leaveInfo.appendChild(icon('calendar', 16));
+      var txt = n < 1 ? 'تاريخ النهاية قبل البداية.' : 'المدة: ' + daysText(n) + ' (أيام تقويمية، وقد تعدّلها الموارد البشرية عند الاعتماد).';
+      var bal = reqMeta.leave_balance;
+      if (n >= 1 && inputs.leave_type.value === 'annual' && bal && bal.remaining != null) txt += ' رصيدك السنوي المتبقي: ' + daysText(bal.remaining) + '.';
+      leaveInfo.appendChild(el('span', { text: txt }));
+      leaveInfo.hidden = false;
+    }
+    if (key === 'leave') ['start_date', 'end_date', 'leave_type'].forEach(function (k) { inputs[k].addEventListener('change', updateLeave); });
+    var btn = el('button', { type: 'submit', class: 'btn btn-primary btn-lg', text: 'إرسال الطلب' });
+    var form = el('form', { class: 'emp-form', novalidate: true, onsubmit: function (e) {
+      e.preventDefault(); err.hidden = true;
+      var data = {};
+      for (var i = 0; i < t.fields.length; i++) {
+        var f = t.fields[i]; var v = inputs[f.key].value.trim();
+        if (!v && f.required) { inputs[f.key].focus(); return showErr(f.label + ': هذا الحقل مطلوب.'); }
+        if (v) data[f.key] = v;
+      }
+      if (t.details.required && details.value.trim().length < 3) { details.focus(); return showErr(t.details.label + ': هذا الحقل مطلوب.'); }
+      var file = fileInput.files && fileInput.files[0];
+      if (file && file.size > reqMeta.max_attachment) return showErr('حجم المرفق يتجاوز 2 ميجابايت.');
+      UI.setBusy(btn, true);
+      (file ? readFile(file) : Promise.resolve(null)).then(function (att) {
+        return api('/requests', { method: 'POST', body: { type: key, data: data, details: details.value.trim(), attachment: att || undefined } });
+      }).then(function (r) {
+        UI.toast('تم إرسال طلبك برقم ' + r.reference, 'success');
+        location.hash = '#/requests/' + r.id;
+      }).catch(function (e2) { showErr(e2.message); UI.setBusy(btn, false); });
+    } }, fields.concat([
+      leaveInfo,
+      el('div', { class: 'field' }, [el('label', { class: 'label', for: 'rq_details' }, [t.details.label, t.details.required ? el('span', { class: 'req', text: ' *' }) : el('span', { class: 'subtle', text: ' (اختياري)' })]), details]),
+      el('div', { class: 'field' }, [el('span', { class: 'label' }, ['مرفق', el('span', { class: 'subtle', text: ' (اختياري)' })]), filePick, fileNote]),
+      t.confidential ? el('div', { class: 'alert alert-info' }, [icon('lock', 16), el('span', { text: 'يطّلع على هذا الطلب مسؤولو الموارد البشرية فقط. الطلب ليس مجهولاً: يُسجَّل باسمك لتتمكن الإدارة من متابعته والرد عليك.' })]) : null,
+      err, btn,
+    ]));
+    render(el('div', { class: 'emp-stack' }, [
+      el('div', { class: 'emp-hello' }, [el('a', { href: '#/requests/new', class: 'emp-back' }, [icon('chevronLeft', 14), 'أنواع الطلبات']), el('h1', { text: t.label }), el('p', { class: 'muted', text: t.hint })]),
+      key === 'leave' ? leaveCard(reqMeta.leave_balance) : null,
+      el('section', { class: 'card emp-card' }, form),
+    ]));
+  }
+
+  function fieldValue(f, v) {
+    if (v == null || v === '') return null;
+    if (f.type === 'select') return f.options[v] || v;
+    if (f.type === 'date') return fmtDate(v);
+    if (f.type === 'number') return UI.fmtNum(Number(v));
+    return String(v);
+  }
+  function pageRequestDetail(id) {
+    loading();
+    Promise.all([api('/requests/' + id), reqMeta ? Promise.resolve(reqMeta) : loadMeta()]).then(function (x) {
+      var r = x[0].request; var events = x[0].events; var t = typeDef(r.type) || { fields: [], details: { label: 'التفاصيل' } };
+      var rows = t.fields.map(function (f) { var v = fieldValue(f, r.data[f.key]); return v ? [f.label, v, f.type === 'date' || f.type === 'number' || f.type === 'time'] : null; }).filter(Boolean);
+      if (r.type === 'leave' && r.data.days) rows.push(['عدد الأيام', String(r.data.days) + (r.data.requested_days ? ' (طلبت ' + r.data.requested_days + ')' : ''), true]);
+      rows.unshift(['رقم الطلب', r.reference, true], ['تاريخ التقديم', fmtDate(r.created_at), true]);
+      var body = el('div', null, [
+        el('dl', { class: 'emp-dl' }, rows.map(function (row) { return el('div', null, [el('dt', { text: row[0] }), el('dd', { class: row[2] ? 'num' : null, text: row[1] })]); })),
+        r.details ? el('div', { class: 'emp-details' }, [el('span', { class: 'subtle', text: t.details.label }), el('p', { text: r.details })]) : null,
+        r.attachment ? el('div', { class: 'emp-actions' }, [el('a', { class: 'btn btn-secondary btn-sm', href: '/api/portal/requests/' + r.id + '/attachment', target: '_blank', rel: 'noopener' }, [icon('file', 15), el('span', { text: 'المرفق' })])]) : null,
+      ]);
+      var decision = r.decision_note && (r.status === 'approved' || r.status === 'rejected' || r.status === 'completed')
+        ? el('div', { class: 'alert ' + (r.status === 'rejected' ? 'alert-danger' : 'alert-success') }, [icon(r.status === 'rejected' ? 'x' : 'check', 18), el('span', { text: 'رد الموارد البشرية: ' + r.decision_note })]) : null;
+
+      var timeline = el('ol', { class: 'emp-timeline' }, [
+        el('li', null, [el('span', { class: 'emp-tl-dot' }), el('div', null, [el('strong', { text: 'قدّمت الطلب' }), el('span', { class: 'subtle', text: fmtWhen(r.created_at) })])]),
+      ].concat(events.map(function (ev) {
+        var who = ev.author === 'employee' ? 'أنت' : ev.author_name;
+        var title = ev.kind === 'status' ? (ev.to_status === 'cancelled' ? 'أُلغي الطلب' : 'تغيّرت الحالة إلى: ' + ev.to_status_label) : who;
+        return el('li', { class: ev.author === 'employee' ? 'mine' : 'hr' }, [
+          el('span', { class: 'emp-tl-dot' }),
+          el('div', null, [el('strong', { text: title }), ev.body && !(ev.kind === 'status' && ev.to_status === 'cancelled') ? el('p', { text: ev.body }) : null, el('span', { class: 'subtle', text: (ev.kind === 'status' ? '' : '') + fmtWhen(ev.created_at) })]),
+        ]);
+      })));
+
+      var open = r.status === 'pending' || r.status === 'in_review';
+      var reply = null;
+      if (open) {
+        var ta = el('textarea', { class: 'textarea', rows: 2, maxlength: 2000, placeholder: 'اكتب رداً أو معلومة إضافية…', 'aria-label': 'رد' });
+        var send = el('button', { type: 'submit', class: 'btn btn-secondary', text: 'إرسال' });
+        reply = el('form', { class: 'emp-reply', onsubmit: function (e) {
+          e.preventDefault();
+          if (ta.value.trim().length < 2) { ta.focus(); return; }
+          UI.setBusy(send, true);
+          api('/requests/' + r.id + '/comments', { method: 'POST', body: { body: ta.value.trim() } })
+            .then(function () { pageRequestDetail(id); })
+            .catch(function (e2) { UI.toast(e2.message, 'error'); UI.setBusy(send, false); });
+        } }, [ta, send]);
+      }
+      var cancel = r.status === 'pending' ? el('button', { type: 'button', class: 'btn btn-danger-ghost', onclick: function () {
+        UI.confirm('إلغاء الطلب', 'هل تريد إلغاء الطلب ' + r.reference + '؟', 'إلغاء الطلب', true).then(function (ok) {
+          if (!ok) return;
+          api('/requests/' + r.id + '/cancel', { method: 'POST', body: {} }).then(function () { UI.toast('أُلغي الطلب.', 'success'); pageRequestDetail(id); }).catch(function (e2) { UI.toast(e2.message, 'error'); });
+        });
+      } }, [icon('x', 16), el('span', { text: 'إلغاء الطلب' })]) : null;
+
+      render(el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello' }, [el('a', { href: '#/requests', class: 'emp-back' }, [icon('chevronLeft', 14), 'طلباتي']), el('h1', { text: r.type_label }), el('p', { class: 'muted', text: r.summary || '' })]),
+        decision,
+        section('تفاصيل الطلب', TYPE_ICON[r.type] || 'list', body, statusBadge(r)),
+        section('المتابعة', 'clock', el('div', null, [timeline, reply])),
+        cancel ? el('div', { class: 'emp-center' }, cancel) : null,
+      ]));
+    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageRequestDetail(id); })); });
   }
 
   // ───────── documents ─────────
@@ -424,12 +624,13 @@
   }
 
   // ───────── router ─────────
-  var ROUTES = { '': pageHome, notifications: pageNotifications, contract: pageContract, documents: pageDocuments, profile: pageProfile, password: function () { renderChangePassword(false); } };
+  var ROUTES = { '': pageHome, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, profile: pageProfile, password: function () { renderChangePassword(false); } };
   function route() {
     if (!state.me) return;
     if (state.me.must_change) return renderChangePassword(true);
     renderChrome();
-    (ROUTES[current()] || pageHome)();
+    var parts = current().split('/');
+    (ROUTES[parts[0]] || pageHome)(parts.slice(1));
   }
   window.addEventListener('hashchange', route);
 

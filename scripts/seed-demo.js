@@ -92,8 +92,29 @@ for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريب
   // حساب بوابة جاهز لـ EMP1001 (كلمة المرور التجريبية نفسها)، وحساب بكلمة مرور مؤقتة لـ EMP1002
   (await db.prepare('INSERT INTO employee_accounts (employee_id, password_hash, must_change) VALUES (?, ?, 0)').run(employees[0].id, hashPassword(DEMO_PASSWORD)));
   (await db.prepare('INSERT INTO employee_accounts (employee_id, password_hash, must_change) VALUES (?, ?, 1)').run(employees[1].id, hashPassword('TEMP2026')));
-  for (const [t, b] of [['مرحباً بك في بوابة الموظف', 'من هنا تتابع عقدك ومستنداتك وإشعارات الموارد البشرية.'], ['تعميم: تحديث جدول الدوام', 'يبدأ العمل بجدول الورديات الجديد من الأسبوع القادم.']]) {
+  for (const [t, b] of [['مرحباً بك في بوابة الموظف', 'من هنا تقدّم طلباتك وتتابع مستنداتك وإشعارات الموارد البشرية.'], ['تعميم: تحديث جدول الدوام', 'يبدأ العمل بجدول الورديات الجديد من الأسبوع القادم.']]) {
     (await db.prepare("INSERT INTO employee_notifications (employee_id, batch_id, kind, title, body) VALUES (?, ?, 'announcement', ?, ?)").run(employees[0].id, 'demo-' + t.length, t, b));
+  }
+  // طلبات تجريبية
+  const dd = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const yr = new Date().getFullYear();
+  const reqs = [
+    [0, 'leave', 'approved', { leave_type: 'annual', start_date: dd(-40), end_date: dd(-36), days: 5 }, 'إجازة عائلية', 'تمت الموافقة، نتمنى لك إجازة سعيدة.'],
+    [0, 'leave', 'pending', { leave_type: 'annual', start_date: dd(14), end_date: dd(17), days: 4, substitute: 'سالم' }, 'سفر', null],
+    [0, 'letter', 'in_review', { letter_type: 'salary', addressed_to: 'بنك التضامن' }, 'لفتح حساب بنكي', null],
+    [2, 'advance', 'pending', { amount: 50000, installments: 5 }, 'ظرف عائلي طارئ', null],
+    [3, 'permission', 'pending', { date: dd(1), from_time: '10:00', to_time: '12:00' }, 'مراجعة طبية', null],
+    [4, 'complaint', 'pending', { category: 'environment', incident_date: dd(-3) }, 'التكييف في صالة العملاء معطل منذ أسبوع ويؤثر على العمل.', null],
+    [5, 'suggestion', 'completed', {}, 'إضافة شاشة لعرض أسعار الصرف للعملاء في الصالة.', 'شكراً لاقتراحك، تمت إحالته للإدارة.'],
+  ];
+  let rn = 0;
+  for (const [ei, type, status, data, details, note] of reqs) {
+    rn += 1;
+    const r = await db.prepare('INSERT INTO hr_requests (reference, employee_id, type, status, data, details, decision_note, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(`RQ-${yr}-${String(rn).padStart(4, '0')}`, employees[ei].id, type, status, JSON.stringify(data), details, note, note ? new Date().toISOString() : null);
+    if (status !== 'pending') {
+      (await db.prepare("INSERT INTO hr_request_events (request_id, author_type, kind, to_status, body) VALUES (?, 'admin', 'status', ?, ?)").run(Number(r.lastInsertRowid), status, note));
+    }
   }
 }
 

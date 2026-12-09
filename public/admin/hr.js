@@ -50,7 +50,15 @@
         if (can('manage_portal')) actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { K.go('hr-notify'); } }, [icon('bell', 16), 'إرسال إشعار']));
         page.appendChild(K.pageHead('لوحة الموارد البشرية', 'ملخص الموظفين والعقود، والتنبيهات التي تحتاج إجراءً خلال 30 يوماً.', actions));
         var pct = o.employees ? Math.round(o.portal_activated / o.employees * 100) : 0;
-        page.appendChild(el('div', { class: 'kpis' }, [
+        page.appendChild(el('div', { class: 'kpis kpis-5' }, [
+          (function () {
+            var rq = o.requests || { pending: 0, in_review: 0 };
+            var k = K.kpi('طلبات الموظفين الجديدة', 'list', fmt(rq.pending), null, rq.in_review ? rq.in_review + ' قيد المراجعة' : 'لا طلبات قيد المراجعة');
+            k.classList.add('hr-req-kpi'); k.setAttribute('role', 'link'); k.tabIndex = 0;
+            k.addEventListener('click', function () { K.go('hr-requests'); });
+            k.addEventListener('keydown', function (e) { if (e.key === 'Enter') K.go('hr-requests'); });
+            return k;
+          })(),
           K.kpi('الموظفون النشطون', 'users', fmt(o.employees)),
           K.kpi('العقود السارية', 'signature', fmt(o.active_contracts), null, o.draft_contracts ? o.draft_contracts + ' مسودة بانتظار الاعتماد' : 'لا توجد مسودات'),
           K.kpi('مفعّلون في البوابة', 'user', fmt(o.portal_activated), '/ ' + fmt(o.employees), o.portal_accounts - o.portal_activated > 0 ? (o.portal_accounts - o.portal_activated) + ' لم يغيّروا كلمة المرور المؤقتة' : null, pct),
@@ -572,6 +580,197 @@
       }
       load();
     };
+
+    // ═════════════ طلبات الموظفين ═════════════
+    var RST = { pending: ['جديد', 'badge-info'], in_review: ['قيد المراجعة', 'badge-warning'], approved: ['مقبول', 'badge-success'], completed: ['مكتمل', 'badge-success'], rejected: ['مرفوض', 'badge-danger'], cancelled: ['ملغى', 'badge'] };
+    var RTYPE_ICON = { leave: 'calendar', permission: 'clock', advance: 'wallet', letter: 'file', shift_swap: 'refresh', data_update: 'edit', complaint: 'alert', grievance: 'shield', suggestion: 'idea', other: 'message' };
+    var RMETA = null;
+    function reqMeta() { return RMETA ? Promise.resolve(RMETA) : api('/hr/requests/meta').then(function (m) { RMETA = m; return m; }); }
+    function refreshBadge() {
+      if (!can('view_hr')) return;
+      api('/hr/requests?status=open').then(function (r) {
+        var b = document.querySelector('.nav-item[data-route="hr-requests"] .nav-badge');
+        if (!b) return;
+        b.textContent = String(r.counts.pending || 0);
+        b.hidden = !r.counts.pending;
+      }).catch(function () { /* ignore */ });
+    }
+    window.AdminHR.refreshBadge = refreshBadge;
+    function fmtWhenAdmin(iso) { return iso ? fmtDate(iso, true) : ''; }
+
+    PAGES['hr-requests'] = function (page, params) {
+      var status = params.status || 'open';
+      var type = params.type || '';
+      function load() {
+        Promise.all([api('/hr/requests?status=all'), reqMeta()]).then(function (x) { draw(x[0], x[1]); }).catch(function (e) { clear(page); page.appendChild(K.errorBox(e, load)); });
+        refreshBadge();
+      }
+      function draw(r, m) {
+        clear(page);
+        page.appendChild(K.pageHead('طلبات الموظفين', 'إجازات واستئذان وسلف وخطابات وشكاوى وتظلمات يقدّمها الموظفون من البوابة. يُشعَر الموظف بكل تغيير في الحالة وبكل رد.'));
+        if (m.confidential_hidden) page.appendChild(el('div', { class: 'alert alert-info', style: 'margin-bottom:12px' }, [icon('lock', 18), el('span', { text: 'الشكاوى والتظلمات سرية ولا تظهر إلا لمن يملك صلاحية إدارة الموارد البشرية.' })]));
+        var c = r.counts;
+        var tabs = el('div', { class: 'status-tabs' });
+        [['open', 'المفتوحة', c.pending + c.in_review], ['pending', 'جديدة', c.pending], ['in_review', 'قيد المراجعة', c.in_review], ['closed', 'المغلقة', c.approved + c.rejected + c.completed + c.cancelled], ['all', 'الكل', r.items.length]].forEach(function (t) {
+          tabs.appendChild(el('button', { class: 'tab' + (status === t[0] ? ' active' : ''), onclick: function () { status = t[0]; draw(r, m); } }, [t[1], el('span', { class: 'count', text: String(t[2] || 0) })]));
+        });
+        page.appendChild(tabs);
+        var search = el('input', { class: 'input', placeholder: 'بحث بالاسم أو رقم الطلب…' });
+        var typeSel = select([['', 'كل الأنواع']].concat(m.types.filter(function (t) { return !(m.confidential_hidden && t.confidential); }).map(function (t) { return [t.key, t.label]; })), type);
+        typeSel.addEventListener('change', function () { type = typeSel.value; fill(); });
+        page.appendChild(el('div', { class: 'card filters' }, [el('div', { class: 'search' }, [icon('search', 16), search]), typeSel]));
+        var card = el('div', { class: 'card' });
+        page.appendChild(card);
+        var OPEN = { pending: 1, in_review: 1 };
+        function fill() {
+          clear(card);
+          var term = search.value.trim().toLowerCase();
+          var rows = r.items.filter(function (q) {
+            var okS = status === 'all' || (status === 'open' ? OPEN[q.status] : status === 'closed' ? !OPEN[q.status] : q.status === status);
+            return okS && (!type || q.type === type) && (!term || (q.employee_name + ' ' + q.reference + ' ' + q.employee_number + ' ' + q.summary).toLowerCase().indexOf(term) !== -1);
+          });
+          if (!rows.length) { card.appendChild(K.emptyState(status === 'open' ? 'لا توجد طلبات مفتوحة' : 'لا توجد طلبات', null, 'list')); return; }
+          var tb = el('tbody', null, rows.map(function (q) {
+            var open = function () { openRequest(q.id, load); };
+            return el('tr', { class: 'row-link', tabindex: '0', onclick: open, onkeydown: function (ev) { if (ev.key === 'Enter') open(); } }, [
+              el('td', { class: 'num', dir: 'ltr', style: 'text-align:right', text: q.reference }),
+              el('td', null, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: K.initials(q.employee_name) }), el('div', null, [el('span', { text: q.employee_name }), el('small', { text: q.employee_number + (q.department_name ? ' · ' + q.department_name : '') })])])),
+              el('td', null, el('span', { class: 'req-type' }, [icon(RTYPE_ICON[q.type] || 'list', 15), q.type_label])),
+              el('td', { class: 'req-sum', text: q.summary || '—' }),
+              el('td', { class: 'num subtle', text: fmtDate(q.created_at) }),
+              el('td', null, [K.badge(RST, q.status), q.comments ? el('span', { class: 'subtle req-cm', title: 'ردود' }, [icon('message', 13), String(q.comments)]) : null]),
+            ]);
+          }));
+          card.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['رقم الطلب', 'الموظف', 'النوع', 'التفاصيل', 'التاريخ', 'الحالة'].map(function (h) { return el('th', { text: h }); }))), tb])));
+        }
+        search.addEventListener('input', UI.debounce(fill, 150));
+        fill();
+      }
+      load();
+    };
+
+    function fieldVal(f, v) {
+      if (v == null || v === '') return null;
+      if (f.type === 'select') return f.options[v] || v;
+      if (f.type === 'date') return fmtDate(v);
+      if (f.type === 'number') return fmt(Number(v));
+      return String(v);
+    }
+    function openRequest(id, onChange) {
+      var backdrop = el('div', { class: 'drawer-backdrop' });
+      var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'طلب موظف' }, K.loading());
+      function close() { backdrop.remove(); drawer.remove(); document.removeEventListener('keydown', onKey); }
+      function onKey(e) { if (e.key === 'Escape' && !document.querySelector('.modal-backdrop')) close(); }
+      backdrop.addEventListener('click', close);
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(backdrop); document.body.appendChild(drawer);
+      function changed() { if (onChange) onChange(); refreshBadge(); load(); }
+      function load() {
+        Promise.all([api('/hr/requests/' + id), reqMeta()]).then(function (x) { draw(x[0], x[1]); }).catch(function (e) { clear(drawer); drawer.appendChild(K.errorBox(e)); });
+      }
+      function draw(d, m) {
+        clear(drawer);
+        var q = d.request;
+        var t = m.types.filter(function (x) { return x.key === q.type; })[0] || { fields: [], details: { label: 'التفاصيل' } };
+        drawer.appendChild(el('div', { class: 'drawer-head' }, [
+          el('span', { class: 'icon-badge' + (q.confidential ? ' navy' : '') }, icon(RTYPE_ICON[q.type] || 'list', 20)),
+          el('div', { style: 'flex:1;min-width:0' }, [el('h3', { text: q.type_label + ' — ' + q.employee_name }), el('div', { class: 'meta' }, [
+            el('span', { class: 'num', text: q.reference }), el('span', { class: 'num', text: q.employee_number }), el('span', { text: q.job_title || q.department_name || '' }), K.badge(RST, q.status),
+            q.confidential ? el('span', { class: 'badge badge-navy', text: 'سري' }) : null,
+          ])]),
+          el('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'إغلاق', onclick: close }, icon('x', 18)),
+        ]));
+        var body = el('div', { class: 'drawer-body' });
+        drawer.appendChild(body);
+
+        var rows = [['تاريخ التقديم', fmtWhenAdmin(q.created_at)]];
+        t.fields.forEach(function (f) { var v = fieldVal(f, q.data[f.key]); if (v) rows.push([f.label, v]); });
+        if (q.type === 'leave') rows.push(['عدد الأيام', String(q.data.days) + (q.data.requested_days ? ' (طلب ' + q.data.requested_days + ')' : '')]);
+        var info = el('div', null, [
+          el('dl', { class: 'kv' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]); })),
+          q.details ? el('div', { class: 'req-details' }, [el('span', { class: 'subtle', text: t.details.label }), el('p', { text: q.details })]) : null,
+          q.attachment ? el('div', { class: 'doc-tools', style: 'margin-top:12px' }, [
+            el('a', { class: 'btn btn-secondary btn-sm', href: '/api/admin/hr/requests/' + q.id + '/attachment', target: '_blank', rel: 'noopener' }, [icon('eye', 15), 'عرض المرفق']),
+            el('a', { class: 'btn btn-ghost btn-sm', href: '/api/admin/hr/requests/' + q.id + '/attachment?download=1' }, [icon('download', 15), 'تنزيل']),
+          ]) : null,
+        ]);
+        body.appendChild(K.panel('تفاصيل الطلب', null, info));
+
+        if (d.leave_balance && d.leave_balance.entitled != null) {
+          var b = d.leave_balance;
+          body.appendChild(el('div', { class: 'alert alert-info' }, [icon('calendar', 18), el('span', { text: 'رصيد الإجازة السنوية ' + b.year + ': المستحق ' + b.entitled + ' · المعتمد ' + b.used + ' · قيد الطلب ' + b.pending + ' · المتبقي ' + b.remaining + ' يوماً.' })]));
+        }
+        if (q.decision_note || q.decided_at) {
+          body.appendChild(el('div', { class: 'alert ' + (q.status === 'rejected' ? 'alert-danger' : 'alert-success') }, [icon(q.status === 'rejected' ? 'x' : 'check', 18),
+            el('span', { text: 'القرار: ' + RST[q.status][0] + (q.decided_by_name ? ' — ' + q.decided_by_name : '') + (q.decided_at ? ' · ' + fmtWhenAdmin(q.decided_at) : '') + (q.decision_note ? '\n' + q.decision_note : '') })]));
+        }
+
+        // الإجراءات
+        var openSt = q.status === 'pending' || q.status === 'in_review';
+        if (openSt && can('manage_hr')) {
+          var acts = el('div', { class: 'req-actions' });
+          if (q.status === 'pending') acts.appendChild(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { setStatus('in_review'); } }, [icon('eye', 15), 'بدء المراجعة']));
+          q.outcomes.forEach(function (o) {
+            acts.appendChild(el('button', { class: 'btn btn-sm ' + (o === 'rejected' ? 'btn-danger-ghost' : 'btn-primary'), onclick: function () { decide(o); } }, [icon(o === 'rejected' ? 'x' : 'check', 15), o === 'approved' ? 'موافقة' : o === 'completed' ? 'تم الإنجاز' : 'رفض']));
+          });
+          body.appendChild(K.panel('القرار', 'يصل الموظفَ إشعار بكل تغيير في الحالة.', acts));
+        }
+
+        // سجل المتابعة
+        var tl = el('ol', { class: 'req-timeline' }, [el('li', null, [el('strong', { text: q.employee_name + ' قدّم الطلب' }), el('span', { class: 'subtle', text: fmtWhenAdmin(q.created_at) })])]
+          .concat(d.events.map(function (ev) {
+            var who = ev.author === 'employee' ? q.employee_name : ev.author_name;
+            var title = ev.kind === 'status' ? who + ': ' + (ev.to_status === 'cancelled' ? 'ألغى الطلب' : 'الحالة ← ' + ev.to_status_label) : who;
+            return el('li', { class: (ev.author === 'employee' ? 'emp' : 'hr') + (ev.internal ? ' internal' : '') }, [
+              el('strong', null, [title, ev.internal ? el('span', { class: 'badge', text: 'داخلي' }) : null]),
+              ev.body && !(ev.kind === 'status' && ev.to_status === 'cancelled') ? el('p', { text: ev.body }) : null,
+              el('span', { class: 'subtle', text: fmtWhenAdmin(ev.created_at) }),
+            ]);
+          })));
+        var replyBox = null;
+        if (can('manage_hr')) {
+          var ta = el('textarea', { class: 'textarea', rows: 3, maxlength: 2000, placeholder: 'اكتب رداً للموظف أو ملاحظة داخلية…' });
+          var internal = el('input', { type: 'checkbox' });
+          var send = el('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: function () {
+            if (ta.value.trim().length < 1) { ta.focus(); return; }
+            UI.setBusy(send, true);
+            api('/hr/requests/' + q.id + '/comments', { method: 'POST', body: { body: ta.value.trim(), internal: internal.checked } })
+              .then(function () { UI.toast(internal.checked ? 'حُفظت الملاحظة الداخلية.' : 'أُرسل الرد للموظف.', 'success'); changed(); })
+              .catch(function (e) { toast(e); UI.setBusy(send, false); });
+          } }, [icon('message', 15), 'إرسال']);
+          replyBox = el('div', { class: 'req-reply' }, [ta, el('div', { class: 'req-reply-foot' }, [el('label', { class: 'checkbox' }, [internal, el('span', { text: 'ملاحظة داخلية (لا يراها الموظف)' })]), send])]);
+        }
+        body.appendChild(K.panel('المتابعة والردود', null, el('div', null, [tl, replyBox])));
+
+        if (d.other_requests && d.other_requests.length) {
+          body.appendChild(K.panel('طلبات أخرى للموظف', null, el('div', { class: 'req-others' }, d.other_requests.map(function (o) {
+            return el('button', { type: 'button', class: 'req-other', onclick: function () { id = o.id; load(); } }, [
+              el('span', { class: 'num', text: o.reference }), el('span', { text: o.type_label + (o.summary ? ' · ' + o.summary : '') }), K.badge(RST, o.status),
+            ]);
+          }))));
+        }
+
+        function setStatus(to, note, days) {
+          return api('/hr/requests/' + q.id + '/status', { method: 'POST', body: { status: to, note: note || '', days: days } })
+            .then(function () { UI.toast('تم تحديث حالة الطلب وإشعار الموظف.', 'success'); changed(); });
+        }
+        function decide(o) {
+          var note = el('textarea', { class: 'textarea', rows: 3, maxlength: 2000, placeholder: o === 'rejected' ? 'سبب الرفض (يظهر للموظف)' : 'ملاحظة للموظف (اختياري)' });
+          var daysIn = q.type === 'leave' && o === 'approved' ? input(q.data.days, { type: 'number', min: 1, max: 365 }) : null;
+          UI.modal({ title: (o === 'approved' ? 'الموافقة على ' : o === 'completed' ? 'إنجاز ' : 'رفض ') + q.reference, body: el('div', { class: 'form-grid' }, [
+            daysIn ? field('عدد أيام الإجازة المعتمدة', daysIn, { full: true, hint: 'عدّلها إن استبعدت أيام العطل.' }) : null,
+            field(o === 'rejected' ? 'سبب الرفض' : 'ملاحظة', note, { full: true }),
+          ]), actions: [
+            { label: o === 'rejected' ? 'رفض الطلب' : 'تأكيد', class: o === 'rejected' ? 'btn-danger' : 'btn-primary', onClick: function () {
+              if (o === 'rejected' && !note.value.trim()) { toast(new Error('اذكر سبب الرفض.')); return false; }
+              return setStatus(o, note.value.trim(), daysIn ? daysIn.value : undefined).catch(function (e) { toast(e); return false; });
+            } },
+            { label: 'إلغاء', class: 'btn-ghost' },
+          ] });
+        }
+      }
+      load();
+    }
 
     // ═════════════ الإشعارات والتعاميم ═════════════
     PAGES['hr-notify'] = function (page) {

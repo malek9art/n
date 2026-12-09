@@ -381,7 +381,8 @@ async function fillAccountForm(p, tag) {
       await p.click('button[type=submit]');
       await p.waitForSelector('.emp-hello');
       await p.waitForSelector('.emp-tabs:not([hidden])');
-      assert.ok(await p.isVisible('text=عقدي الحالي'));
+      assert.ok(await p.isVisible('.emp-card >> text=طلباتي'));
+      assert.equal(await p.$('text=عقدي الحالي'), null, 'العقد لا يظهر في البوابة');
       await shot(p, 'portal-home');
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'البوابة بلا تمرير أفقي');
       log('portal: الإشعارات وتعليمها كمقروءة');
@@ -392,18 +393,40 @@ async function fillAccountForm(p, tag) {
       await p.waitForSelector('.modal');
       await p.keyboard.press('Escape');
       await p.waitForFunction((n) => { const d = document.querySelector('.emp-dot'); return (d ? Number(d.textContent) : 0) === n - 1; }, unreadBefore);
-      for (const r of ['contract', 'documents', 'profile']) {
+      for (const r of ['requests', 'documents', 'profile']) {
         log('portal: ' + r);
         await p.click(`.emp-tab[href="#/${r}"]`);
         await p.waitForFunction((rr) => location.hash === '#/' + rr && document.querySelector('.emp-hello') && !document.querySelector('.loading-screen'), r);
         await shot(p, 'portal-' + r);
       }
-      log('portal: مستند العقد من البوابة');
-      await p.click('.emp-tab[href="#/contract"]');
-      await p.waitForSelector('a[href*="src=portal"]');
-      await p.click('a.btn-primary[href*="src=portal"]');
-      await p.waitForSelector('.pg');
-      assert.ok(await p.isVisible('#backBtn'));
+      log('portal: تقديم طلب إجازة');
+      await p.click('.emp-tab[href="#/requests"]');
+      await p.waitForSelector('.emp-seg');
+      await p.click('a[href="#/requests/new"]');
+      await p.waitForSelector('.emp-types');
+      await shot(p, 'portal-request-types');
+      await p.click('a[href="#/requests/new/leave"]');
+      await p.waitForSelector('#rq_leave_type');
+      const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.form-error:not([hidden])');
+      await p.selectOption('#rq_leave_type', 'sick');
+      await p.fill('#rq_start_date', day(50));
+      await p.fill('#rq_end_date', day(52));
+      await p.dispatchEvent('#rq_end_date', 'change');
+      await p.waitForSelector('.emp-form .alert-info:not([hidden])');
+      await p.setInputFiles('#rq_file', { name: 'report.png', mimeType: 'image/png', buffer: makePng() });
+      await shot(p, 'portal-request-form');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.emp-timeline');
+      assert.match(p.url(), /#\/requests\/\d+$/);
+      const reqId = Number(p.url().split('/').pop());
+      await shot(p, 'portal-request-detail');
+      log('portal: الرد على الطلب');
+      await p.fill('.emp-reply textarea', 'سأرسل التقرير الأصلي غداً');
+      await p.click('.emp-reply button[type=submit]');
+      await p.waitForSelector('.emp-timeline li.mine');
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false);
       await ctx.close();
 
       log('portal: كلمة مؤقتة تفرض التغيير');
@@ -424,6 +447,32 @@ async function fillAccountForm(p, tag) {
       await q.waitForSelector('.emp-hello');
       await q.waitForSelector('.emp-tabs:not([hidden])');
       await c2.close();
+
+      log('hr: معالجة الطلب من لوحة التحكم');
+      const ac = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const a = await ac.newPage();
+      watch(a, 'hr-requests');
+      await a.goto(srv.base + '/');
+      await a.waitForSelector('#username');
+      await a.fill('#username', 'hrofficer');
+      await a.fill('#password', 'Demo-Pass-2026');
+      await a.click('button[type=submit]');
+      await a.waitForSelector('#page .hr-req-kpi');
+      await a.waitForSelector('.nav-item[data-route="hr-requests"] .nav-badge:not([hidden])');
+      await a.click('#page .hr-req-kpi');
+      await a.waitForSelector('#page tbody tr');
+      await shot(a, 'hr-requests');
+      await a.locator('#page tbody tr', { hasText: 'مرضية' }).first().click();
+      await a.waitForSelector('.req-timeline');
+      assert.ok(await a.isVisible('text=سأرسل التقرير الأصلي غداً'));
+      await shot(a, 'hr-request-drawer');
+      await a.click('.req-actions .btn-primary');
+      await a.waitForSelector('.modal');
+      await a.click('.modal-foot .btn-primary');
+      await a.waitForSelector('.drawer .badge-success');
+      await ac.close();
+      const after = await srv.db.prepare('SELECT status FROM hr_requests WHERE id = ?').get(reqId);
+      assert.equal(after.status, 'approved');
     }
 
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');

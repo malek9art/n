@@ -128,6 +128,7 @@
       route();
       if (can('view_analytics')) startLive();
       refreshCustomerBadge();
+      if (window.AdminHR && AdminHR.refreshBadge) AdminHR.refreshBadge();
     });
   }
 
@@ -136,7 +137,7 @@
   var WORKSPACES = [
     { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
     { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
-    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والعقود والبوابة', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
+    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والطلبات والعقود', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -156,6 +157,7 @@
     { id: 'customer-links', label: 'رابط نموذج فتح الحساب', icon: 'link', perm: 'view_customers', ws: 'customers' },
     { group: 'الموارد البشرية', ws: 'hr' },
     { id: 'hr-home', label: 'لوحة الموارد البشرية', icon: 'home', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-requests', label: 'طلبات الموظفين', icon: 'list', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-employees', label: 'ملفات الموظفين', icon: 'users', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-contracts', label: 'عقود العمل', icon: 'signature', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-notify', label: 'الإشعارات والتعاميم', icon: 'bell', perm: 'view_hr', ws: 'hr' },
@@ -1293,7 +1295,7 @@
     hr_contract_created: 'إنشاء مسودة عقد', hr_contract_updated: 'تعديل مسودة عقد', hr_contract_deleted: 'حذف مسودة عقد', hr_contract_viewed: 'الاطلاع على عقد',
     hr_contract_activated: 'اعتماد عقد عمل', hr_contract_ended: 'إنهاء عقد عمل', hr_contract_renewed: 'تجديد عقد عمل', hr_contract_signed_uploaded: 'رفع عقد موقّع',
     portal_account_create: 'إنشاء حساب بوابة موظف', portal_account_reset: 'إعادة تعيين كلمة مرور موظف', portal_account_disable: 'إيقاف حساب بوابة موظف', portal_account_enable: 'تفعيل حساب بوابة موظف',
-    hr_notification_sent: 'إرسال إشعار للموظفين', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
+    hr_notification_sent: 'إرسال إشعار للموظفين', hr_request_viewed: 'الاطلاع على طلب موظف', hr_request_status: 'تغيير حالة طلب موظف', hr_request_comment: 'الرد على طلب موظف', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1716,7 +1718,7 @@
     var formBadge = el('span', { class: 'badge', text: '…' });
     if (which === 'customers') grid.appendChild(linkCard('نموذج فتح حساب العملاء', 'رابط عام يملأ منه العميل بياناته ويرفق صورة هويته.', '/open-account', 'id', formBadge,
       'للعملاء — يمكن نشره في الواتساب ووسائل التواصل، وطباعة رمز QR في الفروع.'));
-    if (which === 'hr') grid.appendChild(linkCard('بوابة الموظف', 'يدخل الموظف برقمه الوظيفي وكلمة مروره ليتابع عقده ومستنداته وإشعاراته، ويمكن تثبيتها على الجوال كتطبيق.', '/employee', 'user',
+    if (which === 'hr') grid.appendChild(linkCard('بوابة الموظف', 'يدخل الموظف برقمه الوظيفي وكلمة مروره ليقدّم طلباته (إجازة، استئذان، سلفة، خطاب، شكوى، تظلّم…) ويتابع مستنداته وإشعاراته، ويمكن تثبيتها على الجوال كتطبيق.', '/employee', 'user',
       el('span', { class: 'badge badge-dot badge-success', text: 'متاحة' }),
       'للموظفين فقط — أنشئ لكل موظف حساباً من «ملفات الموظفين» ثم أرسل له الرابط وكلمة المرور المؤقتة.'));
     grid.appendChild(linkCard('لوحة التحكم (الرابط الأساسي)', 'يتطلب اسم مستخدم وكلمة مرور.', '/', 'shield', el('span', { class: 'badge badge-navy', text: 'محمي بكلمة مرور' }),

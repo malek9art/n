@@ -9,6 +9,7 @@ const { decodeDocument, CustomerError } = require('../lib/customers');
 const HR = require('../lib/hr');
 const C = require('../lib/contracts');
 const { notifyEmployees } = require('../lib/notify');
+const { openRequestCounts } = require('./hr-requests');
 
 const MAX_DOC_BYTES = 3 * 1024 * 1024; // حد Vercel لحجم الطلب 4.5 ميجابايت (base64 يزيد الحجم الثلث)
 const HR_SETTINGS = ['hr_company_legal_name', 'hr_commercial_reg', 'hr_company_address', 'hr_signatory_name', 'hr_signatory_title', 'hr_work_location',
@@ -48,7 +49,9 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
   }
 
   // ───────────── overview & meta ─────────────
-  router.get('/hr/overview', need('view_hr'), h(async (req, res) => { res.json(await HR.overview(db)); }));
+  router.get('/hr/overview', need('view_hr'), h(async (req, res) => {
+    res.json({ ...(await HR.overview(db)), requests: await openRequestCounts(db, { includeConfidential: can(req.admin, 'manage_hr') }) });
+  }));
 
   router.get('/hr/meta', need('view_hr'), h(async (req, res) => {
     const settings = await getSettings(db, 0);
@@ -157,7 +160,8 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
     const decoded = decodeDocument(b.document, 'document', MAX_DOC_BYTES);
     const expiry = b.expiry_date ? String(b.expiry_date) : null;
     if (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) throw bad('تاريخ الانتهاء غير صحيح');
-    const visible = bool(b.visible_to_employee) ? 1 : 0;
+    // العقد لا يُعرض في بوابة الموظف
+    const visible = bool(b.visible_to_employee) && kind !== 'signed_contract' ? 1 : 0;
     const label = str(b.label, { max: 120, name: 'وصف المستند' }) || HR.DOC_KINDS[kind];
     const r = await db.prepare(`INSERT INTO hr_documents (employee_id, kind, label, expiry_date, filename, mime, size, sha256, content, visible_to_employee, uploaded_by)
                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -179,7 +183,7 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
     const label = 'label' in b ? (str(b.label, { max: 120, name: 'وصف المستند' }) || HR.DOC_KINDS[d.kind]) : d.label;
     let expiry = d.expiry_date;
     if ('expiry_date' in b) { expiry = b.expiry_date ? String(b.expiry_date) : null; if (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) throw bad('تاريخ الانتهاء غير صحيح'); }
-    const visible = 'visible_to_employee' in b ? (bool(b.visible_to_employee) ? 1 : 0) : d.visible_to_employee;
+    const visible = d.kind === 'signed_contract' ? 0 : 'visible_to_employee' in b ? (bool(b.visible_to_employee) ? 1 : 0) : d.visible_to_employee;
     await db.prepare('UPDATE hr_documents SET label = ?, expiry_date = ?, visible_to_employee = ? WHERE id = ?').run(label, expiry, visible, d.id);
     await audit(db, req, 'hr_document_updated', { entityType: 'employee', entityId: d.employee_id, details: { document: d.id } });
     if (visible && !d.visible_to_employee) await notifyEmployees(db, config, [d.employee_id], { kind: 'document', title: 'مستند جديد في ملفك', body: `أصبح «${label}» متاحاً في مستنداتك.`, link: '#/documents' }, { adminId: req.admin.id });
@@ -278,7 +282,7 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
       return prev;
     });
     await audit(db, req, 'hr_contract_activated', { entityType: 'contract', entityId: c.id, details: { reference: c.reference, ended: ended.map((p) => p.reference) } });
-    const n = await notifyEmployees(db, config, [c.employee_id], { kind: 'contract', title: 'عقد عمل جديد', body: `صدر عقد عملك رقم ${c.reference}. يمكنك الاطلاع عليه وتنزيله من البوابة.`, link: '#/contract' }, { adminId: req.admin.id });
+    const n = await notifyEmployees(db, config, [c.employee_id], { kind: 'contract', title: 'عقد عمل جديد', body: `صدر عقد عملك رقم ${c.reference}. راجع الموارد البشرية لتوقيعه واستلام نسختك.` }, { adminId: req.admin.id });
     res.json({ ok: true, ended: ended.length, notified: n.count, pushed: n.pushed });
   }));
 
@@ -325,7 +329,7 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
     const decoded = decodeDocument(req.body && req.body.document, 'document', MAX_DOC_BYTES);
     const docId = await tx(db, async (t) => {
       const r = await t.prepare(`INSERT INTO hr_documents (employee_id, kind, label, filename, mime, size, sha256, content, visible_to_employee, uploaded_by)
-                                 VALUES (?, 'signed_contract', ?, ?, ?, ?, ?, ?, 1, ?)`)
+                                 VALUES (?, 'signed_contract', ?, ?, ?, ?, ?, ?, 0, ?)`)
         .run(c.employee_id, `العقد الموقّع ${c.reference}`, decoded.filename, decoded.mime, decoded.size, decoded.sha256, decoded.content, req.admin.id);
       const id = Number(r.lastInsertRowid);
       await t.prepare('UPDATE hr_contracts SET signed_document_id = ?, updated_at = ? WHERE id = ?').run(id, now(), c.id);
