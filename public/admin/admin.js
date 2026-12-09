@@ -117,54 +117,86 @@
   }
 
   function start() {
-    return api('/surveys').then(function (r) {
+    // مستخدم «سجلات العملاء فقط» لا يحمّل الاستبيانات إطلاقاً
+    var surveysP = can('view_analytics') ? api('/surveys') : Promise.resolve({ items: [] });
+    return surveysP.then(function (r) {
       S.surveys = r.items;
       var saved = Number(localStorage.getItem('hs_survey'));
       var open = S.surveys.filter(function (s) { return s.status === 'open'; })[0];
       S.surveyId = (S.surveys.some(function (s) { return s.id === saved; }) ? saved : (open || S.surveys[0] || {}).id) || null;
       renderShell();
       route();
-      startLive();
+      if (can('view_analytics')) startLive();
       refreshCustomerBadge();
     });
   }
 
   // ───────────── shell ─────────────
-  var NAV = [
-    { group: 'النتائج' },
-    { id: 'overview', label: 'نظرة عامة', icon: 'home', perm: 'view_analytics' },
-    { id: 'analytics', label: 'التحليلات والإحصائيات', icon: 'chart', perm: 'view_analytics' },
-    { id: 'responses', label: 'إجابات الموظفين', icon: 'table', perm: 'view_responses' },
-    { id: 'nominations', label: 'العلاقات الإيجابية', icon: 'heart', perm: 'view_analytics' },
-    { id: 'food', label: 'تحليل التغذية', icon: 'food', perm: 'view_analytics' },
-    { id: 'challenges', label: 'التحديات والملاحظات', icon: 'alert', perm: 'view_analytics' },
-    { id: 'insights', label: 'التوصيات الذكية', icon: 'sparkles', perm: 'view_analytics' },
-    { group: 'العملاء' },
-    { id: 'customers', label: 'سجلات العملاء', icon: 'id', perm: 'view_customers' },
-    { group: 'الإدارة' },
-    { id: 'links', label: 'روابط المشاركة', icon: 'link', perm: 'view_analytics' },
-    { id: 'manage', label: 'إدارة الاستبيانات', icon: 'edit', perm: 'manage_survey' },
-    { id: 'employees', label: 'الموظفون والأقسام', icon: 'users', perm: 'manage_employees' },
-    { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins' },
-    { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs' },
-    { id: 'settings', label: 'الإعدادات والنسخ الاحتياطي', icon: 'settings', perm: 'manage_settings' },
+  // مساحتا عمل منفصلتان: الاستبيانات والتحليلات | سجلات العملاء. العناصر العامة (ws: 'common') تظهر في الاثنتين.
+  var WORKSPACES = [
+    { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
+    { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
   ];
+  var NAV = [
+    { group: 'النتائج', ws: 'surveys' },
+    { id: 'overview', label: 'نظرة عامة', icon: 'home', perm: 'view_analytics', ws: 'surveys' },
+    { id: 'analytics', label: 'التحليلات والإحصائيات', icon: 'chart', perm: 'view_analytics', ws: 'surveys' },
+    { id: 'responses', label: 'إجابات الموظفين', icon: 'table', perm: 'view_responses', ws: 'surveys' },
+    { id: 'nominations', label: 'العلاقات الإيجابية', icon: 'heart', perm: 'view_analytics', ws: 'surveys' },
+    { id: 'food', label: 'تحليل التغذية', icon: 'food', perm: 'view_analytics', ws: 'surveys' },
+    { id: 'challenges', label: 'التحديات والملاحظات', icon: 'alert', perm: 'view_analytics', ws: 'surveys' },
+    { id: 'insights', label: 'التوصيات الذكية', icon: 'sparkles', perm: 'view_analytics', ws: 'surveys' },
+    { group: 'إدارة الاستبيان', ws: 'surveys' },
+    { id: 'manage', label: 'إدارة الاستبيانات', icon: 'edit', perm: 'manage_survey', ws: 'surveys' },
+    { id: 'employees', label: 'الموظفون والأقسام', icon: 'users', perm: 'manage_employees', ws: 'surveys' },
+    { id: 'links', label: 'رابط الاستبيان', icon: 'link', perm: 'view_analytics', ws: 'surveys' },
+    { group: 'العملاء', ws: 'customers' },
+    { id: 'customers', label: 'سجلات العملاء', icon: 'id', perm: 'view_customers', ws: 'customers' },
+    { id: 'customer-links', label: 'رابط نموذج فتح الحساب', icon: 'link', perm: 'view_customers', ws: 'customers' },
+    { group: 'النظام', ws: 'common' },
+    { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
+    { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
+    { id: 'settings', label: 'الإعدادات والنسخ الاحتياطي', icon: 'settings', perm: 'manage_settings', ws: 'common' },
+  ];
+  function myWorkspaces() { return WORKSPACES.filter(function (w) { return can(w.perm); }); }
+  function wsOf(routeId) { var n = NAV.filter(function (x) { return x.id === routeId; })[0]; return n ? n.ws : null; }
+  function currentWs() {
+    var mine = myWorkspaces();
+    if (!S.ws || !mine.some(function (w) { return w.id === S.ws; })) {
+      var saved = null; try { saved = localStorage.getItem('hs_ws'); } catch (e) { /* ignore */ }
+      S.ws = (mine.filter(function (w) { return w.id === saved; })[0] || mine[0] || WORKSPACES[0]).id;
+    }
+    return S.ws;
+  }
+  function wsHome(id) { return (WORKSPACES.filter(function (w) { return w.id === id; })[0] || WORKSPACES[0]).home; }
 
   var shell = {};
   function renderShell() {
     clear(app);
+    var brandSub = el('span');
     var nav = el('nav', { class: 'sidebar', 'aria-label': 'التنقل الرئيسي' }, [
-      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), el('span', { text: 'استبيان رضا الموظفين' })])]),
+      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), brandSub])]),
     ]);
+    var mine = myWorkspaces();
+    var wsSwitch = null;
+    if (mine.length > 1) {
+      wsSwitch = el('div', { class: 'ws-switch', role: 'tablist', 'aria-label': 'مساحة العمل' });
+      mine.forEach(function (w) {
+        wsSwitch.appendChild(el('button', { type: 'button', class: 'ws-tab', role: 'tab', dataset: { ws: w.id }, onclick: function () { if (S.ws !== w.id) { setWs(w.id); go(w.home); } } }, [icon(w.icon, 16), el('span', { text: w.label })]));
+      });
+      nav.appendChild(wsSwitch);
+    }
+    var navList = el('div', { class: 'nav-list' });
+    nav.appendChild(navList);
     NAV.forEach(function (n) {
       if (n.group) {
         var idx = NAV.indexOf(n), any = false;
         for (var j = idx + 1; j < NAV.length && !NAV[j].group; j++) if (can(NAV[j].perm)) any = true;
-        if (any) nav.appendChild(el('div', { class: 'nav-group', text: n.group }));
+        if (any) navList.appendChild(el('div', { class: 'nav-group', text: n.group, dataset: { ws: n.ws } }));
         return;
       }
       if (!can(n.perm)) return;
-      nav.appendChild(el('a', { class: 'nav-item', href: '#/' + n.id, dataset: { route: n.id } }, [icon(n.icon, 18), el('span', { text: n.label }), el('span', { class: 'nav-badge', hidden: true })]));
+      navList.appendChild(el('a', { class: 'nav-item', href: '#/' + n.id, dataset: { route: n.id, ws: n.ws } }, [icon(n.icon, 18), el('span', { text: n.label }), el('span', { class: 'nav-badge', hidden: true })]));
     });
     var themeBtn = el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'تبديل الوضع الداكن/الفاتح', 'aria-label': 'تبديل الوضع الداكن' }, icon(document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon', 18));
     themeBtn.addEventListener('click', function () {
@@ -190,7 +222,23 @@
     var top = el('header', { class: 'topbar' }, [menuBtn, title, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select]);
     var page = el('main', { class: 'page', id: 'page', tabindex: '-1' });
     app.appendChild(el('div', { class: 'shell' }, [nav, el('div', { class: 'content' }, [top, page])]));
-    shell = { nav: nav, select: select, live: live, page: page, title: title };
+    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch };
+    setWs(currentWs());
+  }
+  /** يبدّل مساحة العمل: يُظهر عناصر التنقل الخاصة بها فقط، ويُخفي محدد الاستبيان والمؤشر المباشر في مساحة العملاء. */
+  function setWs(id) {
+    S.ws = id;
+    try { localStorage.setItem('hs_ws', id); } catch (e) { /* ignore */ }
+    var w = WORKSPACES.filter(function (x) { return x.id === id; })[0];
+    shell.brandSub.textContent = w ? w.sub : '';
+    shell.nav.querySelectorAll('[data-ws]').forEach(function (n) {
+      if (n.classList.contains('ws-tab')) { n.classList.toggle('active', n.dataset.ws === id); n.setAttribute('aria-selected', n.dataset.ws === id ? 'true' : 'false'); return; }
+      n.hidden = !(n.dataset.ws === id || n.dataset.ws === 'common');
+    });
+    var surveysWs = id === 'surveys';
+    shell.select.hidden = !surveysWs || !can('view_analytics');
+    shell.live.hidden = !surveysWs || !can('view_analytics');
+    document.body.dataset.ws = id;
   }
   function fillSurveySelect(select) {
     clear(select);
@@ -248,8 +296,12 @@
   var PAGES = {};
   function route() {
     var p = parseHash();
+    if (!location.hash || location.hash === '#' || location.hash === '#/') p.route = wsHome(currentWs());
     var def = NAV.filter(function (n) { return n.id === p.route; })[0];
-    if (!def || !can(def.perm)) { p.route = 'overview'; def = NAV[1]; }
+    if (!def || !can(def.perm)) { p.route = wsHome(currentWs()); def = NAV.filter(function (n) { return n.id === p.route; })[0]; }
+    if (!def || !can(def.perm)) { def = NAV.filter(function (n) { return n.id && can(n.perm); })[0]; p.route = def.id; }
+    if (def.ws !== 'common' && def.ws !== S.ws) setWs(def.ws);
+    if (location.hash.replace(/^#\/?/, '').split('?')[0] !== p.route) { try { history.replaceState(null, '', '#/' + p.route); } catch (e) { /* ignore */ } }
     S.route = p.route; S.params = p.params;
     shell.nav.classList.remove('open');
     shell.nav.querySelectorAll('.nav-item').forEach(function (a) { a.classList.toggle('active', a.dataset.route === p.route); });
@@ -589,7 +641,7 @@
           }
           list.appendChild(item);
         });
-        var sub = 'عدد الترشيحات ' + n.total_nominations + ' من ' + n.participants + ' مشارك · فضّل عدم الإجابة: ' + n.prefer_not + (n.unanswered ? ' · بلا إجابة: ' + n.unanswered : '');
+        var sub = 'عدد الترشيحات ' + n.total_nominations + ' من ' + n.participants + ' مشارك · فضّل عدم الإجابة: ' + n.prefer_not + (n.unanswered ? ' · بلا إجابة: ' + n.unanswered : '') + (n.excluded_deleted ? ' · مستبعد (موظف محذوف): ' + n.excluded_deleted : '');
         grid.appendChild(panel(n.label, sub, n.ranking.length ? list : emptyState('لا توجد ترشيحات بعد', null, 'heart')));
       });
     });
@@ -1062,7 +1114,7 @@
             el('td', null, el('div', { style: 'display:flex;gap:2px' }, [
               el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'تعديل', onclick: function () { employeeDialog(e, deps, load, codesDialog); } }, icon('edit', 15)),
               el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'رمز دخول جديد', onclick: function () { api('/employees/access-codes', { method: 'POST', body: { ids: [e.id] } }).then(function (r) { codesDialog(r.items, 'رمز دخول جديد'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); } }, icon('key', 15)),
-              el('button', { class: 'btn btn-danger-ghost btn-icon btn-sm', title: 'حذف', onclick: function () { UI.confirm('حذف الموظف', 'إذا كان مرتبطاً بمشاركات أو ترشيحات سابقة فسيتم إيقافه بدلاً من حذفه.', 'حذف', true).then(function (ok) { if (ok) api('/employees/' + e.id, { method: 'DELETE' }).then(function (r) { UI.toast(r.message || 'تم الحذف.', 'success'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); }); } }, icon('trash', 15)),
+              el('button', { class: 'btn btn-danger-ghost btn-icon btn-sm', title: 'حذف', onclick: function () { UI.confirm('حذف الموظف «' + e.full_name + '» نهائياً', 'سيُحذف الموظف وتُحذف معه إجاباته المرتبطة باسمه وكل الترشيحات التي حصل عليها، ولن تُحتسب في أي تحليل. لا يمكن التراجع. (للإيقاف المؤقت استخدم التعديل بدلاً من الحذف.)', 'حذف نهائي', true).then(function (ok) { if (ok) api('/employees/' + e.id, { method: 'DELETE' }).then(function (r) { var p = r.purged || {}; UI.toast('تم حذف الموظف' + ((p.responses || p.nominations) ? ' مع ' + (p.responses || 0) + ' إجابة و' + (p.nominations || 0) + ' ترشيح.' : '.'), 'success'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); }); } }, icon('trash', 15)),
             ])),
           ]));
         });
@@ -1151,20 +1203,22 @@
         add.addEventListener('click', function () { adminDialog(null, load); });
         page.appendChild(pageHead('المستخدمون والصلاحيات', 'الصلاحيات مطبقة على الخادم لكل طلب، وليست مجرد إخفاء لعناصر الواجهة.', [add]));
         page.appendChild(el('div', { class: 'grid grid-3', style: 'margin-bottom:14px' }, [
-          panel('مالك النظام', null, el('p', { class: 'muted', text: 'كل الصلاحيات: المستخدمون، الإعدادات، النسخ الاحتياطي، التحليل الخارجي.' })),
-          panel('مدير', null, el('p', { class: 'muted', text: 'التحليلات، الإجابات الفردية بالأسماء، المراجعة، التصدير، إدارة الاستبيان والموظفين، السجل.' })),
-          panel('محلل', null, el('p', { class: 'muted', text: 'التحليلات المجمّعة والإجابات دون أسماء، وإنشاء التوصيات المحلية. لا تصدير ولا تعديل.' })),
+          panel('مالك النظام', null, el('p', { class: 'muted', text: 'كل الصلاحيات في المساحتين: المستخدمون، الإعدادات، النسخ الاحتياطي، التحليل الخارجي، حذف سجلات العملاء.' })),
+          panel('مدير', null, el('p', { class: 'muted', text: 'الاستبيانات: التحليلات، الإجابات بالأسماء، المراجعة، التصدير، إدارة الاستبيان والموظفين. العملاء: الاطلاع، المراجعة والقبول/الرفض، التصدير.' })),
+          panel('محلل', null, el('p', { class: 'muted', text: 'الاستبيانات: التحليلات المجمّعة والإجابات دون أسماء. العملاء: اطلاع فقط. لا تصدير ولا تعديل.' })),
         ]));
+        page.appendChild(el('div', { class: 'card panel', style: 'margin-bottom:14px' }, el('p', { class: 'muted', style: 'margin:0' }, [icon('info', 14), ' نطاق الصلاحية يحدد ما يصل إليه المستخدم: «سجلات العملاء فقط» لا يرى الاستبيانات ولا الموظفين ولا تحليلاتهم إطلاقاً، و«الاستبيانات فقط» لا يرى بيانات العملاء. سجل العمليات متاح للمدير ذي النطاقين فقط.'])));
         var tb = el('tbody', null, r.items.map(function (u) {
           return el('tr', null, [
             el('td', null, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: initials(u.full_name) }), el('div', null, [el('span', { text: u.full_name }), el('small', { text: u.username, dir: 'ltr' })])])),
             el('td', null, el('span', { class: 'badge badge-navy', text: u.role_label })),
+            el('td', null, el('div', { class: 'chips' }, (u.scope_labels || []).map(function (l) { return el('span', { class: 'badge', text: l }); }))),
             el('td', null, u.is_active ? badge({ a: ['نشط', 'badge-success'] }, 'a') : badge({ a: ['موقوف', 'badge'] }, 'a')),
             el('td', { class: 'num', text: u.last_login_at ? fmtDate(u.last_login_at, true) : '—' }),
             el('td', null, el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'تعديل', onclick: function () { adminDialog(u, load); } }, icon('edit', 15))),
           ]);
         }));
-        page.appendChild(el('div', { class: 'card' }, el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['المستخدم', 'الدور', 'الحالة', 'آخر دخول', ''].map(function (h) { return el('th', { text: h }); }))), tb]))));
+        page.appendChild(el('div', { class: 'card' }, el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['المستخدم', 'الدور', 'النطاق', 'الحالة', 'آخر دخول', ''].map(function (h) { return el('th', { text: h }); }))), tb]))));
       }).catch(function (e) { clear(page); page.appendChild(errorBox(e, load)); });
     }
     load();
@@ -1175,16 +1229,29 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
+    var SCOPE_OPTS = [['surveys,customers', 'الاستبيانات وسجلات العملاء معاً'], ['customers', 'سجلات العملاء فقط'], ['surveys', 'الاستبيانات والتحليلات فقط']];
+    var scope = el('select', { class: 'select' }, SCOPE_OPTS.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+    scope.value = u ? (u.scopes || []).join(',') : 'customers';
+    if (!scope.value) scope.value = 'surveys,customers';
+    var scopeHint = el('span', { class: 'hint' });
+    function syncScope() {
+      var owner = role.value === 'owner';
+      if (owner) scope.value = 'surveys,customers';
+      scope.disabled = owner;
+      scopeHint.textContent = owner ? 'مالك النظام يصل إلى كل شيء دائماً.' : scope.value === 'customers' ? 'لن يرى هذا المستخدم الاستبيانات أو الموظفين أو التحليلات.' : scope.value === 'surveys' ? 'لن يرى هذا المستخدم سجلات العملاء ومستنداتهم.' : 'يصل إلى المساحتين حسب دوره.';
+    }
+    role.addEventListener('change', syncScope); scope.addEventListener('change', syncScope); syncScope();
     var pass = el('input', { class: 'input', type: 'password', dir: 'ltr', autocomplete: 'new-password', placeholder: u ? 'اتركه فارغاً للإبقاء على كلمة المرور' : '' });
     var active = el('label', { class: 'switch' }, [el('input', { type: 'checkbox' }), el('span', { class: 'track' }), 'الحساب نشط']);
     active.querySelector('input').checked = u ? u.is_active : true;
     UI.modal({ title: u ? 'تعديل المستخدم' : 'مستخدم جديد', body: el('div', { class: 'form-grid' }, [
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'اسم المستخدم' }), username]), el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الاسم الكامل' }), name]),
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الدور' }), role]),
-      el('div', { class: 'field' }, [el('label', { class: 'label', text: 'كلمة المرور' }), pass, el('span', { class: 'hint', text: '10 أحرف على الأقل، تتضمن أحرفاً وأرقاماً.' })]),
+      el('div', { class: 'field' }, [el('label', { class: 'label', text: 'نطاق الصلاحية' }), scope, scopeHint]),
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'كلمة المرور' }), pass, el('span', { class: 'hint', text: '10 أحرف على الأقل، تتضمن أحرفاً وأرقاماً.' })]),
       u ? el('div', { class: 'field full' }, active) : null,
     ]), actions: [{ label: 'حفظ', class: 'btn-primary', onClick: function () {
-      var body = { full_name: name.value, role: role.value };
+      var body = { full_name: name.value, role: role.value, scopes: scope.value.split(',') };
       if (pass.value) body.password = pass.value;
       if (!u) body.username = username.value;
       else body.is_active = active.querySelector('input').checked;
@@ -1200,12 +1267,12 @@
     question_created: 'إضافة سؤال', question_updated: 'تعديل سؤال', question_deleted: 'حذف سؤال', question_deactivated: 'إخفاء سؤال', questions_reordered: 'ترتيب الأسئلة',
     response_viewed: 'الاطلاع على إجابة فردية', response_reviewed: 'مراجعة إجابة', export_excel: 'تصدير Excel', export_pdf_report: 'تقرير PDF',
     insights_generated: 'إنشاء توصيات محلية', insights_external_generated: 'تحليل عبر خدمة خارجية', insights_external_failed: 'فشل التحليل الخارجي',
-    employee_created: 'إضافة موظف', employee_updated: 'تعديل موظف', employee_deleted: 'حذف موظف', employee_deactivated: 'إيقاف موظف', employees_imported: 'استيراد موظفين', access_codes_generated: 'إنشاء رموز دخول',
+    employee_created: 'إضافة موظف', employee_updated: 'تعديل موظف', employee_deleted: 'حذف موظف نهائياً مع تحليلاته', employee_deactivated: 'إيقاف موظف', employees_purged_cleanup: 'تنظيف: حذف موظفين محذوفين سابقاً مع تحليلاتهم', employees_imported: 'استيراد موظفين', access_codes_generated: 'إنشاء رموز دخول',
     department_created: 'إضافة قسم', department_updated: 'تعديل قسم', department_deleted: 'حذف قسم', department_deactivated: 'إيقاف قسم',
     admin_created: 'إنشاء مستخدم', admin_created_cli: 'إنشاء مستخدم (سطر الأوامر)', admin_updated: 'تعديل مستخدم', ai_external_enabled: 'تفعيل التحليل الخارجي', ai_external_disabled: 'إيقاف التحليل الخارجي', backup_created: 'نسخة احتياطية',
     customer_viewed: 'الاطلاع على سجل عميل', customer_status_changed: 'تحديث حالة طلب فتح حساب', customer_created: 'إدخال طلب فتح حساب', customer_deleted: 'حذف سجل عميل',
     customer_document_viewed: 'الاطلاع على مستند عميل', customer_document_added: 'إرفاق مستند لعميل', customers_exported: 'تصدير سجلات العملاء',
-    accounts_form_opened: 'فتح نموذج فتح الحساب', accounts_form_closed: 'إيقاف نموذج فتح الحساب',
+    accounts_form_opened: 'فتح نموذج فتح الحساب', customer_whatsapp_sent: 'إرسال رسالة واتساب لعميل', customers_pdf: 'تنزيل سجلات العملاء PDF', accounts_form_closed: 'إيقاف نموذج فتح الحساب',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1336,7 +1403,10 @@
         });
         actions.push(el('label', { class: 'switch switch-pill' }, [formSwitch, el('span', { class: 'track' }), 'استقبال الطلبات عبر الرابط']));
       }
-      if (can('export')) actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { location.href = '/api/admin/customers/export.xlsx?status=' + encodeURIComponent(f.status || '') + '&q=' + encodeURIComponent(f.q || '') + '&account_type=' + encodeURIComponent(f.account_type || ''); } }, [icon('download', 16), 'تصدير Excel']));
+      if (can('export_customers')) {
+        actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { pdfDialog(f); } }, [icon('file', 16), 'تنزيل PDF']));
+        actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { location.href = '/api/admin/customers/export.xlsx?status=' + encodeURIComponent(f.status || '') + '&q=' + encodeURIComponent(f.q || '') + '&account_type=' + encodeURIComponent(f.account_type || ''); } }, [icon('download', 16), 'تصدير Excel']));
+      }
       page.appendChild(pageHead('سجلات العملاء', 'طلبات فتح الحساب الواردة من الرابط العام أو من الفروع، وأرشيف العملاء ومستنداتهم.', actions));
       page.appendChild(kpiWrap);
       page.appendChild(tabs);
@@ -1379,7 +1449,7 @@
         tb.appendChild(el('tr', { class: 'clickable', tabindex: '0', onclick: function () { openCustomer(it.id, load); }, onkeydown: function (e) { if (e.key === 'Enter') openCustomer(it.id, load); } }, [
           el('td', null, el('code', { class: 'ref', text: it.reference })),
           el('td', null, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: initials(it.full_name) }), el('div', null, [el('span', { text: it.full_name }), el('small', { text: it.business_name || ('حساب ' + ACCT_TYPE[it.account_type] + (it.source === 'staff' ? ' · أُدخل في الفرع' : '')) })])])),
-          el('td', null, el('span', { class: 'num', dir: 'ltr', text: it.phone })),
+          el('td', null, [el('span', { class: 'num', dir: 'ltr', text: it.phone }), it.whatsapp && it.whatsapp !== it.phone ? el('small', { class: 'subtle num', dir: 'ltr', style: 'display:block', text: 'واتساب ' + it.whatsapp }) : null]),
           el('td', null, [el('span', { class: 'num', dir: 'ltr', text: it.id_number || '—' }), el('small', { class: 'subtle', style: 'display:block', text: ID_TYPE[it.id_type] || '' })]),
           el('td', { text: it.branch || '—' }),
           el('td', { class: 'num', text: fmtDate(it.created_at, true) }),
@@ -1399,6 +1469,61 @@
     }
     load();
   };
+
+  /** خيارات تقرير PDF لسجلات العملاء: الفلاتر الحالية أو الكل، جدول مختصر أو ملفات كاملة. */
+  function pdfDialog(f) {
+    var scope = el('select', { class: 'select' }, [el('option', { value: 'current', text: 'السجلات حسب الفلاتر الحالية' }), el('option', { value: 'all', text: 'كل السجلات (بدون فلاتر)' })]);
+    var detail = el('select', { class: 'select' }, [el('option', { value: 'table', text: 'جدول مختصر مع ملخص إحصائي' }), el('option', { value: 'full', text: 'ملف كامل لكل عميل (البيانات والصور والسجل)' })]);
+    UI.modal({ title: 'تنزيل سجلات العملاء PDF', body: el('div', { class: 'form-grid' }, [
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'السجلات' }), scope]),
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'المحتوى' }), detail, el('span', { class: 'hint', text: 'الملف الكامل متاح حتى 150 سجلاً في التقرير الواحد. لعميل محدد افتح سجله واضغط «PDF».' })]),
+    ]), actions: [{ label: 'إنشاء PDF', class: 'btn-primary', onClick: function () {
+      var p = { customers: 'all', download: '1' };
+      if (scope.value === 'current') ['status', 'q', 'account_type', 'branch', 'from', 'to'].forEach(function (k) { if (f[k]) p[k] = f[k]; });
+      if (detail.value === 'full') p.full = '1';
+      window.open('/admin/report.html?' + Object.keys(p).map(function (k) { return k + '=' + encodeURIComponent(p[k]); }).join('&'), '_blank', 'noopener');
+    } }, { label: 'إلغاء', class: 'btn-ghost' }] });
+  }
+
+  // ───────────── WhatsApp ─────────────
+  /** نص رسالة حالة الطلب للعميل؛ قابل للتعديل قبل الإرسال. */
+  function waMessage(d, status, reason) {
+    var name = String(d.full_name || '').split(' ')[0];
+    var lines = ['مرحباً ' + name + '،', 'بخصوص طلب فتح الحساب رقم ' + d.reference + ' لدى أبو حذيفة للصرافة والتحويلات:', ''];
+    if (status === 'approved') {
+      lines.push('✅ تمت الموافقة على طلبك وفتح حسابك بنجاح.');
+      if (d.account_number) lines.push('رقم الحساب: ' + d.account_number);
+      lines.push('يسعدنا خدمتك في فرع ' + (d.branch || 'الأقرب إليك') + '، ويُرجى إحضار أصل وثيقة الهوية عند أول زيارة.');
+    } else if (status === 'rejected') {
+      lines.push('نعتذر، لم تتم الموافقة على طلبك حالياً.');
+      if (reason) lines.push('السبب: ' + reason);
+      lines.push('يمكنك التواصل معنا أو زيارة أقرب فرع للاستفسار وتقديم طلب جديد.');
+    } else if (status === 'under_review') {
+      lines.push('⏳ طلبك قيد المراجعة حالياً، وسنبلغك فور الانتهاء منه.');
+      if (reason) lines.push('ملاحظة: ' + reason);
+    } else if (status === 'new') {
+      lines.push('📩 تم استلام طلبك بنجاح، وسيبدأ فريقنا مراجعته قريباً.');
+    } else if (status === 'archived') {
+      lines.push('تم إغلاق طلبك وحفظه في الأرشيف.');
+      if (reason) lines.push('ملاحظة: ' + reason);
+    }
+    lines.push('', 'شكراً لثقتك بنا.', 'أبو حذيفة للصرافة والتحويلات');
+    return lines.join('\n');
+  }
+  function waDialog(d, status, reason) {
+    var num = AccountDef.waNumber(d.whatsapp || d.phone);
+    var text = el('textarea', { class: 'textarea', rows: 9, maxlength: 1500, dir: 'rtl' });
+    text.value = waMessage(d, status, reason);
+    UI.modal({ title: 'إرسال رسالة واتساب للعميل', body: el('div', { class: 'form-grid' }, [
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'إلى' }), el('div', { class: 'wa-to' }, [icon('whatsapp', 18), el('strong', { text: d.full_name }), el('span', { class: 'num', dir: 'ltr', text: num ? '+' + num : 'رقم غير صالح' })])]),
+      el('div', { class: 'field full' }, [el('label', { class: 'label', text: 'نص الرسالة (يمكنك تعديله)' }), text,
+        el('span', { class: 'hint', text: 'سيُفتح واتساب (التطبيق أو واتساب ويب) بالرسالة جاهزة، ثم تضغط «إرسال» من هناك. يُسجَّل الإجراء في سجل العميل.' })]),
+    ]), actions: [{ label: 'فتح واتساب والإرسال', class: 'btn-primary', onClick: function () {
+      if (!num) { UI.toast('رقم واتساب العميل غير صالح.', 'error'); return false; }
+      window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(text.value), '_blank', 'noopener');
+      api('/customers/' + d.id + '/whatsapp', { method: 'POST', body: { status: status } }).catch(function () { /* audit best-effort */ });
+    } }, { label: 'لاحقاً', class: 'btn-ghost' }] });
+  }
 
   function docUrl(cid, did, download) { return '/api/admin/customers/' + cid + '/documents/' + did + (download ? '?download=1' : ''); }
 
@@ -1424,7 +1549,8 @@
           el('span', { class: 'num', text: d.reference }), el('span', { text: 'حساب ' + ACCT_TYPE[d.account_type] }), el('span', { text: d.branch || '—' }), el('span', { text: fmtDate(d.created_at, true) }),
           badge(CSTATUS, d.status),
         ])]),
-        el('a', { class: 'btn btn-ghost btn-icon btn-sm', href: '/admin/report.html?customer=' + d.id, target: '_blank', rel: 'noopener', title: 'طباعة / PDF' }, icon('printer', 18)),
+        d.can_manage && AccountDef.waNumber(d.whatsapp || d.phone) ? el('button', { class: 'btn btn-ghost btn-icon btn-sm wa-btn', title: 'رسالة واتساب للعميل', 'aria-label': 'رسالة واتساب للعميل', onclick: function () { waDialog(d, d.status, d.review_note); } }, icon('whatsapp', 18)) : null,
+        el('a', { class: 'btn btn-secondary btn-sm', href: '/admin/report.html?customer=' + d.id + '&download=1', target: '_blank', rel: 'noopener', title: 'تنزيل ملف العميل PDF' }, [icon('download', 16), 'PDF']),
         el('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'إغلاق', onclick: close }, icon('x', 18)),
       ]));
       var body = el('div', { class: 'drawer-body' });
@@ -1453,7 +1579,7 @@
         el('div', { class: 'qa' }, [el('div', { class: 'q', text: 'مصدر الطلب' }), el('div', { class: 'a', text: d.source === 'staff' ? 'أُدخل بواسطة موظف' : 'نموذج إلكتروني' })])]));
 
       var hist = el('section', { class: 'card answer-section' }, [el('h4', null, [icon('clock', 18), 'سجل الإجراءات'])]);
-      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند' };
+      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', whatsapp_sent: 'رسالة واتساب للعميل' };
       d.events.forEach(function (e) {
         var what = EV[e.action] || e.action;
         if (e.action === 'status_changed') what += ': ' + (e.from_label || '—') + ' ← ' + e.to_label;
@@ -1476,7 +1602,7 @@
       var sel = el('select', { class: 'select input-sm', style: 'max-width:220px', 'aria-label': 'الحالة' }, Object.keys(CSTATUS).map(function (k) { return el('option', { value: k, text: CSTATUS[k][0] }); }));
       sel.value = d.status;
       var acct = el('input', { class: 'input input-sm', dir: 'ltr', maxlength: 40, placeholder: 'رقم الحساب', 'aria-label': 'رقم الحساب', value: d.account_number || '', style: 'max-width:200px' });
-      var note = el('textarea', { class: 'textarea', style: 'min-height:64px', maxlength: 2000, placeholder: 'ملاحظة داخلية (إلزامية عند الرفض)', 'aria-label': 'ملاحظة' });
+      var note = el('textarea', { class: 'textarea', style: 'min-height:64px', maxlength: 2000, placeholder: 'ملاحظة / سبب الرفض (إلزامي عند الرفض، ويمكن تضمينه في رسالة واتساب)', 'aria-label': 'ملاحظة' });
       var save = el('button', { class: 'btn btn-primary btn-sm' }, 'حفظ');
       var hint = el('span', { class: 'hint' });
       function sync() { hint.textContent = sel.value === 'approved' ? 'أدخل رقم الحساب الذي فُتح للعميل.' : sel.value === 'rejected' ? 'اذكر سبب الرفض في الملاحظة.' : ''; }
@@ -1484,7 +1610,13 @@
       save.addEventListener('click', function () {
         UI.setBusy(save, true);
         api('/customers/' + d.id, { method: 'PATCH', body: { status: sel.value, account_number: acct.value, note: note.value } })
-          .then(function () { UI.toast('تم تحديث السجل.', 'success'); changed(); load(); })
+          .then(function (r) {
+            UI.toast('تم تحديث السجل.', 'success'); changed(); load();
+            // بعد تغيير الحالة (قبول، رفض، مراجعة…) نعرض خيار إبلاغ العميل عبر واتساب
+            if (r.from !== r.to && AccountDef.waNumber(d.whatsapp || d.phone)) {
+              waDialog(Object.assign({}, d, { account_number: acct.value || d.account_number }), sel.value, note.value.trim() || (sel.value === d.status ? d.review_note : ''));
+            }
+          })
           .catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(save, false); });
       });
       return el('section', { class: 'card review-box' }, [el('strong', { text: 'المراجعة وفتح الحساب' }),
@@ -1530,7 +1662,9 @@
   }
 
   // ───────────── share links ─────────────
-  PAGES.links = function (page) {
+  PAGES['customer-links'] = function (page) { PAGES.links(page, null, 'customers'); };
+  PAGES.links = function (page, params, which) {
+    which = which || 'surveys';
     var base = location.origin;
     var survey = currentSurvey();
     function linkCard(title, desc, path, ic, status, audienceNote, opts) {
@@ -1552,18 +1686,18 @@
       ]);
     }
     clear(page);
-    page.appendChild(pageHead('روابط المشاركة', 'لكل جمهور رابط مستقل. شارك كل رابط مع الفئة المخصصة له فقط.'));
+    page.appendChild(pageHead(which === 'customers' ? 'رابط نموذج فتح الحساب' : 'رابط استبيان الموظفين', 'لكل جمهور رابط مستقل. شارك كل رابط مع الفئة المخصصة له فقط.'));
     var grid = el('div', { class: 'grid grid-3 links-grid' });
-    grid.appendChild(linkCard('استبيان رضا الموظفين', 'يدخل الموظف برقمه الوظيفي ورمز الدخول الخاص به.', '/survey', 'smile',
+    if (which === 'surveys') grid.appendChild(linkCard('استبيان رضا الموظفين', 'يدخل الموظف برقمه الوظيفي ورمز الدخول الخاص به.', '/survey', 'smile',
       survey ? el('span', { class: 'badge badge-dot ' + STATUS[survey.status][1], text: STATUS[survey.status][0] }) : el('span', { class: 'badge', text: 'لا يوجد استبيان' }),
       'للموظفين فقط — وزّعه عبر مجموعات الموظفين الداخلية مع رموز الدخول الفردية.'));
     var formBadge = el('span', { class: 'badge', text: '…' });
-    grid.appendChild(linkCard('نموذج فتح حساب العملاء', 'رابط عام يملأ منه العميل بياناته ويرفق صورة هويته.', '/open-account', 'id', formBadge,
+    if (which === 'customers') grid.appendChild(linkCard('نموذج فتح حساب العملاء', 'رابط عام يملأ منه العميل بياناته ويرفق صورة هويته.', '/open-account', 'id', formBadge,
       'للعملاء — يمكن نشره في الواتساب ووسائل التواصل، وطباعة رمز QR في الفروع.'));
     grid.appendChild(linkCard('لوحة التحكم (الرابط الأساسي)', 'يتطلب اسم مستخدم وكلمة مرور.', '/', 'shield', el('span', { class: 'badge badge-navy', text: 'محمي بكلمة مرور' }),
       'للإدارة فقط — لا تنشره للعامة. الدخول يتطلب حساباً مخوّلاً وكل العمليات تُسجَّل.', { noQr: true }));
     page.appendChild(grid);
-    if (can('view_customers')) {
+    if (which === 'customers' && can('view_customers')) {
       api('/customers?page_size=5').then(function (r) { formBadge.className = 'badge badge-dot ' + (r.form_open ? 'badge-success' : 'badge-warning'); formBadge.textContent = r.form_open ? 'يستقبل الطلبات' : 'متوقف'; }).catch(function () { formBadge.remove(); });
     } else formBadge.remove();
   };

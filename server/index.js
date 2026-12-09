@@ -7,6 +7,7 @@ const { createBackup } = require('./lib/backup');
 (async () => {
 const config = loadConfig();
 const db = (await openDatabase(config.dbFile));
+  try { const r = await require('./lib/employees').purgeSoftDeletedEmployees(db); if (r && r.length) console.log(`[cleanup] purged ${r.length} previously deactivated employee(s)`); } catch (e) { console.error('[cleanup] failed:', e.message); }
 const app = createApp(config, db);
 
 const admins = (await db.prepare('SELECT COUNT(*) c FROM admin_users').get()).c;

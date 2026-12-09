@@ -43,3 +43,33 @@
   .af-section { padding: 18px 16px 6px; }
   .af-submit { bottom: 0; border-radius: 16px 16px 0 0; margin: 0 0 -40px; }
 }
+
+/* ───── رقم الواتساب «نفس رقم الجوال» ───── */
+.same-as { display: flex; flex-direction: column; gap: 8px; }
+.check-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.check-inline input { width: 18px; height: 18px; accent-color: var(--turq, #11A3BC); }
+
+/* ───── الكاميرا: سيلفي مع الهوية ───── */
+.camera { border: 1.5px dashed var(--border-strong); border-radius: 16px; padding: 14px; background: var(--surface-2, var(--bg)); outline: none; }
+.af-field.has-error .camera { border-color: var(--danger); }
+.cam-empty, .cam-done, .cam-loading { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.cam-empty .meta, .cam-done .meta { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.cam-empty .meta span, .cam-done .meta span { font-size: 12.5px; color: var(--text-3); }
+.cam-done .meta strong { color: var(--success, #12805C); display: inline-flex; gap: 4px; align-items: center; }
+.cam-illus { position: relative; width: 72px; height: 60px; border-radius: 12px; background: var(--turq-50, #E7F7FA); flex: none; }
+.cam-illus .face { position: absolute; inset-inline-start: 12px; top: 10px; width: 22px; height: 30px; border-radius: 50%; border: 2px solid var(--primary, #082D59); }
+.cam-illus .card-id { position: absolute; inset-inline-end: 9px; top: 22px; width: 26px; height: 18px; border-radius: 3px; border: 2px solid var(--turq-600, #0B7F94); background: #fff; }
+.cam-shot { width: 120px; height: 90px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); background: #000; }
+.cam-loading { color: var(--text-2); font-size: 14px; padding: 18px 4px; }
+.cam-loading .spinner { color: var(--turq, #11A3BC); }
+.cam-live { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.cam-stage { position: relative; width: 100%; max-width: 560px; margin: 0 auto; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #000; }
+.cam-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cam-video.mirror { transform: scaleX(-1); }
+.cam-guide { position: absolute; inset: 0; pointer-events: none; }
+.cam-guide .g-face { position: absolute; top: 12%; inset-inline-start: 14%; width: 34%; height: 62%; border: 2.5px dashed rgba(255,255,255,.85); border-radius: 50%; }
+.cam-guide .g-card { position: absolute; bottom: 14%; inset-inline-end: 8%; width: 36%; height: 30%; border: 2.5px dashed rgba(95,208,228,.95); border-radius: 10px; }
+.cam-tip { margin: 0; font-size: 13px; color: var(--text-2); text-align: center; }
+.cam-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.cam-shoot { min-width: 150px; }
+@media (max-width: 560px) { .cam-stage { aspect-ratio: 3 / 4; } .cam-guide .g-face { width: 46%; height: 50%; inset-inline-start: 8%; } .cam-guide .g-card { width: 44%; height: 24%; } }

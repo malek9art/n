@@ -31,7 +31,9 @@ function createApp(config, db) {
     crossOriginEmbedderPolicy: false,
     hsts: config.cookieSecure,
   }));
-  app.use((req, res, next) => { res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()'); next(); });
+  app.use((req, res, next) => { // الكاميرا مسموحة فقط لصفحة طلب فتح الحساب (صورة السيلفي مع الهوية)
+    const cam = ['/open-account', '/open-account/', '/open-account.html'].includes(req.path) ? 'camera=(self)' : 'camera=()';
+    res.setHeader('Permissions-Policy', `${cam}, microphone=(), geolocation=()`); next(); });
 
   // JSON only for the API; requests must declare JSON (blocks cross-site simple form posts)
   const jsonOnly = (req, res, next) => {
@@ -65,6 +67,8 @@ function createApp(config, db) {
   // vendor assets served locally (no CDN; nothing leaves the company network)
   const nm = path.join(config.root, 'node_modules');
   app.use('/vendor/chart.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'chart.js', 'dist', 'chart.umd.min.js')));
+  app.use('/vendor/jspdf.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'jspdf', 'dist', 'jspdf.umd.min.js')));
+  app.use('/vendor/html2canvas.min.js', (req, res) => res.sendFile(path.join(nm, 'html2canvas-pro', 'dist', 'html2canvas-pro.min.js')));
   app.use('/vendor/fonts', express.static(path.join(nm, '@fontsource', 'ibm-plex-sans-arabic', 'files'), { maxAge: '30d', immutable: true }));
 
   const pub = path.join(config.root, 'public');

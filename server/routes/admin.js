@@ -18,19 +18,42 @@ const { buildWorkbook } = require('../lib/exportXlsx');
 const { createBackup, listBackups, exportJson } = require('../lib/backup');
 const { isMeaningful } = require('../lib/textThemes');
 const customers = require('../lib/customers');
+const { purgeEmployee } = require('../lib/employees');
 const QRCode = require('qrcode');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
+// الصلاحيات حسب الدور، ثم تُقيَّد بنطاق المستخدم: الاستبيانات و/أو سجلات العملاء.
+const SCOPES = ['surveys', 'customers'];
+const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء' };
+const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external'];
+const CUSTOMER_PERMS = ['view_customers', 'manage_customers', 'export_customers', 'delete_customers'];
+const ALL_PERMS = [...SURVEY_PERMS, ...CUSTOMER_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
-  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers'],
-  analyst: ['view_analytics', 'view_responses', 'insights'],
+  manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers'],
+  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers'],
 };
-const can = (role, perm) => !!PERMISSIONS[role] && (PERMISSIONS[role].includes('*') || PERMISSIONS[role].includes(perm));
-const permsOf = (role) => (PERMISSIONS[role].includes('*')
-  ? ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external', 'view_logs', 'manage_admins', 'manage_settings', 'backup', 'view_customers', 'manage_customers', 'delete_customers']
-  : PERMISSIONS[role]);
+function parseScopes(v, role) {
+  if (role === 'owner') return [...SCOPES];
+  const list = String(v == null ? SCOPES.join(',') : v).split(',').map((x) => x.trim()).filter((x) => SCOPES.includes(x));
+  return SCOPES.filter((x) => list.includes(x));
+}
+/** Effective permissions: role permissions filtered by the user's scopes (owner has everything). */
+function permsOf(role, scopes) {
+  if (!PERMISSIONS[role]) return [];
+  if (PERMISSIONS[role].includes('*')) return [...ALL_PERMS];
+  const sc = parseScopes(scopes, role);
+  return PERMISSIONS[role].filter((p) => (SURVEY_PERMS.includes(p) ? sc.includes('surveys')
+    : CUSTOMER_PERMS.includes(p) ? sc.includes('customers')
+      : sc.length === SCOPES.length)); // general permissions (logs) only for users with both scopes
+}
+/** can({role, scopes}, perm) */
+const can = (admin, perm) => !!admin && permsOf(admin.role, admin.scopes).includes(perm);
+const userOut = (u) => {
+  const scopes = parseScopes(u.scopes, u.role);
+  return { id: u.id, username: u.username, full_name: u.full_name, role: u.role, role_label: ROLE_LABEL[u.role], scopes, scope_labels: scopes.map((x) => SCOPE_LABEL[x]), permissions: permsOf(u.role, u.scopes) };
+};
 
 // ───────────── input helpers ─────────────
 class HttpError extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; } }
@@ -71,7 +94,7 @@ function createAdminRouter({ db, config }) {
   async function loadSession(req) {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (!token) return null;
-    const s = (await db.prepare(`SELECT s.*, a.username, a.full_name, a.role, a.is_active FROM admin_sessions s
+    const s = (await db.prepare(`SELECT s.*, a.username, a.full_name, a.role, a.scopes, a.is_active FROM admin_sessions s
                           JOIN admin_users a ON a.id = s.admin_id WHERE s.id = ?`).get(sha256(token)));
     if (!s || !s.is_active || s.expires_at < now()) return null;
     return s;
@@ -85,11 +108,11 @@ function createAdminRouter({ db, config }) {
       const b = Buffer.from(s.csrf_token);
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).json({ error: 'طلب غير صالح (CSRF).' });
     }
-    req.admin = { id: s.admin_id, username: s.username, full_name: s.full_name, role: s.role, sessionId: s.id, csrf: s.csrf_token };
+    req.admin = { id: s.admin_id, username: s.username, full_name: s.full_name, role: s.role, scopes: s.scopes, sessionId: s.id, csrf: s.csrf_token };
     next();
   }
 
-  const need = (perm) => (req, res, next) => (can(req.admin.role, perm) ? next() : res.status(403).json({ error: 'ليست لديك صلاحية لهذا الإجراء.' }));
+  const need = (perm) => (req, res, next) => (can(req.admin, perm) ? next() : res.status(403).json({ error: 'ليست لديك صلاحية لهذا الإجراء.' }));
   const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
 
   router.post('/login', wrap(async (req, res) => {
@@ -123,7 +146,7 @@ function createAdminRouter({ db, config }) {
     req.admin = { id: user.id, username: user.username };
     (await audit(db, req, 'login', { entityType: 'admin', entityId: user.id }));
     res.setHeader('Set-Cookie', cookieString(COOKIE, token, { maxAge: config.adminSessionHours * 3600, secure: config.cookieSecure }));
-    res.json({ csrf, user: { id: user.id, username: user.username, full_name: user.full_name, role: user.role, role_label: ROLE_LABEL[user.role], permissions: permsOf(user.role) } });
+    res.json({ csrf, user: userOut(user) });
   }));
 
   router.use(requireAdmin);
@@ -138,7 +161,7 @@ function createAdminRouter({ db, config }) {
   router.get('/me', (req, res) => {
     res.json({
       csrf: req.admin.csrf, demo: config.demo,
-      user: { id: req.admin.id, username: req.admin.username, full_name: req.admin.full_name, role: req.admin.role, role_label: ROLE_LABEL[req.admin.role], permissions: permsOf(req.admin.role) },
+      user: userOut(req.admin),
     });
   });
 
@@ -435,11 +458,11 @@ function createAdminRouter({ db, config }) {
       qkey: str(f.qkey, { max: 60 }), qvalue: str(f.qvalue, { max: 60 }), theme: str(f.theme, { max: 40 }),
       page: f.page, page_size: f.page_size,
     };
-    res.json((await listResponses(db, Number(req.params.id), filters, { canSeeIdentity: can(req.admin.role, 'view_identities') })));
+    res.json((await listResponses(db, Number(req.params.id), filters, { canSeeIdentity: can(req.admin, 'view_identities') })));
   }));
 
   router.get('/responses/:rid', need('view_responses'), wrap(async (req, res) => {
-    const d = (await responseDetail(db, Number(req.params.rid), { canSeeIdentity: can(req.admin.role, 'view_identities') }));
+    const d = (await responseDetail(db, Number(req.params.rid), { canSeeIdentity: can(req.admin, 'view_identities') }));
     if (!d) throw new HttpError(404, 'الإجابة غير موجودة');
     (await audit(db, req, 'response_viewed', { entityType: 'response', entityId: d.id, details: { identity_visible: d.identity_visible } }));
     res.json(d);
@@ -461,7 +484,7 @@ function createAdminRouter({ db, config }) {
     const rows = (await db.prepare(`SELECT i.*, a.full_name AS created_by_name FROM ai_insights i LEFT JOIN admin_users a ON a.id = i.created_by
                              WHERE i.survey_id = ? AND i.id IN (SELECT MAX(id) FROM ai_insights WHERE survey_id = ? GROUP BY source)`).all(Number(req.params.id), Number(req.params.id)));
     const global = (await getSettings(db, 0));
-    const out = { external: { configured: llm.isConfigured(), enabled: global.ai_external_enabled === '1', model: llm.MODEL, allowed: can(req.admin.role, 'insights_external') || can(req.admin.role, 'manage_settings') } };
+    const out = { external: { configured: llm.isConfigured(), enabled: global.ai_external_enabled === '1', model: llm.MODEL, allowed: can(req.admin, 'insights_external') || can(req.admin, 'manage_settings') } };
     for (const r of rows) out[r.source] = { ...JSON.parse(r.content), id: r.id, created_at: r.created_at, created_by_name: r.created_by_name };
     res.json(out);
   }));
@@ -474,7 +497,7 @@ function createAdminRouter({ db, config }) {
     let content = rules;
     if (source === 'llm') {
       const global = (await getSettings(db, 0));
-      if (!can(req.admin.role, 'insights_external')) throw new HttpError(403, 'التحليل الخارجي متاح لمالك النظام فقط.');
+      if (!can(req.admin, 'insights_external')) throw new HttpError(403, 'التحليل الخارجي متاح لمالك النظام فقط.');
       if (global.ai_external_enabled !== '1') throw new HttpError(403, 'التحليل عبر خدمة خارجية غير مفعّل. فعّله من الإعدادات بعد الموافقة الإدارية.');
       if (!llm.isConfigured()) throw new HttpError(400, 'لم يتم ضبط مفتاح ANTHROPIC_API_KEY على الخادم.');
       if (rules.data_sufficiency.level === 'insufficient') throw bad(rules.data_sufficiency.message);
@@ -506,8 +529,8 @@ function createAdminRouter({ db, config }) {
     const analytics = (await computeAnalytics(db, s.id));
     const latest = (await db.prepare("SELECT content FROM ai_insights WHERE survey_id = ? AND source = 'rules' ORDER BY id DESC LIMIT 1").get(s.id));
     const insights = latest ? JSON.parse(latest.content) : buildInsights(analytics);
-    const buf = await buildWorkbook(db, s.id, analytics, insights, { canSeeIdentity: can(req.admin.role, 'view_identities') });
-    (await audit(db, req, 'export_excel', { entityType: 'survey', entityId: s.id, details: { identities: can(req.admin.role, 'view_identities') && s.identity_mode === 'confidential' } }));
+    const buf = await buildWorkbook(db, s.id, analytics, insights, { canSeeIdentity: can(req.admin, 'view_identities') });
+    (await audit(db, req, 'export_excel', { entityType: 'survey', entityId: s.id, details: { identities: can(req.admin, 'view_identities') && s.identity_mode === 'confidential' } }));
     const name = `survey-${s.id}-v${s.version}-${new Date().toISOString().slice(0, 10)}.xlsx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
@@ -611,16 +634,10 @@ function createAdminRouter({ db, config }) {
   router.delete('/employees/:eid', need('manage_employees'), wrap(async (req, res) => {
     const e = (await db.prepare('SELECT * FROM employees WHERE id = ?').get(Number(req.params.eid)));
     if (!e) throw new HttpError(404, 'الموظف غير موجود');
-    const linked = (await db.prepare(`SELECT (SELECT COUNT(*) FROM survey_participations WHERE employee_id = ?)
-                                    + (SELECT COUNT(*) FROM response_answers a JOIN survey_questions q ON q.id = a.question_id WHERE q.type = 'employee' AND a.value_number = ?) c`).get(e.id, e.id)).c;
-    if (linked) {
-      (await db.prepare('UPDATE employees SET is_active = 0, updated_at = ? WHERE id = ?').run(now(), e.id));
-      (await audit(db, req, 'employee_deactivated', { entityType: 'employee', entityId: e.id }));
-      return res.json({ ok: true, soft: true, message: 'الموظف مرتبط بمشاركات أو ترشيحات سابقة، لذلك تم إيقافه بدلاً من حذفه.' });
-    }
-    (await db.prepare('DELETE FROM employees WHERE id = ?').run(e.id));
-    (await audit(db, req, 'employee_deleted', { entityType: 'employee', entityId: e.id }));
-    res.json({ ok: true });
+    // حذف نهائي: لا يُعتمد أي تحليل لموظف محذوف (إجاباته المرتبطة به وترشيحاته تُحذف معه)
+    const r = (await tx(db, async (db) => purgeEmployee(db, e.id)));
+    (await audit(db, req, 'employee_deleted', { entityType: 'employee', entityId: e.id, details: { employee_number: e.employee_number, ...r } }));
+    res.json({ ok: true, purged: r });
   }));
 
   /** Regenerates access codes. Codes are returned once (only hashes are stored). */
@@ -690,8 +707,19 @@ function createAdminRouter({ db, config }) {
   }));
 
   // ───────────── admin users (owner) ─────────────
+  /** يقبل مصفوفة أو نصاً مفصولاً بفواصل؛ المالك يملك النطاقين دائماً. */
+  function scopesIn(v, role) {
+    if (role === 'owner') return SCOPES.join(',');
+    const raw = Array.isArray(v) ? v : String(v == null ? '' : v).split(',');
+    const list = raw.map((x) => String(x).trim()).filter(Boolean);
+    if (list.some((x) => !SCOPES.includes(x))) throw bad('نطاق الصلاحية غير صالح');
+    const out = SCOPES.filter((x) => list.includes(x));
+    if (!out.length) throw bad('اختر نطاق صلاحية واحداً على الأقل: الاستبيانات أو سجلات العملاء');
+    return out.join(',');
+  }
   router.get('/admins', need('manage_admins'), async (req, res) => {
-    res.json({ items: (await db.prepare('SELECT id, username, full_name, role, is_active, last_login_at, created_at FROM admin_users ORDER BY id').all()).map((u) => ({ ...u, is_active: !!u.is_active, role_label: ROLE_LABEL[u.role] })) });
+    res.json({ items: (await db.prepare('SELECT id, username, full_name, role, scopes, is_active, last_login_at, created_at FROM admin_users ORDER BY id').all())
+      .map((u) => ({ ...u, is_active: !!u.is_active, role_label: ROLE_LABEL[u.role], scopes: parseScopes(u.scopes, u.role), scope_labels: parseScopes(u.scopes, u.role).map((x) => SCOPE_LABEL[x]) })) });
   });
   router.post('/admins', need('manage_admins'), wrap(async (req, res) => {
     const b = req.body || {};
@@ -700,9 +728,11 @@ function createAdminRouter({ db, config }) {
     if ((await db.prepare('SELECT 1 FROM admin_users WHERE lower(username) = lower(?)').get(username))) throw bad('اسم المستخدم مستخدم مسبقاً');
     const problems = passwordProblems(b.password);
     if (problems.length) throw bad(problems.join('، '));
-    const r = (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)')
-      .run(username, str(b.full_name, { max: 120, required: true, name: 'الاسم' }), hashPassword(b.password), oneOf(b.role, ['owner', 'manager', 'analyst'], 'الدور')));
-    (await audit(db, req, 'admin_created', { entityType: 'admin', entityId: Number(r.lastInsertRowid), details: { username, role: b.role } }));
+    const role = oneOf(b.role, ['owner', 'manager', 'analyst'], 'الدور');
+    const scopes = scopesIn(b.scopes, role);
+    const r = (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)')
+      .run(username, str(b.full_name, { max: 120, required: true, name: 'الاسم' }), hashPassword(b.password), role, scopes));
+    (await audit(db, req, 'admin_created', { entityType: 'admin', entityId: Number(r.lastInsertRowid), details: { username, role, scopes } }));
     res.status(201).json({ id: Number(r.lastInsertRowid) });
   }));
   router.patch('/admins/:aid', need('manage_admins'), wrap(async (req, res) => {
@@ -711,7 +741,8 @@ function createAdminRouter({ db, config }) {
     const b = req.body || {};
     const role = 'role' in b ? oneOf(b.role, ['owner', 'manager', 'analyst'], 'الدور') : u.role;
     const active = 'is_active' in b ? (bool(b.is_active) ? 1 : 0) : u.is_active;
-    if (u.id === req.admin.id && (role !== u.role || !active)) throw bad('لا يمكنك تغيير دورك أو إيقاف حسابك بنفسك');
+    const scopes = 'scopes' in b || role !== u.role ? scopesIn('scopes' in b ? b.scopes : u.scopes, role) : u.scopes;
+    if (u.id === req.admin.id && (role !== u.role || !active || scopes !== u.scopes)) throw bad('لا يمكنك تغيير دورك أو نطاقك أو إيقاف حسابك بنفسك');
     if (u.role === 'owner' && (role !== 'owner' || !active)) {
       const owners = (await db.prepare("SELECT COUNT(*) c FROM admin_users WHERE role = 'owner' AND is_active = 1").get()).c;
       if (owners <= 1) throw bad('يجب أن يبقى مالك واحد نشط على الأقل');
@@ -722,10 +753,10 @@ function createAdminRouter({ db, config }) {
       if (problems.length) throw bad(problems.join('، '));
       pass = hashPassword(b.password);
     }
-    (await db.prepare('UPDATE admin_users SET full_name = ?, role = ?, is_active = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?')
-      .run('full_name' in b ? str(b.full_name, { max: 120, required: true, name: 'الاسم' }) : u.full_name, role, active, pass, u.id));
+    (await db.prepare('UPDATE admin_users SET full_name = ?, role = ?, scopes = ?, is_active = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?')
+      .run('full_name' in b ? str(b.full_name, { max: 120, required: true, name: 'الاسم' }) : u.full_name, role, scopes, active, pass, u.id));
     if (!active || b.password || role !== u.role) (await db.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(u.id));
-    (await audit(db, req, 'admin_updated', { entityType: 'admin', entityId: u.id, details: { role, is_active: !!active, password_reset: !!b.password } }));
+    (await audit(db, req, 'admin_updated', { entityType: 'admin', entityId: u.id, details: { role, scopes, is_active: !!active, password_reset: !!b.password } }));
     res.json({ ok: true });
   }));
 
@@ -790,7 +821,7 @@ function createAdminRouter({ db, config }) {
     res.json({ ...(await customers.listApplications(db, f)), stats: (await customers.stats(db)), form_open: (await getSettings(db, 0)).accounts_form_open === '1', branches: (await customers.listBranches(db)) });
   }));
 
-  router.get('/customers/export.xlsx', need('view_customers'), need('export'), wrap(async (req, res) => {
+  router.get('/customers/export.xlsx', need('export_customers'), wrap(async (req, res) => {
     const f = { q: req.query.q ? String(req.query.q) : '', status: req.query.status ? String(req.query.status) : '', account_type: req.query.account_type ? String(req.query.account_type) : '' };
     if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
     const { buffer, count } = await customers.buildCustomersWorkbook(db, f);
@@ -798,6 +829,29 @@ function createAdminRouter({ db, config }) {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="customers-${new Date().toISOString().slice(0, 10)}.xlsx"`);
     res.send(Buffer.from(buffer));
+  }));
+
+  /** بيانات تقرير PDF لعدة سجلات (حسب الفلاتر). full=1 يضيف الملف الكامل لكل عميل (حتى 150 سجلاً). */
+  router.get('/customers/report', need('export_customers'), wrap(async (req, res) => {
+    const q = req.query;
+    const f = { q: q.q ? String(q.q) : '', status: q.status ? String(q.status) : '', account_type: q.account_type ? String(q.account_type) : '',
+      branch: q.branch ? int(q.branch, { min: 1 }) : null, from: q.from ? isoOrNull(q.from, 'التاريخ') : null, to: q.to ? String(q.to).slice(0, 10) : null };
+    if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
+    if (f.to && Number.isNaN(Date.parse(f.to))) throw bad('التاريخ غير صالح');
+    const full = bool(q.full);
+    const limit = full ? 150 : 2000;
+    const list = await customers.listApplications(db, { ...f, page: 1, page_size: 100000 });
+    if (list.total > limit) throw bad(`عدد السجلات (${list.total}) أكبر من الحد المسموح للتقرير (${limit}). ضيّق الفلاتر${full ? ' أو اختر الجدول المختصر' : ''}.`);
+    let items = list.items;
+    if (full) {
+      const out = [];
+      for (const it of items) out.push(await customers.getApplication(db, it.id));
+      items = out;
+    }
+    const branchName = f.branch ? ((await db.prepare('SELECT name FROM departments WHERE id = ?').get(f.branch)) || {}).name : null;
+    (await audit(db, req, 'customers_pdf', { entityType: 'customer', details: { count: items.length, full, status: f.status || 'all' } }));
+    res.json({ generated_at: now(), generated_by: req.admin.full_name, full, filters: { ...f, branch_name: branchName, status_label: f.status === 'open' ? 'بانتظار الإجراء' : (customers.STATUS_LABEL[f.status] || null) },
+      stats: await customers.stats(db), total: list.total, items });
   }));
 
   router.post('/customers/form-status', need('manage_customers'), wrap(async (req, res) => {
@@ -819,7 +873,7 @@ function createAdminRouter({ db, config }) {
     const d = (await customers.getApplication(db, cid(req.params.cid)));
     if (!d) throw new HttpError(404, 'السجل غير موجود');
     (await audit(db, req, 'customer_viewed', { entityType: 'customer', entityId: d.id, details: { reference: d.reference } }));
-    res.json({ ...d, can_manage: can(req.admin.role, 'manage_customers'), can_delete: can(req.admin.role, 'delete_customers') });
+    res.json({ ...d, can_manage: can(req.admin, 'manage_customers'), can_delete: can(req.admin, 'delete_customers') });
   }));
 
   router.patch('/customers/:cid', need('manage_customers'), custErr(async (req, res) => {
@@ -828,6 +882,17 @@ function createAdminRouter({ db, config }) {
     const r = (await customers.updateStatus(db, id, { status: String(b.status || ''), account_number: b.account_number, note: b.note }, req.admin.id));
     (await audit(db, req, 'customer_status_changed', { entityType: 'customer', entityId: id, details: r }));
     res.json({ ok: true, ...r });
+  }));
+
+  /** يُسجّل فتح رسالة واتساب للعميل (الإرسال الفعلي يتم من تطبيق واتساب لدى الموظف). */
+  router.post('/customers/:cid/whatsapp', need('manage_customers'), wrap(async (req, res) => {
+    const id = cid(req.params.cid);
+    const a = (await db.prepare('SELECT reference, status, whatsapp, phone FROM customer_applications WHERE id = ?').get(id));
+    if (!a) throw new HttpError(404, 'السجل غير موجود');
+    const status = str(req.body?.status, { max: 20 }) || a.status;
+    (await customers.addEvent(db, id, 'whatsapp_sent', { adminId: req.admin.id, note: `رسالة واتساب بحالة الطلب: ${customers.STATUS_LABEL[status] || status}` }));
+    (await audit(db, req, 'customer_whatsapp_sent', { entityType: 'customer', entityId: id, details: { reference: a.reference, status } }));
+    res.json({ ok: true });
   }));
 
   router.delete('/customers/:cid', need('delete_customers'), wrap(async (req, res) => {
@@ -888,4 +953,4 @@ function createAdminRouter({ db, config }) {
   return router;
 }
 
-module.exports = { createAdminRouter, PERMISSIONS, can };
+module.exports = { createAdminRouter, PERMISSIONS, can, permsOf };

@@ -7,6 +7,8 @@ const { startServer, client, adminLogin } = require('./helpers');
 // أصغر صور صالحة: توقيعات PNG و PDF حقيقية (يُتحقق من النوع بالبايتات لا بالامتداد)
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PDF = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+// صورة الكاميرا تصل بصيغة JPEG (يُفحص التوقيع FF D8 FF)
+const JPG = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]).toString('base64');
 const EXE = 'data:image/png;base64,' + Buffer.from('MZ\x90\x00 this is not an image').toString('base64');
 
 function isoYearsAgo(y) { const d = new Date(); d.setFullYear(d.getFullYear() - y); return d.toISOString().slice(0, 10); }
@@ -16,7 +18,7 @@ function validData(over = {}) {
     account_type: 'individual', currencies: ['YER', 'USD'], purposes: ['receive'], expected_volume: 'lt1k',
     full_name: 'خالد محمد علي اليمني', gender: 'male', birth_date: isoYearsAgo(30), nationality: 'YE',
     occupation: 'موظف', source_of_funds: 'salary', id_type: 'national_id', id_number: '01020304050',
-    id_issue_date: isoYearsAgo(2), id_expiry_date: isoYearsAgo(-5), phone: '٧٧٧٤٤٤٥٥٥', city: 'عدن',
+    id_issue_date: isoYearsAgo(2), id_expiry_date: isoYearsAgo(-5), phone: '٧٧٧٤٤٤٥٥٥', whatsapp: '+966 50 123 4567', city: 'عدن',
     acts_for_self: 'yes', is_pep: 'no', consent: true, ...over,
   };
 }
@@ -27,7 +29,7 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
   const pub = client(srv.base);
   const branches = (await pub.get('/api/accounts/form')).body.branches;
   const branch = branches.length ? branches[0].id : undefined;
-  const submit = (data, documents = { doc_id_front: { name: 'id.png', data: PNG } }, extra = {}) =>
+  const submit = (data, documents = { doc_id_front: { name: 'id.png', data: PNG }, doc_selfie: { name: 'selfie.jpg', data: JPG } }, extra = {}) =>
     pub.post('/api/accounts/submit', { data: { branch_id: branch, ...data }, documents, ...extra });
 
   const owner = await adminLogin(srv.base, 'owner');
@@ -55,15 +57,21 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     assert.equal(row.status, 'new');
     assert.equal(row.phone, '777444555', 'تحويل الأرقام العربية');
     assert.equal(row.source, 'online');
-    const doc = (await srv.db.prepare('SELECT mime, size FROM customer_documents WHERE application_id = ?').get(row.id));
-    assert.equal(doc.mime, 'image/png');
+    assert.equal(row.whatsapp, '+966501234567');
+    assert.ok(!('mother_name' in JSON.parse(row.data)), 'حقل اسم الأم أُزيل');
+    const docs = (await srv.db.prepare('SELECT kind, mime FROM customer_documents WHERE application_id = ? ORDER BY id').all(row.id));
+    assert.deepEqual(docs.map((d) => d.kind), ['doc_id_front', 'doc_selfie']);
+    assert.equal(docs[1].mime, 'image/jpeg');
   });
 
   await t.test('رفض البيانات غير الصالحة مع أخطاء لكل حقل', async () => {
-    const r = await submit(validData({ birth_date: isoYearsAgo(15), id_expiry_date: isoYearsAgo(1), full_name: 'خالد', consent: false }), {});
+    const r = await submit(validData({ birth_date: isoYearsAgo(15), id_expiry_date: isoYearsAgo(1), full_name: 'خالد', consent: false, whatsapp: '' }), {});
     assert.equal(r.status, 422);
-    for (const k of ['birth_date', 'id_expiry_date', 'full_name', 'consent', 'doc_id_front']) assert.ok(r.body.fields[k], k);
-    const bad = await submit(validData(), { doc_id_front: { name: 'x.png', data: EXE } });
+    for (const k of ['birth_date', 'id_expiry_date', 'full_name', 'consent', 'doc_id_front', 'doc_selfie', 'whatsapp']) assert.ok(r.body.fields[k], k);
+    const png = await submit(validData(), { doc_id_front: { name: 'id.png', data: PNG }, doc_selfie: { name: 's.png', data: PNG } });
+    assert.equal(png.status, 422, 'السيلفي يجب أن يكون صورة كاميرا JPEG');
+    assert.ok(png.body.fields.doc_selfie);
+    const bad = await submit(validData(), { doc_id_front: { name: 'x.png', data: EXE }, doc_selfie: { name: 'selfie.jpg', data: JPG } });
     assert.equal(bad.status, 422);
     assert.ok(bad.body.fields.doc_id_front, 'نوع الملف يُفحص بالمحتوى');
     assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM customer_applications').get()).c, 1);
@@ -77,7 +85,7 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
 
   await t.test('طلب تجاري بملف PDF وشخص معرّض سياسياً', async () => {
     const r = await submit(validData({ account_type: 'business', business_name: 'مؤسسة النور للتجارة', commercial_reg: 'CR-5521', business_activity: 'تجارة مواد غذائية', is_pep: 'yes', phone: '733111222', id_number: 'P99887766', id_type: 'passport' }),
-      { doc_id_front: { name: 'pass.pdf', data: PDF }, doc_commercial_reg: { name: 'cr.png', data: PNG } });
+      { doc_id_front: { name: 'pass.pdf', data: PDF }, doc_commercial_reg: { name: 'cr.png', data: PNG }, doc_selfie: { name: 'selfie.jpg', data: JPG } });
     assert.equal(r.status, 201, r.text);
   });
 
@@ -104,7 +112,8 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     assert.equal(d.can_manage, true);
     assert.equal(d.can_delete, false);
     assert.ok(d.sections.length >= 4);
-    assert.equal(d.documents.length, 1);
+    assert.equal(d.documents.length, 2);
+    assert.equal(d.wa_number, '966501234567');
     const res = await manager.get(`/api/admin/customers/${firstId}/documents/${d.documents[0].id}`, { raw: true });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/png');
@@ -128,11 +137,34 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     const changes = d.events.filter((e) => e.action === 'status_changed').map((e) => e.to_status);
     assert.deepEqual(changes.sort(), ['approved', 'under_review']);
     assert.equal((await manager.get('/api/admin/customers?status=approved&q=ACC-1001')).body.total, 1, 'البحث برقم الحساب');
+    assert.equal((await manager.get('/api/admin/customers?status=&q=966501234567')).body.total >= 1, true, 'البحث برقم الواتساب');
+  });
+
+  await t.test('واتساب: تسجيل الإرسال في سجل العميل والعمليات', async () => {
+    const r = await manager.post(`/api/admin/customers/${firstId}/whatsapp`, { status: 'approved' });
+    assert.equal(r.status, 200, r.text);
+    const d = (await manager.get('/api/admin/customers/' + firstId)).body;
+    assert.ok(d.events.some((e) => e.action === 'whatsapp_sent'));
+    assert.equal((await analyst.post(`/api/admin/customers/${firstId}/whatsapp`, {})).status, 403);
+  });
+
+  await t.test('تقرير PDF: الكل أو حسب الفلاتر، مختصر أو كامل', async () => {
+    const all = await manager.get('/api/admin/customers/report?status=');
+    assert.equal(all.status, 200, all.text);
+    assert.equal(all.body.items.length, 2);
+    assert.equal(all.body.full, false);
+    const full = (await manager.get('/api/admin/customers/report?status=approved&full=1')).body;
+    assert.equal(full.items.length, 1);
+    assert.ok(full.items[0].sections.length >= 4 && full.items[0].documents.length === 2);
+    assert.equal(full.filters.status_label, 'مقبول — تم فتح الحساب');
+    assert.equal((await analyst.get('/api/admin/customers/report')).status, 403);
+    assert.ok((await srv.db.prepare("SELECT COUNT(*) c FROM admin_activity_logs WHERE action = 'customers_pdf'").get()).c >= 2);
   });
 
   await t.test('إرفاق مستند لاحقاً والإدخال من الفرع', async () => {
     const up = await manager.post(`/api/admin/customers/${firstId}/documents`, { kind: 'other', label: 'عقد موقّع', document: { name: 'c.pdf', data: PDF } });
     assert.equal(up.status, 201, up.text);
+    // الإدخال في الفرع (العميل حاضر) لا يُلزم بسيلفي الكاميرا
     const staff = await manager.post('/api/admin/customers', { data: { branch_id: branch, ...validData({ id_number: '7788990011', phone: '711000111' }) }, documents: { doc_id_front: { name: 'id.png', data: PNG } } });
     assert.equal(staff.status, 201, staff.text);
     assert.equal((await srv.db.prepare('SELECT source FROM customer_applications WHERE reference = ?').get(staff.body.reference)).source, 'staff');

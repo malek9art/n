@@ -12,6 +12,7 @@ function init() {
       const config = loadConfig();
       if (!config.remoteDb) throw new Error('DATABASE_URL (PostgreSQL) مطلوب على Vercel');
       const db = await openDatabase(config.dbFile);
+  try { const r = await require('../server/lib/employees').purgeSoftDeletedEmployees(db); if (r && r.length) console.log(`[cleanup] purged ${r.length} previously deactivated employee(s)`); } catch (e) { console.error('[cleanup] failed:', e.message); }
       return createApp(config, db);
     })().catch((e) => { ready = null; throw e; });
   }

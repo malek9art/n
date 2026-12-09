@@ -129,32 +129,234 @@
     finish();
   }
 
-  function customerReport(d) {
-    var ST = { new: 'جديد', under_review: 'قيد المراجعة', approved: 'مقبول', rejected: 'مرفوض', archived: 'مؤرشف' };
-    document.title = 'طلب فتح حساب — ' + d.full_name;
-    clear(root);
-    root.appendChild(cover('طلب فتح حساب', d.full_name + ' · ' + d.reference,
-      ['الحالة: ' + (ST[d.status] || d.status) + (d.account_number ? ' · رقم الحساب ' + d.account_number : ''), 'تاريخ الطلب: ' + fmtDate(d.created_at, true), 'تاريخ الطباعة: ' + fmtDate(new Date().toISOString(), true)]));
-    if (d.is_pep) root.appendChild(el('div', { class: 'alert alert-warning' }, el('span', { text: 'العميل شخص معرّض سياسياً (PEP) حسب إفادته.' })));
-    d.sections.forEach(function (s) {
-      root.appendChild(el('h2', { text: s.title }));
-      s.fields.forEach(function (f) { root.appendChild(el('div', { class: 'r-qa' }, [el('div', { class: 'q', text: f.label }), el('div', { class: 'a', text: f.value })])); });
+  // ═════════════ تقارير العملاء: صفحات A4 ثابتة تصلح للطباعة ولتنزيل PDF ═════════════
+  var CST = {
+    new: ['جديد', 'st-new'], under_review: ['قيد المراجعة', 'st-review'], approved: ['مقبول — حساب مفتوح', 'st-ok'],
+    rejected: ['مرفوض', 'st-bad'], archived: ['مؤرشف', 'st-muted'],
+  };
+  var ACCT = { individual: 'فردي', business: 'تجاري' };
+  var IDT = { national_id: 'بطاقة شخصية', passport: 'جواز سفر', residence: 'إقامة' };
+  var pages = [];
+  var docTitle = '';
+  var fileName = 'report.pdf';
+
+  function pill(status) { var s = CST[status] || [status, 'st-muted']; return el('span', { class: 'pill ' + s[1] }, [el('span', { class: 'dot' }), s[0]]); }
+  function pageShell(title, sub) {
+    var body = el('div', { class: 'pg-body' });
+    var no = el('span', { class: 'pg-no' });
+    var pg = el('section', { class: 'pg' }, [
+      el('div', { class: 'pg-accent' }),
+      el('header', { class: 'pg-head' }, [
+        el('img', { src: '/assets/logo.png', alt: '', width: 46, height: 46 }),
+        el('div', { class: 'pg-brand' }, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات' }), el('span', { dir: 'ltr', text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES' })]),
+        el('div', { class: 'pg-title' }, [el('strong', { text: title }), sub ? el('span', { text: sub }) : null]),
+      ]),
+      body,
+      el('footer', { class: 'pg-foot' }, [el('span', { text: 'وثيقة داخلية سرية — يُمنع تداولها خارج الإدارة المخوّلة' }), no]),
+    ]);
+    root.appendChild(pg);
+    pages.push({ pg: pg, no: no });
+    return body;
+  }
+  function overflows(body) { return body.scrollHeight > body.clientHeight + 1; }
+  /** يضيف الكتل بالترتيب وينقل الكتلة التي لا تتسع إلى صفحة جديدة. */
+  function flow(blocks, newPage, body) {
+    body = body || newPage();
+    blocks.forEach(function (b) {
+      body.appendChild(b);
+      if (overflows(body) && body.children.length > 1) { body.removeChild(b); body = newPage(); body.appendChild(b); }
     });
+    return body;
+  }
+  function numberPages() { pages.forEach(function (p, i) { p.no.textContent = 'صفحة ' + (i + 1) + ' من ' + pages.length; }); }
+  function docUrl(cid, did) { return '/api/admin/customers/' + cid + '/documents/' + did; }
+  function info(label, value, ltr) { return el('div', { class: 'kv' }, [el('span', { text: label }), el('strong', { dir: ltr ? 'ltr' : null, text: value == null || value === '' ? '—' : String(value) })]); }
+
+  /** ملف عميل كامل: صفحة البيانات ثم المستندات وسجل الإجراءات. */
+  function dossier(d) {
+    var selfie = d.documents.filter(function (x) { return x.kind === 'doc_selfie'; })[0] || d.documents.filter(function (x) { return x.kind === 'doc_photo'; })[0];
+    var sub = d.reference + ' · ' + fmtDate(d.created_at);
+    var newPage = function () { return pageShell('ملف عميل — طلب فتح حساب', sub); };
+    var hero = el('div', { class: 'hero' }, [
+      selfie ? el('img', { class: 'hero-photo', src: docUrl(d.id, selfie.id), alt: '' }) : el('div', { class: 'hero-photo empty', text: (d.full_name || '?').trim().charAt(0) }),
+      el('div', { class: 'hero-main' }, [
+        el('div', { class: 'hero-top' }, [el('h1', { text: d.full_name }), pill(d.status)]),
+        d.business_name ? el('div', { class: 'hero-biz', text: d.business_name }) : null,
+        el('div', { class: 'hero-grid' }, [
+          info('الرقم المرجعي', d.reference, true), info('رقم الحساب', d.account_number, true), info('نوع الحساب', ACCT[d.account_type]),
+          info('الجوال', d.phone, true), info('واتساب', d.whatsapp || d.phone, true), info('الفرع', d.branch),
+          info(IDT[d.id_type] || 'الهوية', d.id_number, true), info('تاريخ الطلب', fmtDate(d.created_at, true)), info('المصدر', d.source === 'staff' ? 'أُدخل في الفرع' : 'نموذج إلكتروني'),
+        ]),
+      ]),
+    ]);
+    var blocks = [hero];
+    var flags = [];
+    if (d.is_pep) flags.push('شخص معرّض سياسياً (PEP) حسب إفادته — يتطلب عناية واجبة معزّزة');
+    if (!d.acts_for_self) flags.push('يتعامل لصالح مستفيد آخر — يلزم التحقق من المستفيد الفعلي');
+    if (flags.length) blocks.push(el('div', { class: 'flags' }, flags.map(function (t) { return el('div', { text: t }); })));
+    if (d.review_note || d.reviewed_by_name) {
+      blocks.push(el('div', { class: 'review' }, [el('strong', { text: 'نتيجة المراجعة' }),
+        el('span', { text: [d.review_note, d.reviewed_by_name ? 'بواسطة ' + d.reviewed_by_name + (d.reviewed_at ? '، ' + fmtDate(d.reviewed_at, true) : '') : null].filter(Boolean).join(' — ') })]));
+    }
+    d.sections.forEach(function (s) {
+      if (!s.fields.length) return;
+      blocks.push(el('div', { class: 'sec' }, [el('h3', { text: s.title }), el('div', { class: 'sec-grid' }, s.fields.map(function (f) {
+        return el('div', { class: 'kv' + (f.long ? ' long' : '') }, [el('span', { text: f.label }), el('strong', { text: f.value })]);
+      }))]));
+    });
+    blocks.push(el('div', { class: 'sec' }, [el('h3', { text: 'الإقرار' }), el('div', { class: 'sec-grid' }, [info('الموافقة على الإقرار', d.consent ? 'وافق العميل' : '—')])]));
+    flow(blocks, newPage);
+
     var imgs = d.documents.filter(function (x) { return /^image\//.test(x.mime); });
+    var others = d.documents.filter(function (x) { return !/^image\//.test(x.mime); });
+    var docBlocks = [];
     if (d.documents.length) {
-      root.appendChild(el('h2', { text: 'المستندات' }));
-      root.appendChild(table(['المستند', 'النوع', 'الحجم'], d.documents.map(function (x) { return [x.label || x.kind, x.mime === 'application/pdf' ? 'PDF' : 'صورة', Math.max(1, Math.round(x.size / 1024)) + ' KB']; })));
-      imgs.forEach(function (x) {
-        root.appendChild(el('figure', { class: 'r-doc' }, [el('img', { src: '/api/admin/customers/' + d.id + '/documents/' + x.id, alt: x.label || '' }), el('figcaption', { text: x.label || x.kind })]));
+      docBlocks.push(el('h2', { class: 'blk-title', text: 'المستندات المرفقة (' + d.documents.length + ')' }));
+      for (var i = 0; i < imgs.length; i += 2) {
+        docBlocks.push(el('div', { class: 'docs' }, imgs.slice(i, i + 2).map(function (x) {
+          return el('figure', { class: 'doc' + (x.kind === 'doc_selfie' ? ' selfie' : '') }, [el('img', { src: docUrl(d.id, x.id), alt: '' }), el('figcaption', { text: (x.label || x.kind) + ' · ' + fmtDate(x.created_at) })]);
+        })));
+      }
+      if (others.length) docBlocks.push(el('div', { class: 'note-line', text: 'ملفات PDF مرفقة (تُفتح من لوحة التحكم): ' + others.map(function (x) { return x.label || x.kind; }).join('، ') }));
+    }
+    if (d.events && d.events.length) {
+      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', whatsapp_sent: 'رسالة واتساب للعميل' };
+      docBlocks.push(el('h2', { class: 'blk-title', text: 'سجل الإجراءات' }));
+      d.events.slice().reverse().forEach(function (e) {
+        var what = EV[e.action] || e.action;
+        if (e.action === 'status_changed') what += ': ' + (e.from_label || '—') + ' ← ' + e.to_label;
+        docBlocks.push(el('div', { class: 'ev' }, [el('span', { class: 'ev-dot' }), el('div', null, [el('strong', { text: what }), e.note ? el('div', { class: 'ev-note', text: e.note }) : null]),
+          el('small', { text: fmtDate(e.created_at, true) + (e.admin_name ? ' · ' + e.admin_name : '') })]));
       });
     }
-    if (d.events.length) {
-      root.appendChild(el('h2', { text: 'سجل الإجراءات' }));
-      root.appendChild(table(['التاريخ', 'الإجراء', 'بواسطة', 'ملاحظة'], d.events.map(function (e) {
-        return [fmtDate(e.created_at, true), e.action === 'status_changed' ? ('تغيير الحالة إلى ' + e.to_label) : e.action === 'submitted' ? 'استلام الطلب' : e.action, e.admin_name || '—', e.note || '—'];
-      })));
+    if (docBlocks.length) flow(docBlocks, newPage);
+  }
+
+  function customerReport(d) {
+    docTitle = 'ملف عميل — ' + d.full_name;
+    fileName = (d.reference || 'customer') + '.pdf';
+    document.title = docTitle;
+    clear(root); root.className = 'pages';
+    dossier(d);
+    finishPages();
+  }
+
+  function filterText(fl) {
+    var parts = [];
+    parts.push('الحالة: ' + (fl.status_label || 'الكل'));
+    if (fl.account_type) parts.push('النوع: ' + ACCT[fl.account_type]);
+    if (fl.branch_name) parts.push('الفرع: ' + fl.branch_name);
+    if (fl.from || fl.to) parts.push('الفترة: ' + (fl.from ? fmtDate(fl.from) : '…') + ' — ' + (fl.to ? fmtDate(fl.to) : '…'));
+    if (fl.q) parts.push('بحث: «' + fl.q + '»');
+    return parts.join('  ·  ');
+  }
+
+  function customersReport(r) {
+    docTitle = 'سجل العملاء';
+    fileName = 'customers-' + new Date().toISOString().slice(0, 10) + '.pdf';
+    document.title = docTitle + ' — ' + fmtDate(r.generated_at);
+    clear(root); root.className = 'pages';
+    var items = r.items;
+    var by = { new: 0, under_review: 0, approved: 0, rejected: 0, archived: 0 };
+    items.forEach(function (x) { by[x.status] = (by[x.status] || 0) + 1; });
+    var sub = fmtDate(r.generated_at, true);
+    var newPage = function () { return pageShell('سجل العملاء وطلبات فتح الحساب', sub); };
+
+    // صفحة الملخص
+    var body = newPage();
+    body.appendChild(el('div', { class: 'cover' }, [
+      el('div', { class: 'cover-eyebrow', text: 'تقرير إداري' }),
+      el('h1', { text: r.full ? 'ملفات العملاء الكاملة' : 'سجل العملاء' }),
+      el('p', { class: 'cover-filter', text: filterText(r.filters) }),
+      el('div', { class: 'cover-meta' }, [info('عدد السجلات في التقرير', fmt(items.length)), info('أُعدّ بواسطة', r.generated_by), info('تاريخ الإصدار', fmtDate(r.generated_at, true))]),
+    ]));
+    var tiles = [['الإجمالي', items.length, 'st-navy'], ['جديدة', by.new, 'st-new'], ['قيد المراجعة', by.under_review, 'st-review'], ['مقبولة', by.approved, 'st-ok'], ['مرفوضة', by.rejected, 'st-bad'], ['مؤرشفة', by.archived, 'st-muted']];
+    body.appendChild(el('div', { class: 'tiles' }, tiles.map(function (t) { return el('div', { class: 'tile ' + t[2] }, [el('span', { text: t[0] }), el('strong', { text: fmt(t[1]) })]); })));
+    if (items.length) {
+      var bar = el('div', { class: 'dist' });
+      var legend = el('div', { class: 'dist-legend' });
+      ['new', 'under_review', 'approved', 'rejected', 'archived'].forEach(function (k) {
+        if (!by[k]) return;
+        var pct = by[k] / items.length * 100;
+        var seg = el('span', { class: 'seg ' + CST[k][1] }); seg.style.width = pct + '%';
+        bar.appendChild(seg);
+        legend.appendChild(el('span', null, [el('i', { class: CST[k][1] }), CST[k][0] + ' ' + fmt(by[k]) + ' (' + fmt(pct, 0) + '٪)']));
+      });
+      body.appendChild(el('div', { class: 'dist-wrap' }, [el('h3', { text: 'توزيع السجلات حسب الحالة' }), bar, legend]));
     }
-    finish();
+
+    // الجدول
+    var head = ['#', 'المرجع', 'العميل', 'الجوال / واتساب', 'الهوية', 'الفرع', 'تاريخ الطلب', 'الحالة'];
+    function tablePage(b) {
+      var tb = el('tbody');
+      b.appendChild(el('table', { class: 'grid-table' }, [el('thead', null, el('tr', null, head.map(function (h) { return el('th', { text: h }); }))), tb]));
+      return tb;
+    }
+    if (!items.length) body.appendChild(el('p', { class: 'note-line', text: 'لا توجد سجلات مطابقة للفلاتر المحددة.' }));
+    else {
+      body.appendChild(el('h2', { class: 'blk-title', text: 'قائمة السجلات' }));
+      var curBody = body, tb = tablePage(curBody);
+      items.forEach(function (x, i) {
+        var tr = el('tr', null, [
+          el('td', { class: 'n', text: String(i + 1) }),
+          el('td', null, el('span', { class: 'ref', dir: 'ltr', text: x.reference })),
+          el('td', null, [el('strong', { text: x.full_name }), x.business_name ? el('small', { text: x.business_name }) : el('small', { text: 'حساب ' + (ACCT[x.account_type] || '') })]),
+          el('td', null, [el('span', { dir: 'ltr', text: x.phone }), x.whatsapp && x.whatsapp !== x.phone ? el('small', { dir: 'ltr', text: 'WA ' + x.whatsapp }) : null]),
+          el('td', null, [el('span', { dir: 'ltr', text: x.id_number || '—' }), el('small', { text: IDT[x.id_type] || '' })]),
+          el('td', { text: x.branch || '—' }),
+          el('td', { class: 'n', text: fmtDate(x.created_at) }),
+          el('td', null, [pill(x.status), x.account_number ? el('small', { dir: 'ltr', text: '# ' + x.account_number }) : null]),
+        ]);
+        tb.appendChild(tr);
+        if (overflows(curBody) && tb.children.length > 1) { tb.removeChild(tr); curBody = newPage(); tb = tablePage(curBody); tb.appendChild(tr); }
+      });
+    }
+    if (r.full) items.forEach(dossier);
+    finishPages();
+  }
+
+  function finishPages() {
+    numberPages();
+    var btn = document.getElementById('pdfBtn');
+    btn.hidden = false;
+    btn.onclick = function () { downloadPdf(btn); };
+    if (qs.get('download') === '1') waitImages().then(function () { downloadPdf(btn); });
+    else if (qs.get('print') === '1') waitImages().then(function () { window.print(); });
+  }
+  function waitImages() {
+    var imgs = Array.prototype.slice.call(root.querySelectorAll('img'));
+    return Promise.all(imgs.map(function (im) { return im.complete ? null : new Promise(function (res) { im.onload = im.onerror = res; }); }))
+      .then(function () { return document.fonts && document.fonts.ready; });
+  }
+  /** تنزيل ملف PDF حقيقي: كل صفحة A4 تُرسم كصورة عالية الدقة (تحافظ على الخط العربي والتصميم كما يظهر). */
+  function downloadPdf(btn) {
+    if (!window.jspdf || !window.html2canvas) { window.print(); return; }
+    var status = document.getElementById('pdfStatus');
+    UI.setBusy(btn, true, 'جارٍ الإنشاء…');
+    document.body.classList.add('rendering');
+    var pdf = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    pdf.setProperties({ title: docTitle, creator: 'أبو حذيفة للصرافة والتحويلات' });
+    var scale = pages.length > 12 ? 1.6 : 2;
+    var i = 0;
+    function next() {
+      if (i >= pages.length) {
+        pdf.save(fileName);
+        status.textContent = 'تم تنزيل الملف (' + pages.length + ' صفحة).';
+        UI.setBusy(btn, false); document.body.classList.remove('rendering');
+        return;
+      }
+      status.textContent = 'جارٍ تجهيز الصفحة ' + (i + 1) + ' من ' + pages.length + '…';
+      window.html2canvas(pages[i].pg, { scale: scale, backgroundColor: '#ffffff', useCORS: true, logging: false }).then(function (canvas) {
+        if (i > 0) pdf.addPage('a4', 'portrait');
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+        i++; setTimeout(next, 0);
+      }).catch(function (e) {
+        console.error(e);
+        status.textContent = 'تعذّر إنشاء الملف مباشرة؛ استخدم «طباعة» ثم «حفظ بتنسيق PDF».';
+        UI.setBusy(btn, false); document.body.classList.remove('rendering');
+      });
+    }
+    waitImages().then(next);
   }
 
   function finish() {
@@ -162,7 +364,11 @@
     if (qs.get('print') === '1') setTimeout(function () { window.print(); }, 600);
   }
 
-  if (qs.get('customer')) UI.api('/api/admin/customers/' + encodeURIComponent(qs.get('customer'))).then(customerReport).catch(fail);
+  if (qs.get('customers')) {
+    var keys = ['status', 'q', 'account_type', 'branch', 'from', 'to', 'full'];
+    var query = keys.filter(function (k) { return qs.get(k); }).map(function (k) { return k + '=' + encodeURIComponent(qs.get(k)); }).join('&');
+    UI.api('/api/admin/customers/report?' + query).then(customersReport).catch(fail);
+  } else if (qs.get('customer')) UI.api('/api/admin/customers/' + encodeURIComponent(qs.get('customer'))).then(customerReport).catch(fail);
   else if (qs.get('response')) UI.api('/api/admin/responses/' + encodeURIComponent(qs.get('response'))).then(responseReport).catch(fail);
   else if (qs.get('survey')) UI.api('/api/admin/surveys/' + encodeURIComponent(qs.get('survey')) + '/report').then(surveyReport).catch(fail);
   else fail(new Error('لم يُحدد الاستبيان.'));

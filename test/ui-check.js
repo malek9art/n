@@ -42,6 +42,14 @@ async function fillAccountForm(p, tag) {
   await p.setInputFiles('#f_doc_id_front', { name: 'id-front.png', mimeType: 'image/png', buffer: makePng() });
   await p.waitForSelector('[data-key="doc_id_front"] img.thumb');
   await p.fill('#f_phone', '٧٧٧١٢٣٤٥' + (tag === 'desktop' ? '٦' : '٧'));
+  assert.equal(await p.isChecked('#same_whatsapp'), true, 'الواتساب = نفس رقم الجوال افتراضياً');
+  // سيلفي مع الهوية من الكاميرا مباشرة (كاميرا وهمية في المتصفح)
+  assert.equal(await p.$('[data-key="doc_selfie"] input[type=file]'), null, 'لا يوجد اختيار ملف للسيلفي');
+  await p.click('[data-key="doc_selfie"] .cam-open');
+  await p.waitForSelector('.cam-video');
+  await p.waitForFunction(() => { const v = document.querySelector('.cam-video'); return v && v.videoWidth > 0; });
+  await p.click('.cam-shoot');
+  await p.waitForSelector('[data-key="doc_selfie"] .cam-shot');
   await p.fill('#f_city', 'صنعاء');
   await pick('acts_for_self', 0);
   await pick('is_pep', 0);
@@ -51,11 +59,16 @@ async function fillAccountForm(p, tag) {
 
 (async () => {
   const srv = await startServer();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const errors = [];
   const watch = (p, tag) => {
     p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`));
-    p.on('console', (m) => { if (m.type() === 'error' && !/401|409/.test(m.text())) errors.push(`${tag}: ${m.text()}`); });
+    p.on('console', (m) => {
+      if (m.type() !== 'error' || /401|409/.test(m.text())) return;
+      // مكتبة رسم PDF تحاول حقن أنماط للعناصر الوهمية (::before) فتمنعها سياسة CSP الصارمة؛ لا تُستخدم في صفحات التقرير
+      if (tag === 'report' && /Applying inline style violates/.test(m.text())) return;
+      errors.push(`${tag}: ${m.text()}`);
+    });
   };
   const shot = async (p, name) => {
     if (!SHOTS) return;
@@ -68,7 +81,7 @@ async function fillAccountForm(p, tag) {
     for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
       const num = label === 'desktop' ? 'EMP1021' : 'EMP1022';
       const code = num.replace('EMP', 'DEMO');
-      const ctx = await browser.newContext({ viewport, locale: 'ar' });
+      const ctx = await browser.newContext({ viewport, locale: 'ar', permissions: ['camera'], acceptDownloads: true });
       const p = await ctx.newPage();
       watch(p, label);
 
@@ -154,10 +167,12 @@ async function fillAccountForm(p, tag) {
       const ref = (await p.textContent('.ref-big')).trim();
       assert.match(ref, /^AC-\d{4}-\d{5}$/);
       await shot(p, label + '-account-done');
-      const app = (await srv.db.prepare('SELECT a.phone, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs FROM customer_applications a WHERE reference = ?').get(ref));
+      const app = (await srv.db.prepare("SELECT a.phone, a.whatsapp, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs, (SELECT mime FROM customer_documents d WHERE d.application_id = a.id AND d.kind = 'doc_selfie') selfie FROM customer_applications a WHERE reference = ?").get(ref));
       assert.equal(app.status, 'new');
-      assert.equal(app.docs, 1, 'صورة الهوية محفوظة');
+      assert.equal(app.docs, 2, 'صورة الهوية وصورة السيلفي محفوظتان');
+      assert.equal(app.selfie, 'image/jpeg', 'السيلفي ملتقط من الكاميرا');
       assert.match(app.phone, /^7771234/, 'الأرقام العربية حُوّلت');
+      assert.equal(app.whatsapp, app.phone, 'رقم الواتساب = الجوال');
 
       log(`${label}: لوحة التحكم`);
       await p.goto(srv.base + '/');
@@ -186,7 +201,19 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.drawer .qa');
         await p.keyboard.press('Escape');
 
-        for (const r of ['analytics', 'nominations', 'food', 'challenges', 'insights', 'manage', 'employees', 'admins', 'logs', 'settings', 'customers', 'links']) {
+        log('desktop: مساحتا العمل منفصلتان');
+        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 2);
+        assert.equal(await p.isVisible('.survey-select'), true);
+        await p.click('.ws-tab[data-ws="customers"]');
+        await p.waitForURL(/#\/customers/);
+        await p.waitForSelector('#page tbody tr');
+        assert.equal(await p.isVisible('.survey-select'), false, 'محدد الاستبيان مخفي في مساحة العملاء');
+        assert.equal(await p.isVisible('.nav-item[data-route="overview"]'), false, 'عناصر الاستبيان مخفية في مساحة العملاء');
+        assert.equal(await p.isVisible('.nav-item[data-route="admins"]'), true);
+        await p.click('.ws-tab[data-ws="surveys"]');
+        await p.waitForURL(/#\/overview/);
+
+        for (const r of ['analytics', 'nominations', 'food', 'challenges', 'insights', 'manage', 'employees', 'admins', 'logs', 'settings', 'customers', 'links', 'customer-links']) {
           log('desktop: صفحة ' + r);
           await p.goto(srv.base + '/#/' + r);
           await p.waitForFunction(() => !document.querySelector('#page > .empty .spinner'));
@@ -204,6 +231,14 @@ async function fillAccountForm(p, tag) {
         await p.selectOption('.review-box select', 'approved');
         await p.fill('.review-box input', '100200300');
         await p.click('.review-box .btn-primary');
+        log('desktop: خيار رسالة واتساب بعد القبول');
+        await p.waitForSelector('.modal .wa-to');
+        const waText = await p.inputValue('.modal textarea');
+        assert.match(waText, /تمت الموافقة/);
+        assert.match(waText, /100200300/);
+        await p.waitForTimeout(350);
+        await shot(p, 'desktop-admin-whatsapp');
+        await p.click('.modal button:has-text("لاحقاً")');
         await p.waitForSelector('.drawer .drawer-head .badge-success');
         await shot(p, 'desktop-admin-customer-drawer');
         await p.keyboard.press('Escape');
@@ -212,7 +247,11 @@ async function fillAccountForm(p, tag) {
         log('desktop: روابط المشاركة');
         await p.goto(srv.base + '/#/links');
         await p.waitForSelector('.link-card img.qr');
-        assert.equal(await p.$$eval('.link-card', (e) => e.length), 3);
+        assert.equal(await p.$$eval('.link-card', (e) => e.length), 2);
+        assert.match(await p.textContent('#page'), /استبيان رضا الموظفين/);
+        await p.goto(srv.base + '/#/customer-links');
+        await p.waitForSelector('.link-card img.qr');
+        assert.match(await p.textContent('#page'), /نموذج فتح حساب العملاء/);
         await shot(p, 'desktop-admin-links');
 
         log('desktop: الوضع الداكن');
@@ -230,6 +269,48 @@ async function fillAccountForm(p, tag) {
         await rp.waitForSelector('.r-cover');
         const pdf = await rp.pdf({ format: 'A4', printBackground: true });
         assert.ok(pdf.length > 20000, 'ملف PDF غير فارغ');
+
+        log('desktop: تنزيل سجلات العملاء PDF (الكل، ملفات كاملة)');
+        await rp.goto(srv.base + '/admin/report.html?customers=all&full=1');
+        await rp.waitForSelector('.pg .hero');
+        await rp.waitForFunction(() => Array.from(document.images).every((i) => i.complete));
+        const pagesCount = await rp.$$eval('.pg', (e) => e.length);
+        assert.ok(pagesCount >= 3, 'صفحة ملخص + ملف لكل عميل');
+        const overflow = await rp.$$eval('.pg-body', (e) => e.filter((b) => b.scrollHeight > b.clientHeight + 1).length);
+        assert.equal(overflow, 0, 'لا محتوى مقصوص في الصفحات');
+        if (SHOTS) for (let i = 0; i < Math.min(pagesCount, 4); i++) await (await rp.$$('.pg'))[i].screenshot({ path: path.join(SHOTS, 'customers-pdf-page' + (i + 1) + '.png') });
+        const [dl] = await Promise.all([rp.waitForEvent('download', { timeout: 60000 }), rp.click('#pdfBtn')]);
+        const file = await dl.path();
+        const buf = fs.readFileSync(file);
+        assert.equal(buf.subarray(0, 5).toString(), '%PDF-');
+        assert.ok(buf.length > 50000, 'ملف PDF يحتوي الصفحات');
+        if (SHOTS) fs.copyFileSync(file, path.join(SHOTS, 'customers.pdf'));
+        assert.match(dl.suggestedFilename(), /^customers-\d{4}-\d{2}-\d{2}\.pdf$/);
+
+        log('desktop: ملف عميل واحد PDF');
+        const one = (await srv.db.prepare("SELECT id, reference FROM customer_applications WHERE account_number = '100200300'").get());
+        const [dl2] = await Promise.all([rp.waitForEvent('download', { timeout: 60000 }), rp.goto(srv.base + '/admin/report.html?customer=' + one.id + '&download=1')]);
+        assert.equal(dl2.suggestedFilename(), one.reference + '.pdf');
+        if (SHOTS) fs.copyFileSync(await dl2.path(), path.join(SHOTS, 'customer-one.pdf'));
+
+        log('desktop: مستخدم سجلات العملاء فقط');
+        const cctx = await browser.newContext({ viewport, locale: 'ar' });
+        const cp = await cctx.newPage();
+        watch(cp, 'clerk');
+        await cp.goto(srv.base + '/');
+        await cp.waitForSelector('#username');
+        await cp.fill('#username', 'clerk');
+        await cp.fill('#password', 'Demo-Pass-2026');
+        await cp.click('button[type=submit]');
+        await cp.waitForSelector('#page .status-tabs .tab');
+        assert.match(cp.url(), /#\/customers/, 'يبدأ في سجلات العملاء');
+        assert.equal(await cp.$('.ws-tab'), null, 'لا يوجد تبديل لمساحة الاستبيانات');
+        assert.equal(await cp.isVisible('.survey-select'), false);
+        assert.equal(await cp.$('.nav-item[data-route="overview"]'), null);
+        await cp.goto(srv.base + '/#/analytics');
+        await cp.waitForFunction(() => location.hash === '#/customers' && document.querySelector('#page .status-tabs .tab'));
+        await shot(cp, 'desktop-clerk-customers');
+        await cctx.close();
       } else {
         assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'لوحة التحكم بلا تمرير أفقي على الجوال');
       }
