@@ -41,6 +41,13 @@ async function fillAccountForm(p, tag) {
   await p.fill('#f_id_expiry_date', '2031-01-10');
   await p.setInputFiles('#f_doc_id_front', { name: 'id-front.png', mimeType: 'image/png', buffer: makePng() });
   await p.waitForSelector('[data-key="doc_id_front"] img.thumb');
+  // البطاقة الشخصية: الوجه الخلفي إلزامي وظاهر؛ يختفي عند اختيار الجواز
+  await p.selectOption('#f_id_type', 'passport');
+  assert.equal(await p.isVisible('[data-key="doc_id_back"]'), false, 'الجواز: الوجه الأمامي فقط');
+  await p.selectOption('#f_id_type', 'national_id');
+  assert.equal(await p.isVisible('[data-key="doc_id_back"]'), true);
+  await p.setInputFiles('#f_doc_id_back', { name: 'id-back.png', mimeType: 'image/png', buffer: makePng() });
+  await p.waitForSelector('[data-key="doc_id_back"] img.thumb');
   await p.fill('#f_phone', '٧٧٧١٢٣٤٥' + (tag === 'desktop' ? '٦' : '٧'));
   assert.equal(await p.isChecked('#same_whatsapp'), true, 'الواتساب = نفس رقم الجوال افتراضياً');
   // سيلفي مع الهوية من الكاميرا مباشرة (كاميرا وهمية في المتصفح)
@@ -169,7 +176,7 @@ async function fillAccountForm(p, tag) {
       await shot(p, label + '-account-done');
       const app = (await srv.db.prepare("SELECT a.phone, a.whatsapp, a.status, (SELECT COUNT(*) FROM customer_documents d WHERE d.application_id = a.id) docs, (SELECT mime FROM customer_documents d WHERE d.application_id = a.id AND d.kind = 'doc_selfie') selfie FROM customer_applications a WHERE reference = ?").get(ref));
       assert.equal(app.status, 'new');
-      assert.equal(app.docs, 2, 'صورة الهوية وصورة السيلفي محفوظتان');
+      assert.equal(app.docs, 3, 'وجها البطاقة وصورة السيلفي محفوظة');
       assert.equal(app.selfie, 'image/jpeg', 'السيلفي ملتقط من الكاميرا');
       assert.match(app.phone, /^7771234/, 'الأرقام العربية حُوّلت');
       assert.equal(app.whatsapp, app.phone, 'رقم الواتساب = الجوال');

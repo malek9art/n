@@ -56,8 +56,9 @@
         { key: 'id_issue_date', label: 'تاريخ الإصدار', type: 'date', required: true, past: true },
         { key: 'id_expiry_date', label: 'تاريخ الانتهاء', type: 'date', required: true, future: true },
         { key: 'id_issue_place', label: 'مكان الإصدار', type: 'text', max: 80 },
-        { key: 'doc_id_front', label: 'صورة الوثيقة (الوجه الأمامي)', type: 'file', required: true, help: 'صورة واضحة أو ملف PDF، بحد أقصى 2.5 ميجابايت.' },
-        { key: 'doc_id_back', label: 'صورة الوثيقة (الوجه الخلفي)', type: 'file' },
+        { key: 'doc_id_front', label: 'صورة الوثيقة (الوجه الأمامي)', type: 'file', required: true, help: 'صورة واضحة أو ملف PDF، بحد أقصى 2.5 ميجابايت. للجواز: صفحة البيانات التي تحمل الصورة.' },
+        // البطاقة الشخصية: الوجهان إلزاميان. الجواز والإقامة: الوجه الأمامي فقط
+        { key: 'doc_id_back', label: 'صورة البطاقة الشخصية (الوجه الخلفي)', type: 'file', required: true, show_if: { field: 'id_type', eq: 'national_id' } },
         { key: 'doc_selfie', label: 'صورة سيلفي وأنت تحمل وثيقة الهوية', type: 'camera', required: true,
           help: 'تُلتقط مباشرة من كاميرا جهازك (لا يمكن رفعها من المعرض). أمسك الوثيقة بجانب وجهك بحيث يظهر الوجه والوثيقة بوضوح.' },
       ],
