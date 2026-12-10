@@ -83,7 +83,16 @@ const DEFAULT_GLOBAL_SETTINGS = {
   hr_annual_leave_days: '30',
   hr_notice_days: '30',
   hr_probation_months: '3',
-  hr_contract_template: '',      // JSON؛ فارغ = القالب الافتراضي
+  hr_contract_template: '',
+  // الدوام والحضور
+  hr_timezone: 'Asia/Aden',
+  hr_grace_minutes: '10',
+  hr_week_start: '6',            // السبت
+  hr_friday_shift_id: '',
+  hr_qr_seconds: '30',
+  hr_deduct_late: '1',
+  hr_deduct_absence: '1',
+  hr_kiosk_key_hash: '',      // JSON؛ فارغ = القالب الافتراضي
 };
 const DEFAULT_SURVEY_SETTINGS = {
   verification_mode: 'code',     // code = الرقم الوظيفي + رمز الدخول | number = الرقم الوظيفي فقط

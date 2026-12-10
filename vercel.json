@@ -6,7 +6,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{server/db/schema.pg.sql,public/**,node_modules/chart.js/dist/chart.umd.min.js,node_modules/jspdf/dist/jspdf.umd.min.js,node_modules/html2canvas-pro/dist/html2canvas-pro.min.js,node_modules/@fontsource/ibm-plex-sans-arabic/files/**}"
+      "includeFiles": "{server/db/schema.pg.sql,public/**,node_modules/chart.js/dist/chart.umd.min.js,node_modules/jspdf/dist/jspdf.umd.min.js,node_modules/html2canvas-pro/dist/html2canvas-pro.min.js,node_modules/jsqr/dist/jsQR.js,node_modules/@fontsource/ibm-plex-sans-arabic/files/**}"
     }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]

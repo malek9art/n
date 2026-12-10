@@ -402,3 +402,67 @@ CREATE TABLE IF NOT EXISTS hr_request_events (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_hr_request_events ON hr_request_events(request_id, id);
+
+-- ═════════════ الدوام والحضور ═════════════
+-- الورديات (قابلة للتعديل)
+CREATE TABLE IF NOT EXISTS hr_shifts (
+  id             INTEGER PRIMARY KEY,
+  name           TEXT NOT NULL,
+  start_time     TEXT NOT NULL,
+  end_time       TEXT NOT NULL,
+  color          TEXT NOT NULL DEFAULT 'turq',
+  is_active      INTEGER NOT NULL DEFAULT 1,
+  sort_order     INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- جدول الدوام: يوم واحد لكل موظف (وردية أو راحة)، مع نسخة من وقت الوردية حتى لا يتغيّر السجل بتعديل الوردية لاحقاً
+CREATE TABLE IF NOT EXISTS hr_schedule (
+  id           INTEGER PRIMARY KEY,
+  employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  work_date    TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('shift','off')),
+  shift_id     INTEGER REFERENCES hr_shifts(id) ON DELETE SET NULL,
+  start_time   TEXT,
+  end_time     TEXT,
+  updated_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (employee_id, work_date)
+);
+CREATE INDEX IF NOT EXISTS idx_hr_schedule_date ON hr_schedule(work_date);
+
+-- الأسابيع المنشورة (لا يرى الموظف جدول أسبوع قبل نشره)
+CREATE TABLE IF NOT EXISTS hr_schedule_weeks (
+  week_start    TEXT PRIMARY KEY,
+  published_at  TEXT NOT NULL,
+  published_by  INTEGER REFERENCES admin_users(id) ON DELETE SET NULL
+);
+
+-- الإجازات الرسمية (عيد الفطر، عيد الأضحى…)
+CREATE TABLE IF NOT EXISTS hr_holidays (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  start_date  TEXT NOT NULL,
+  end_date    TEXT NOT NULL,
+  created_by  INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- سجل الحضور والانصراف (يوم عمل واحد لكل موظف)
+CREATE TABLE IF NOT EXISTS hr_attendance (
+  id           INTEGER PRIMARY KEY,
+  employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  work_date    TEXT NOT NULL,
+  check_in     TEXT,
+  check_out    TEXT,
+  in_method    TEXT,
+  out_method   TEXT,
+  in_ip        TEXT,
+  out_ip       TEXT,
+  note         TEXT,
+  edited_by    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (employee_id, work_date)
+);
+CREATE INDEX IF NOT EXISTS idx_hr_attendance_date ON hr_attendance(work_date);

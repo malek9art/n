@@ -22,6 +22,7 @@ const { purgeEmployee } = require('../lib/employees');
 const QRCode = require('qrcode');
 const { registerHrRoutes } = require('./hr');
 const { registerAdminRequestRoutes } = require('./hr-requests');
+const { registerAdminAttendanceRoutes } = require('./hr-attendance');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
@@ -949,6 +950,7 @@ function createAdminRouter({ db, config }) {
   // ───────────── الموارد البشرية ─────────────
   registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
   registerAdminRequestRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
+  registerAdminAttendanceRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int });
 
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {

@@ -137,7 +137,7 @@
   var WORKSPACES = [
     { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
     { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
-    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والطلبات والعقود', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
+    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والدوام والطلبات والعقود', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -158,10 +158,13 @@
     { group: 'الموارد البشرية', ws: 'hr' },
     { id: 'hr-home', label: 'لوحة الموارد البشرية', icon: 'home', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-requests', label: 'طلبات الموظفين', icon: 'list', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-attendance', label: 'الحضور والانصراف', icon: 'clock', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-schedule', label: 'جداول الدوام', icon: 'calendar', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-employees', label: 'ملفات الموظفين', icon: 'users', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-contracts', label: 'عقود العمل', icon: 'signature', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-notify', label: 'الإشعارات والتعاميم', icon: 'bell', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-links', label: 'رابط بوابة الموظف', icon: 'link', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-shifts', label: 'الورديات والحضور', icon: 'qr', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-settings', label: 'قالب العقد والإعدادات', icon: 'settings', perm: 'view_hr', ws: 'hr' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
@@ -1295,7 +1298,9 @@
     hr_contract_created: 'إنشاء مسودة عقد', hr_contract_updated: 'تعديل مسودة عقد', hr_contract_deleted: 'حذف مسودة عقد', hr_contract_viewed: 'الاطلاع على عقد',
     hr_contract_activated: 'اعتماد عقد عمل', hr_contract_ended: 'إنهاء عقد عمل', hr_contract_renewed: 'تجديد عقد عمل', hr_contract_signed_uploaded: 'رفع عقد موقّع',
     portal_account_create: 'إنشاء حساب بوابة موظف', portal_account_reset: 'إعادة تعيين كلمة مرور موظف', portal_account_disable: 'إيقاف حساب بوابة موظف', portal_account_enable: 'تفعيل حساب بوابة موظف',
-    hr_notification_sent: 'إرسال إشعار للموظفين', hr_request_viewed: 'الاطلاع على طلب موظف', hr_request_status: 'تغيير حالة طلب موظف', hr_request_comment: 'الرد على طلب موظف', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
+    hr_notification_sent: 'إرسال إشعار للموظفين', hr_request_viewed: 'الاطلاع على طلب موظف', hr_request_status: 'تغيير حالة طلب موظف', hr_request_comment: 'الرد على طلب موظف',
+    hr_shift_saved: 'حفظ وردية', hr_shift_deleted: 'إيقاف/حذف وردية', hr_attendance_settings: 'تعديل قواعد الحضور', hr_holiday_added: 'إضافة إجازة رسمية', hr_holiday_deleted: 'حذف إجازة رسمية',
+    hr_schedule_updated: 'تعديل جدول الدوام', hr_schedule_copied: 'نسخ جدول الدوام', hr_schedule_published: 'نشر جدول الدوام', hr_attendance_corrected: 'تصحيح حضور موظف', hr_kiosk_key_created: 'إنشاء رابط شاشة الحضور', hr_kiosk_key_revoked: 'إيقاف شاشة الحضور', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1730,11 +1735,13 @@
   };
 
   // ───────────── وحدات إضافية (الموارد البشرية) ─────────────
-  if (window.AdminHR) window.AdminHR({
+  var KIT = {
     el: el, icon: icon, clear: clear, fmt: fmt, fmtDate: fmtDate, api: api, can: can, go: go, route: route, PAGES: PAGES,
     pageHead: pageHead, panel: panel, kpi: kpi, badge: badge, emptyState: emptyState, loading: loading, errorBox: errorBox, initials: initials,
     download: download, csvCell: csvCell, me: function () { return S.me; },
-  });
+  };
+  if (window.AdminHR) window.AdminHR(KIT);
+  if (window.AdminAttendance) window.AdminAttendance(KIT);
 
   // ───────────── boot ─────────────
   UI.api('/api/admin/me').then(function (r) {

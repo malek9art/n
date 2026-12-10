@@ -1,4 +1,4 @@
-/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، الإشعارات (داخل التطبيق + الجوال)، الطلبات، المستندات، البيانات. العقد لا يُعرض هنا. */
+/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، الدوام وتسجيل الحضور برمز QR، الإشعارات (داخل التطبيق + الجوال)، الطلبات، المستندات، البيانات. العقد لا يُعرض هنا. */
 (function () {
   'use strict';
   var el = UI.el, icon = UI.icon, clear = UI.clear;
@@ -50,11 +50,12 @@
   // ───────── topbar + tabs ─────────
   var TABS = [
     { id: '', label: 'الرئيسية', icon: 'home' },
-    { id: 'notifications', label: 'الإشعارات', icon: 'bell' },
+    { id: 'attendance', label: 'دوامي', icon: 'clock' },
     { id: 'requests', label: 'طلباتي', icon: 'list' },
-    { id: 'documents', label: 'مستنداتي', icon: 'file' },
-    { id: 'profile', label: 'بياناتي', icon: 'user' },
+    { id: 'notifications', label: 'الإشعارات', icon: 'bell' },
+    { id: 'profile', label: 'حسابي', icon: 'user' },
   ];
+  var TAB_OF = { documents: 'profile', password: 'profile', scan: 'attendance' };
   function current() { return (location.hash.replace(/^#\/?/, '') || '').split('?')[0]; }
   function section0() { return current().split('/')[0]; }
   function renderChrome() {
@@ -62,7 +63,7 @@
     if (!state.me || state.me.must_change) { tabsBar.hidden = true; document.body.classList.remove('has-tabs'); return; }
     topActions.appendChild(el('span', { class: 'emp-who' }, [el('strong', { text: state.me.employee.full_name }), el('span', { class: 'num', text: state.me.employee.employee_number })]));
     topActions.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-icon', title: 'تسجيل الخروج', 'aria-label': 'تسجيل الخروج', onclick: logout }, icon('logout', 18)));
-    var cur = section0();
+    var cur = section0(); cur = TAB_OF[cur] || cur;
     TABS.forEach(function (t) {
       var a = el('a', { href: '#/' + t.id, class: 'emp-tab' + (cur === t.id ? ' active' : ''), 'aria-current': cur === t.id ? 'page' : null }, [icon(t.icon, 20), el('span', { text: t.label })]);
       if (t.id === 'notifications' && state.me.unread) a.appendChild(el('span', { class: 'emp-dot num', text: state.me.unread > 99 ? '99+' : String(state.me.unread) }));
@@ -168,7 +169,7 @@
   function notifItem(n, onOpen) {
     var unread = !n.read_at;
     return el('button', { type: 'button', class: 'emp-notif' + (unread ? ' unread' : ''), onclick: function () { onOpen(n); } }, [
-      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : 'bell', 18)),
+      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : n.kind === 'schedule' ? 'calendar' : 'bell', 18)),
       el('span', { class: 'emp-notif-body' }, [
         el('strong', { text: n.title }),
         n.body ? el('span', { class: 'emp-notif-text', text: n.body }) : null,
@@ -198,6 +199,7 @@
         ]),
       ]);
       h.reminders.forEach(function (r) { wrap.appendChild(el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: r })])); });
+      wrap.appendChild(punchCard());
       wrap.appendChild(pushCard());
       var rq = el('div', { class: 'emp-reqs' });
       if (!h.requests.length) rq.appendChild(emptyNote('لم تقدّم أي طلب بعد. يمكنك طلب إجازة أو استئذان أو سلفة أو خطاب، أو تقديم شكوى أو تظلّم.'));
@@ -215,11 +217,7 @@
       wrap.appendChild(section('آخر الإشعارات', 'bell', list, el('a', { href: '#/notifications', class: 'btn btn-ghost btn-sm', text: 'عرض الكل' })));
       wrap.appendChild(el('div', { class: 'emp-quick' }, [
         el('a', { href: '#/documents', class: 'card emp-quick-item' }, [icon('file', 20), el('strong', { text: 'مستنداتي' }), el('span', { class: 'subtle num', text: h.documents + ' مستند' })]),
-        el('a', { href: '#/profile', class: 'card emp-quick-item' }, [icon('user', 20), el('strong', { text: 'بياناتي' }), el('span', { class: 'subtle', text: 'البيانات المسجّلة لدى الشركة' })]),
-      ]));
-      wrap.appendChild(el('div', { class: 'card card-pad emp-soon' }, [
-        icon('sparkles', 18),
-        el('span', { text: 'قريباً في البوابة: جدول الدوام وتسجيل الحضور.' }),
+        el('a', { href: '#/profile', class: 'card emp-quick-item' }, [icon('user', 20), el('strong', { text: 'حسابي' }), el('span', { class: 'subtle', text: 'بياناتك وكلمة المرور' })]),
       ]));
       render(wrap);
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageHome)); });
@@ -567,6 +565,207 @@
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageRequestDetail(id); })); });
   }
 
+  // ───────── الدوام والحضور ─────────
+  var ATT_CLASS = { present: 'badge-success', late: 'badge-warning', absent: 'badge-danger', in_progress: 'badge-info', not_in: 'badge-warning', missing_out: 'badge-warning', leave: 'badge-info', holiday: 'badge-info', off: '', upcoming: '', extra: 'badge-info', unscheduled: '' };
+  var TZ = 'Asia/Aden';
+  function tOf(iso) {
+    if (!iso) return '—';
+    try { return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)); } catch (e) { return iso.slice(11, 16); }
+  }
+  function attBadge(d) { return el('span', { class: 'badge badge-dot ' + (ATT_CLASS[d.status] || ''), text: d.status_label }); }
+  function hm(min) { min = Math.round(min || 0); var h = Math.floor(min / 60), m = min % 60; return h ? h + ' س' + (m ? ' ' + m + ' د' : '') : m + ' د'; }
+  function addDays(d, n) { var t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+  var DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+  // بطاقة اليوم: الوردية، الحضور والانصراف، وزر التسجيل
+  function todayBody(t) {
+    var d = t.today;
+    var shift = d.shift && d.shift.kind === 'shift' ? d.shift.start_time + ' – ' + d.shift.end_time : null;
+    var done = d.check_in && d.check_out;
+    var label = !d.check_in ? 'تسجيل الحضور' : !d.check_out ? 'تسجيل الانصراف' : null;
+    var rows = el('div', { class: 'emp-punch-grid' }, [
+      el('div', null, [el('span', { class: 'subtle', text: 'الوردية' }), el('strong', { class: 'num', dir: 'ltr', text: shift || (d.status === 'off' ? 'راحة' : d.status === 'holiday' ? 'إجازة رسمية' : d.status === 'leave' ? 'إجازة' : 'لا يوجد') })]),
+      el('div', null, [el('span', { class: 'subtle', text: 'الحضور' }), el('strong', { class: 'num', text: tOf(d.check_in) })]),
+      el('div', null, [el('span', { class: 'subtle', text: 'الانصراف' }), el('strong', { class: 'num', text: tOf(d.check_out) })]),
+    ]);
+    var note = d.late_minutes ? el('p', { class: 'emp-punch-note warn', text: 'تأخرت ' + d.late_minutes + ' دقيقة عن بداية الوردية.' })
+      : d.holiday ? el('p', { class: 'emp-punch-note', text: d.holiday }) : null;
+    var act = null;
+    if (label && t.kiosk_enabled) act = el('a', { class: 'btn ' + (d.check_in ? 'btn-secondary' : 'btn-primary') + ' btn-lg emp-punch-btn', href: '#/scan' }, [icon('qr', 18), el('span', { text: label })]);
+    else if (label) act = el('p', { class: 'subtle', text: 'لم تُفعَّل شاشة الحضور في الفرع بعد.' });
+    else if (done) act = el('p', { class: 'emp-punch-note ok', text: 'اكتمل تسجيل اليوم. عمِلت ' + hm(d.worked_minutes) + '.' });
+    return el('div', null, [rows, note, act]);
+  }
+  function punchCard() {
+    var box = el('section', { class: 'card emp-card emp-punch' }, el('div', { class: 'spinner' }));
+    api('/attendance/today').then(function (t) {
+      if (t.timezone) TZ = t.timezone;
+      clear(box);
+      box.appendChild(el('div', { class: 'emp-card-head' }, [el('h2', null, [icon('clock', 18), el('span', { text: 'دوام اليوم' })]), attBadge(t.today)]));
+      box.appendChild(todayBody(t));
+    }).catch(function () { box.remove(); });
+    return box;
+  }
+
+  function pageAttendance() {
+    loading();
+    var week = null; var month = null;
+    var weekBox = el('div'); var monthBox = el('div');
+    function loadWeek() {
+      clear(weekBox); weekBox.appendChild(el('div', { class: 'spinner' }));
+      api('/attendance/schedule' + (week ? '?week=' + week : '')).then(function (w) {
+        week = w.week_start; if (w.timezone) TZ = w.timezone;
+        clear(weekBox);
+        weekBox.appendChild(el('div', { class: 'emp-weeknav' }, [
+          el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'الأسبوع السابق', onclick: function () { week = addDays(week, -7); loadWeek(); } }, icon('chevronRight', 18)),
+          el('strong', { class: 'num', text: fmtDate(w.week_start) + ' — ' + fmtDate(w.week_end) }),
+          el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'الأسبوع التالي', onclick: function () { week = addDays(week, 7); loadWeek(); } }, icon('chevronLeft', 18)),
+        ]));
+        if (!w.published) { weekBox.appendChild(emptyNote('لم يُنشر جدول هذا الأسبوع بعد. سيصلك إشعار عند نشره.')); return; }
+        weekBox.appendChild(el('div', { class: 'emp-week' }, w.days.map(function (d) {
+          var shift = d.shift && d.shift.kind === 'shift';
+          return el('div', { class: 'emp-day' + (d.date === w.today ? ' today' : '') + (shift ? ' att-' + (d.color || 'turq') : ' rest') }, [
+            el('div', { class: 'emp-day-name' }, [el('strong', { text: d.day_name }), el('span', { class: 'num subtle', text: d.date.slice(8, 10) + '/' + d.date.slice(5, 7) })]),
+            el('div', { class: 'emp-day-shift' }, shift ? [el('strong', { class: 'num', dir: 'ltr', text: d.shift.start_time + ' – ' + d.shift.end_time }), d.shift_name ? el('span', { class: 'subtle', text: d.shift_name }) : null]
+              : [el('strong', { text: d.status === 'holiday' ? (d.holiday || 'إجازة رسمية') : d.status === 'leave' ? 'إجازة' : d.status === 'off' ? 'راحة' : '—' })]),
+            d.date <= w.today && d.status !== 'off' && d.status !== 'unscheduled' && d.status !== 'upcoming' ? attBadge(d) : null,
+          ]);
+        })));
+      }).catch(function (e) { clear(weekBox); weekBox.appendChild(emptyNote(e.message)); });
+    }
+    function loadMonth() {
+      clear(monthBox); monthBox.appendChild(el('div', { class: 'spinner' }));
+      api('/attendance/month' + (month ? '?month=' + month : '')).then(function (m) {
+        month = m.month; var s = m.summary;
+        clear(monthBox);
+        var y = +month.slice(0, 4), mo = +month.slice(5, 7);
+        var prev = (mo === 1 ? (y - 1) + '-12' : y + '-' + String(mo - 1).padStart(2, '0'));
+        var next = (mo === 12 ? (y + 1) + '-01' : y + '-' + String(mo + 1).padStart(2, '0'));
+        monthBox.appendChild(el('div', { class: 'emp-weeknav' }, [
+          el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'الشهر السابق', onclick: function () { month = prev; loadMonth(); } }, icon('chevronRight', 18)),
+          el('strong', { text: new Intl.DateTimeFormat('ar', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month + '-01T00:00:00Z')) }),
+          el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'الشهر التالي', disabled: next > m.today.slice(0, 7), onclick: function () { month = next; loadMonth(); } }, icon('chevronLeft', 18)),
+        ]));
+        monthBox.appendChild(el('div', { class: 'emp-att-sum' }, [
+          [s.present + ' / ' + s.scheduled, 'أيام الحضور'], [s.late_minutes ? s.late_minutes + ' د' : '0', 'التأخير (' + s.late_days + ' يوم)'], [String(s.absent), 'غياب'], [hm(s.worked_minutes), 'ساعات العمل'],
+        ].map(function (x) { return el('div', null, [el('strong', { class: 'num', text: x[0] }), el('span', { text: x[1] })]); })));
+        var list = el('div', { class: 'emp-att-days' });
+        var days = m.days.filter(function (d) { return d.status !== 'upcoming'; });
+        if (!days.length) list.appendChild(emptyNote('لا توجد أيام مسجّلة في هذا الشهر.'));
+        days.forEach(function (d) {
+          var dw = DAYS_AR[new Date(d.date + 'T00:00:00Z').getUTCDay()];
+          list.appendChild(el('div', { class: 'emp-att-day' }, [
+            el('div', null, [el('strong', { text: dw }), el('span', { class: 'num subtle', text: ' ' + fmtDate(d.date) })]),
+            el('div', { class: 'num subtle', dir: 'ltr', text: d.check_in ? tOf(d.check_in) + ' → ' + tOf(d.check_out) : '' }),
+            el('div', null, [attBadge(d), d.late_minutes ? el('span', { class: 'subtle', text: ' ' + d.late_minutes + ' د' }) : null]),
+          ]));
+        });
+        monthBox.appendChild(list);
+        if (s.late_minutes || s.absent) monthBox.appendChild(el('p', { class: 'subtle emp-att-hint', text: 'التأخير بعد مهلة السماح والغياب دون إجازة معتمدة يُخصمان من الراتب. إن كان لديك عذر قدّم طلب استئذان أو إجازة من «طلباتي».' }));
+      }).catch(function (e) { clear(monthBox); monthBox.appendChild(emptyNote(e.message)); });
+    }
+    render(el('div', { class: 'emp-stack' }, [
+      el('div', { class: 'emp-hello' }, [el('h1', { text: 'دوامي' }), el('p', { class: 'muted', text: 'جدول دوامك الأسبوعي وسجل حضورك. سجّل حضورك وانصرافك بمسح الرمز على شاشة الفرع.' })]),
+      punchCard(),
+      section('جدول الأسبوع', 'calendar', weekBox),
+      section('سجل الحضور', 'clock', monthBox),
+    ]));
+    loadWeek(); loadMonth();
+  }
+
+  // ───────── مسح رمز الحضور ─────────
+  var scanStop = null;
+  function stopScan() { if (scanStop) { scanStop(); scanStop = null; } }
+  window.addEventListener('hashchange', stopScan);
+  function loadJsQR() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = '/vendor/jsQR.js';
+      s.onload = function () { window.jsQR ? res(window.jsQR) : rej(new Error('x')); };
+      s.onerror = function () { rej(new Error('تعذّر تحميل قارئ الرموز.')); };
+      document.head.appendChild(s);
+    });
+  }
+  function punch(body) {
+    loading();
+    return api('/attendance/punch', { method: 'POST', body: body }).then(function (r) {
+      if (r.timezone) TZ = r.timezone;
+      if (navigator.vibrate) navigator.vibrate(120);
+      var d = r.day; var inn = r.action === 'in';
+      history.replaceState(null, '', '/employee#/attendance');
+      render(el('div', { class: 'emp-stack' }, [el('section', { class: 'card card-pad emp-state emp-punched' }, [
+        el('span', { class: 'emp-punched-icon ' + (inn ? 'in' : 'out') }, icon('check', 34)),
+        el('h1', { text: inn ? 'سُجّل حضورك' : 'سُجّل انصرافك' }),
+        el('strong', { class: 'num emp-punched-time', text: r.time }),
+        inn && d.late_minutes ? el('p', { class: 'emp-punch-note warn', text: 'متأخر ' + d.late_minutes + ' دقيقة عن بداية الوردية (' + d.shift.start_time + ').' })
+          : inn && d.shift && d.shift.kind === 'shift' ? el('p', { class: 'muted', text: 'ورديتك اليوم ' + d.shift.start_time + ' – ' + d.shift.end_time + '.' })
+          : !inn ? el('p', { class: 'muted', text: 'مدة العمل اليوم ' + hm(d.worked_minutes) + (d.early_minutes ? ' · خروج مبكر ' + d.early_minutes + ' دقيقة' : '') + '.' }) : null,
+        el('a', { class: 'btn btn-primary', href: '#/attendance', text: 'تم' }),
+      ])]));
+    }).catch(function (e) {
+      if (e.status === 401 || (e.status === 403 && /المؤقتة/.test(e.message))) return;
+      history.replaceState(null, '', '/employee#/scan');
+      render(el('div', { class: 'emp-stack' }, [el('section', { class: 'card card-pad emp-state' }, [
+        el('span', { class: 'icon-badge' }, icon('alert', 22)),
+        el('p', { text: e.message }),
+        el('div', { class: 'emp-actions' }, [el('button', { type: 'button', class: 'btn btn-primary', onclick: function () { pageScan([]); } }, [icon('qr', 16), el('span', { text: 'امسح مجدداً' })]), el('a', { class: 'btn btn-ghost', href: '#/attendance', text: 'رجوع' })]),
+      ])]));
+    });
+  }
+  function pageScan(parts) {
+    stopScan();
+    if (parts && parts[0]) { punch({ token: parts[0] }); return; } // فُتح من رابط الرمز بكاميرا الجوال
+    var video = el('video', { class: 'emp-scan-video', playsinline: true, muted: true, autoplay: true });
+    video.setAttribute('playsinline', ''); video.muted = true;
+    var status = el('p', { class: 'muted emp-scan-status', text: 'جارٍ تشغيل الكاميرا…' });
+    var code = el('input', { class: 'input code-input emp-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, placeholder: '000 000', dir: 'ltr', 'aria-label': 'الرمز من 6 أرقام' });
+    var send = el('button', { type: 'submit', class: 'btn btn-secondary', text: 'تسجيل' });
+    var form = el('form', { class: 'emp-code-form', novalidate: true, onsubmit: function (e) {
+      e.preventDefault();
+      var v = code.value.replace(/\D/g, '');
+      if (v.length !== 6) { UI.toast('أدخل الرمز المكوّن من 6 أرقام الظاهر على الشاشة.', 'error'); return; }
+      stopScan(); punch({ code: v });
+    } }, [code, send]);
+    render(el('div', { class: 'emp-stack' }, [
+      el('div', { class: 'emp-hello' }, [el('a', { href: '#/attendance', class: 'emp-back' }, [icon('chevronLeft', 14), 'دوامي']), el('h1', { text: 'تسجيل الحضور والانصراف' }), el('p', { class: 'muted', text: 'وجّه الكاميرا إلى رمز QR الظاهر على شاشة الفرع.' })]),
+      el('div', { class: 'emp-scan' }, [video, el('span', { class: 'emp-scan-frame', 'aria-hidden': 'true' })]),
+      status,
+      section('أو أدخل الرمز يدوياً', 'key', form),
+    ]));
+    var stopped = false; var stream = null; var raf = null;
+    scanStop = function () { stopped = true; if (raf) cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { status.textContent = 'الكاميرا غير متاحة في هذا المتصفح. أدخل الرمز يدوياً.'; video.hidden = true; return; }
+    Promise.all([loadJsQR(), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })]).then(function (x) {
+      var jsQR = x[0]; stream = x[1];
+      if (stopped) { scanStop(); return; }
+      video.srcObject = stream;
+      return video.play().then(function () {
+        status.textContent = 'ابحث عن الرمز…';
+        var canvas = document.createElement('canvas'); var ctx = canvas.getContext('2d', { willReadFrequently: true });
+        var last = 0;
+        (function frame(ts) {
+          if (stopped) return;
+          raf = requestAnimationFrame(frame);
+          if (ts - last < 180 || video.readyState < 2) return;
+          last = ts;
+          var w = video.videoWidth, h = video.videoHeight; if (!w) return;
+          var scale = Math.min(1, 720 / Math.max(w, h));
+          canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          var r = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          if (!r || !r.data) return;
+          var m = /#\/scan\/([A-Za-z0-9._-]+)$/.exec(r.data);
+          if (!m) { status.textContent = 'هذا ليس رمز الحضور الخاص بالشركة.'; return; }
+          stopScan(); punch({ token: m[1] });
+        })(0);
+      });
+    }).catch(function (e) {
+      video.hidden = true;
+      status.textContent = e && e.name === 'NotAllowedError' ? 'لم يُسمح باستخدام الكاميرا. اسمح بها من إعدادات المتصفح، أو أدخل الرمز يدوياً.' : (e && e.message && !/^x$/.test(e.message) && e.name !== 'NotFoundError' ? e.message : 'تعذّر تشغيل الكاميرا. أدخل الرمز يدوياً.');
+    });
+  }
+
   // ───────── documents ─────────
   function fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' م.ب' : Math.max(1, Math.round(b / 1024)) + ' ك.ب'; }
   function pageDocuments() {
@@ -590,7 +789,7 @@
         ]));
       });
       render(el('div', { class: 'emp-stack' }, [
-        el('div', { class: 'emp-hello' }, [el('h1', { text: 'مستنداتي' }), el('p', { class: 'muted', text: 'المستندات التي أتاحتها لك الموارد البشرية من ملفك.' })]),
+        el('div', { class: 'emp-hello' }, [el('a', { href: '#/profile', class: 'emp-back' }, [icon('chevronLeft', 14), 'حسابي']), el('h1', { text: 'مستنداتي' }), el('p', { class: 'muted', text: 'المستندات التي أتاحتها لك الموارد البشرية من ملفك.' })]),
         section('المستندات', 'file', list),
       ]));
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageDocuments)); });
@@ -611,10 +810,11 @@
         rows.push([L[k] || k, DATE_FIELDS[k] ? fmtDate(v) : (VALUE_LABEL[v] && (k === 'gender' || k === 'marital_status' || k === 'id_type') ? VALUE_LABEL[v] : v), LTR_FIELDS[k] ? 'ltr' : DATE_FIELDS[k] ? 'num' : null]);
       });
       render(el('div', { class: 'emp-stack' }, [
-        el('div', { class: 'emp-hello' }, [el('h1', { text: 'بياناتي' }), el('p', { class: 'muted', text: 'البيانات المسجّلة لدى الشركة. لتصحيح أي معلومة تواصل مع الموارد البشرية.' })]),
+        el('div', { class: 'emp-hello' }, [el('h1', { text: 'حسابي' }), el('p', { class: 'muted', text: 'البيانات المسجّلة لدى الشركة. لتصحيح أي معلومة تواصل مع الموارد البشرية.' })]),
         section('البيانات المسجّلة', 'user', el('dl', { class: 'emp-dl' }, rows.filter(function (x) { return x[1]; }).map(function (x) {
           return el('div', null, [el('dt', { text: x[0] }), el('dd', { class: x[2] ? 'num' : null, dir: x[2] === 'ltr' ? 'ltr' : null, text: x[1] })]);
         }))),
+        el('a', { href: '#/documents', class: 'card emp-quick-item emp-doc-link' }, [icon('file', 20), el('strong', { text: 'مستنداتي' }), el('span', { class: 'subtle', text: 'المستندات التي أتاحتها لك الموارد البشرية' })]),
         section('الأمان', 'lock', el('div', { class: 'emp-actions' }, [
           el('a', { href: '#/password', class: 'btn btn-secondary' }, [icon('key', 16), el('span', { text: 'تغيير كلمة المرور' })]),
           el('button', { type: 'button', class: 'btn btn-ghost', onclick: logout }, [icon('logout', 16), el('span', { text: 'تسجيل الخروج' })]),
@@ -624,7 +824,7 @@
   }
 
   // ───────── router ─────────
-  var ROUTES = { '': pageHome, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, profile: pageProfile, password: function () { renderChangePassword(false); } };
+  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, profile: pageProfile, password: function () { renderChangePassword(false); } };
   function route() {
     if (!state.me) return;
     if (state.me.must_change) return renderChangePassword(true);

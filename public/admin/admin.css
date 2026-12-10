@@ -406,3 +406,56 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
 .kpis-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (max-width: 1200px) { .kpis-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .kpis-5 { grid-template-columns: 1fr 1fr; } }
+
+/* ───────── الدوام والحضور ───────── */
+.att-c-turq { --att-bg: #E3F6F5; --att-fg: #0B6E69; }
+.att-c-navy { --att-bg: #E5ECF6; --att-fg: #082D59; }
+.att-c-amber { --att-bg: #FDF1DC; --att-fg: #8A5300; }
+.att-c-green { --att-bg: #E4F4E7; --att-fg: #23683A; }
+.att-c-purple { --att-bg: #EEE8F8; --att-fg: #55338F; }
+.att-c-rose { --att-bg: #FBE7EC; --att-fg: #962943; }
+.att-c-gray { --att-bg: #ECEEF1; --att-fg: #4A5361; }
+[data-theme="dark"] [class*="att-c-"] { --att-bg: color-mix(in srgb, var(--att-fg) 28%, var(--surface)); --att-fg: var(--text); }
+.att-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: var(--att-bg); color: var(--att-fg); font-size: 12px; white-space: nowrap; }
+.att-chip b { font-weight: 600; }
+.att-weekbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; }
+.att-weekbar-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.att-legend { display: flex; gap: 6px; flex-wrap: wrap; margin-inline-start: auto; }
+.att-grid { min-width: 980px; }
+.att-grid th.att-dh { text-align: center; line-height: 1.4; }
+.att-grid th.att-dh span, .att-grid th.att-dh small { display: block; }
+.att-grid th.att-dh small { color: var(--text-3); font-size: 11.5px; }
+.att-grid th.today { color: var(--turq-600); box-shadow: inset 0 -2px 0 var(--turq); }
+.att-grid th.hol, .att-grid td.hol { background: var(--info-bg); }
+.att-grid .att-hol { color: var(--navy) !important; font-weight: 600; }
+.att-grid td.att-cell { padding: 6px; min-width: 118px; background: var(--att-bg, transparent); position: relative; }
+.att-grid td.att-cell.off { background: var(--surface-2); }
+.att-grid td.att-cell.dirty { box-shadow: inset 0 0 0 2px var(--warning); }
+.att-grid td.att-cell .select { height: 34px; font-size: 12.5px; padding-inline: 8px 26px; background-color: transparent; color: var(--att-fg, var(--text)); border-color: transparent; width: 100%; }
+.att-grid td.att-cell .select:hover, .att-grid td.att-cell .select:focus { border-color: var(--border-strong); background-color: var(--surface); }
+.att-grid .att-ro { font-size: 12.5px; color: var(--att-fg, var(--text-2)); }
+.att-grid .att-snap { display: block; font-size: 11px; color: var(--text-3); padding-inline: 8px; }
+.att-grid .att-leave { display: inline-block; margin: 2px 8px 0; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--info-bg); color: var(--navy); }
+.att-note { margin: 10px 4px 0; font-size: 12.5px; }
+.att-alert { margin-bottom: 12px; align-items: center; }
+.att-alert .btn { margin-inline-start: auto; }
+.att-warn { color: var(--warning); font-weight: 600; }
+.att-bad { color: var(--danger); font-weight: 600; }
+.att-edited { font-size: 12px; cursor: help; }
+.att-shifts, .att-hols { display: flex; flex-direction: column; gap: 8px; }
+.att-shift { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.att-shift.inactive { opacity: .6; }
+.att-shift .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.att-shift small { font-size: 12.5px; }
+.att-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--att-fg); flex: none; }
+.att-kiosk { display: flex; flex-direction: column; gap: 12px; }
+.att-kiosk p { line-height: 1.8; }
+.att-stack { display: flex; flex-direction: column; gap: 8px; }
+.att-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.att-sum > div { background: var(--surface-2); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.att-sum strong { font-size: 17px; }
+.att-sum span { font-size: 12px; color: var(--text-3); }
+.table-compact td, .table-compact th { padding: 8px 10px; font-size: 13px; }
+.att-grid td:first-child { min-width: 190px; }
+.att-grid td:first-child .who span { white-space: nowrap; }
+.att-grid td.att-cell .select { text-overflow: ellipsis; }

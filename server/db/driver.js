@@ -60,7 +60,7 @@ function sqliteParam(v) {
 
 // ───────────── PostgreSQL ─────────────
 // جداول بلا عمود id رقمي: لا نضيف RETURNING id لها
-const NO_ID_TABLES = new Set(['schema_meta', 'survey_settings', 'admin_sessions', 'hr_profiles', 'employee_accounts']);
+const NO_ID_TABLES = new Set(['schema_meta', 'survey_settings', 'admin_sessions', 'hr_profiles', 'employee_accounts', 'hr_schedule_weeks']);
 
 /** يحوّل استعلاماً بصيغة SQLite إلى PostgreSQL. */
 function toPg(sql) {
