@@ -118,6 +118,50 @@ for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريب
   }
 }
 
+// ───── الدوام والحضور: ورديات، جدول الأسبوع السابق والحالي (منشوران) والقادم (غير منشور)، وحضور الأيام الماضية ─────
+const DEMO_KIOSK_KEY = 'demo-kiosk-screen-key-2026';
+{
+  const A = require('../server/lib/attendance');
+  let aseed = 7341; // مولّد مستقل كي لا يتغير تسلسل بيانات الاستبيان
+  const arand = () => { aseed = (aseed * 16807) % 2147483647; return (aseed - 1) / 2147483646; };
+  const { getSettings, setSetting } = require('../server/db');
+  await A.ensureDefaultShifts(db, setSetting);
+  await setSetting(db, 0, 'hr_kiosk_key_hash', A.hashKey(DEMO_KIOSK_KEY));
+  const st = A.settingsOf(await getSettings(db, 0));
+  const shifts = await db.prepare('SELECT * FROM hr_shifts ORDER BY sort_order').all();
+  const [morning, evening, friday] = shifts;
+  const nowD = new Date();
+  const today = A.local(nowD, st.tz).date;
+  const ws = A.weekStart(today, st.weekStartDow);
+  const staff = employees.slice(0, 10);
+  const owner = (await db.prepare("SELECT id FROM admin_users WHERE username = 'manager'").get()).id;
+  for (const [w, publish] of [[A.addDays(ws, -7), true], [ws, true], [A.addDays(ws, 7), false]]) {
+    for (let i = 0; i < staff.length; i++) {
+      for (let k = 0; k < 7; k++) {
+        const d = A.addDays(w, k);
+        let sh = i % 3 === 2 ? evening : morning;
+        if (A.dow(d) === 5) sh = i % 2 ? null : friday; // الجمعة: نصف دوام بالتناوب
+        await db.prepare('INSERT INTO hr_schedule (employee_id, work_date, kind, shift_id, start_time, end_time, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(staff[i].id, d, sh ? 'shift' : 'off', sh ? sh.id : null, sh ? sh.start_time : null, sh ? sh.end_time : null, owner);
+        if (!sh || !publish) continue;
+        // الحضور: الأيام الماضية كاملة، واليوم حتى الآن فقط
+        const start = A.zoned(d, sh.start_time, st.tz);
+        const end = new Date(start.getTime() + A.shiftMinutes(sh.start_time, sh.end_time) * 60000);
+        if (start > nowD) continue;
+        const r = arand();
+        if (r < 0.06 && d < today) continue; // غياب
+        const late = r < 0.25 ? Math.round(11 + arand() * 30) : Math.round(-12 + arand() * 18);
+        const inAt = new Date(start.getTime() + late * 60000);
+        if (inAt > nowD) continue;
+        const outAt = new Date(end.getTime() + Math.round(arand() * 20 - (r > 0.94 ? 40 : 0)) * 60000);
+        await db.prepare("INSERT INTO hr_attendance (employee_id, work_date, check_in, check_out, in_method, out_method) VALUES (?, ?, ?, ?, 'qr', ?)")
+          .run(staff[i].id, d, inAt.toISOString(), outAt <= nowD ? outAt.toISOString() : null, outAt <= nowD ? 'qr' : null);
+      }
+    }
+    if (publish) await db.prepare('INSERT INTO hr_schedule_weeks (week_start, published_at, published_by) VALUES (?, ?, ?)').run(w, new Date().toISOString(), owner);
+  }
+}
+
 const surveyId = (await createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' }));
 const survey = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId));
 const sections = (await loadStructure(db, surveyId));
@@ -206,6 +250,7 @@ console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`)
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
 console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)`);
   console.log(`  بوابة الموظف (/employee): EMP1001 / ${DEMO_PASSWORD}   —   EMP1002 / TEMP2026 (كلمة مرور مؤقتة)`);
+console.log(`  شاشة الحضور: /attendance-screen#k=${DEMO_KIOSK_KEY}`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');
 for (const e of remaining) console.log(`    الرقم الوظيفي: ${e.number}   رمز الدخول: ${e.code}`);
 db.close();

@@ -393,12 +393,38 @@ async function fillAccountForm(p, tag) {
       await p.waitForSelector('.modal');
       await p.keyboard.press('Escape');
       await p.waitForFunction((n) => { const d = document.querySelector('.emp-dot'); return (d ? Number(d.textContent) : 0) === n - 1; }, unreadBefore);
-      for (const r of ['requests', 'documents', 'profile']) {
+      for (const r of ['requests', 'attendance', 'profile']) {
         log('portal: ' + r);
         await p.click(`.emp-tab[href="#/${r}"]`);
         await p.waitForFunction((rr) => location.hash === '#/' + rr && document.querySelector('.emp-hello') && !document.querySelector('.loading-screen'), r);
         await shot(p, 'portal-' + r);
       }
+      log('portal: المستندات من «حسابي»');
+      await p.click('a.emp-doc-link');
+      await p.waitForFunction(() => location.hash === '#/documents' && document.querySelector('.emp-hello h1') && !document.querySelector('.loading-screen'));
+      assert.ok(await p.isVisible('.emp-tab.active[href="#/profile"]'), 'المستندات ضمن تبويب حسابي');
+
+      log('portal: تسجيل الحضور بالرمز من شاشة الفرع');
+      await srv.db.prepare("DELETE FROM hr_attendance WHERE employee_id = (SELECT id FROM employees WHERE employee_number = 'EMP1001')").run();
+      const kiosk = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      watch(kiosk, 'kiosk');
+      await kiosk.goto(srv.base + '/attendance-screen#k=demo-kiosk-screen-key-2026');
+      await kiosk.waitForSelector('#qr:not([hidden])');
+      assert.equal(new URL(kiosk.url()).hash, '', 'المفتاح يُزال من شريط العنوان');
+      await shot(kiosk, 'kiosk');
+      const kcode = (await kiosk.textContent('#code')).replace(/\s/g, '');
+      assert.match(kcode, /^\d{6}$/);
+      await kiosk.close();
+      await p.click('.emp-tab[href="#/attendance"]');
+      await p.waitForSelector('.emp-punch .emp-punch-grid');
+      await p.click('.emp-punch-btn');
+      await p.waitForSelector('.emp-code');
+      await p.fill('.emp-code', kcode);
+      await p.click('.emp-code-form button');
+      await p.waitForSelector('.emp-punched');
+      assert.ok(await p.isVisible('text=سُجّل حضورك'));
+      await shot(p, 'portal-punched');
+      assert.match(p.url(), /#\/attendance$/, 'الرابط لا يحتفظ بالرمز');
       log('portal: تقديم طلب إجازة');
       await p.click('.emp-tab[href="#/requests"]');
       await p.waitForSelector('.emp-seg');
@@ -470,6 +496,32 @@ async function fillAccountForm(p, tag) {
       await a.waitForSelector('.modal');
       await a.click('.modal-foot .btn-primary');
       await a.waitForSelector('.drawer .badge-success');
+      await a.click('.drawer [aria-label="إغلاق"]');
+      await a.waitForSelector('.drawer', { state: 'detached' });
+
+      log('hr: جدول الدوام والحضور');
+      await a.click('.nav-item[data-route="hr-schedule"]');
+      await a.waitForSelector('.att-grid .att-cell select');
+      const nextWeek = a.locator('button[aria-label="الأسبوع التالي"]');
+      await nextWeek.click(); await nextWeek.click();
+      await a.waitForSelector('.att-weekbar >> text=غير منشور');
+      await a.click('text=تعبئة الأسبوع');
+      await a.waitForSelector('.modal');
+      await a.click('.modal-foot .btn-primary');
+      await a.waitForSelector('.att-cell.dirty');
+      await shot(a, 'hr-schedule');
+      await a.click('.page-actions .btn-primary');
+      await a.waitForSelector('.att-cell.dirty', { state: 'detached' });
+      await a.click('.page-actions >> text=نشر للموظفين');
+      await a.click('.modal-foot .btn-primary');
+      await a.waitForSelector('.att-weekbar >> text=منشور');
+      await a.goto(srv.base + '/#/hr-attendance');
+      await a.waitForSelector('#page tbody tr');
+      assert.ok(await a.isVisible('#page tbody >> text=نور الشامي'));
+      await shot(a, 'hr-attendance');
+      await a.goto(srv.base + '/#/hr-shifts');
+      await a.waitForSelector('.att-shift');
+      await shot(a, 'hr-shifts');
       await ac.close();
       const after = await srv.db.prepare('SELECT status FROM hr_requests WHERE id = ?').get(reqId);
       assert.equal(after.status, 'approved');
@@ -478,6 +530,7 @@ async function fillAccountForm(p, tag) {
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
   } catch (e) {
+    if (SHOTS) for (const c of browser.contexts()) for (const pg of c.pages()) await pg.screenshot({ path: path.join(SHOTS, 'fail-' + Math.random().toString(36).slice(2, 6) + '.png') }).catch(() => {});
     console.error('\n✘ فشل عند: ' + step + '\n', e.message, errors.length ? '\nأخطاء المتصفح: ' + errors.join(' | ') : '');
     process.exitCode = 1;
   } finally {

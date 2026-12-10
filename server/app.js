@@ -6,6 +6,7 @@ const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
 const { createAccountsRouter } = require('./routes/accounts');
 const { createPortalRouter } = require('./routes/portal');
+const { createKioskRouter } = require('./routes/hr-attendance');
 
 function createApp(config, db) {
   if (!db) throw new Error("createApp: db required");
@@ -33,7 +34,7 @@ function createApp(config, db) {
     hsts: config.cookieSecure,
   }));
   app.use((req, res, next) => { // الكاميرا مسموحة فقط لصفحة طلب فتح الحساب (صورة السيلفي مع الهوية)
-    const cam = ['/open-account', '/open-account/', '/open-account.html'].includes(req.path) ? 'camera=(self)' : 'camera=()';
+    const cam = ['/open-account', '/open-account/', '/open-account.html', '/employee', '/employee/'].includes(req.path) ? 'camera=(self)' : 'camera=()';
     res.setHeader('Permissions-Policy', `${cam}, microphone=(), geolocation=()`); next(); });
 
   // JSON only for the API; requests must declare JSON (blocks cross-site simple form posts)
@@ -65,6 +66,7 @@ function createApp(config, db) {
   app.use('/api/admin', createAdminRouter({ db, config }));
   app.use('/api/accounts', createAccountsRouter({ db, config }));
   app.use('/api/portal', createPortalRouter({ db, config }));
+  app.use('/api/kiosk', createKioskRouter({ db, config }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
 
   // vendor assets served locally (no CDN; nothing leaves the company network)
@@ -72,6 +74,7 @@ function createApp(config, db) {
   app.use('/vendor/chart.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'chart.js', 'dist', 'chart.umd.min.js')));
   app.use('/vendor/jspdf.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'jspdf', 'dist', 'jspdf.umd.min.js')));
   app.use('/vendor/html2canvas.min.js', (req, res) => res.sendFile(path.join(nm, 'html2canvas-pro', 'dist', 'html2canvas-pro.min.js')));
+  app.use('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(nm, 'jsqr', 'dist', 'jsQR.js')));
   app.use('/vendor/fonts', express.static(path.join(nm, '@fontsource', 'ibm-plex-sans-arabic', 'files'), { maxAge: '30d', immutable: true }));
 
   const pub = path.join(config.root, 'public');
@@ -86,6 +89,7 @@ function createApp(config, db) {
   app.get(['/open-account', '/open-account/'], page('open-account.html'));
   // بوابة الموظف (تُثبَّت على الجوال كتطبيق)
   app.get(['/employee', '/employee/'], page('employee.html'));
+  app.get(['/attendance-screen', '/attendance-screen/'], page('attendance-screen.html'));
   app.get('/employee-sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/employee'); res.sendFile(path.join(pub, 'employee-sw.js')); });
   app.get('/employee.webmanifest', (req, res) => { res.type('application/manifest+json').setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'employee.webmanifest')); });
   app.get(['/admin', '/admin/', '/admin/index.html'], (req, res) => res.redirect(301, '/'));
