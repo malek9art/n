@@ -338,7 +338,7 @@ async function fillAccountForm(p, tag) {
       assert.match(p.url(), /#\/hr-home/, 'يبدأ في لوحة الموارد البشرية');
       assert.equal(await p.$('.nav-item[data-route="customers"]'), null, 'لا وصول لسجلات العملاء');
       await shot(p, 'hr-home');
-      for (const r of ['hr-employees', 'hr-contracts', 'hr-notify', 'hr-links', 'hr-settings']) {
+      for (const r of ['hr-employees', 'employees', 'hr-contracts', 'hr-notify', 'hr-links', 'hr-settings']) {
         log('hr: صفحة ' + r);
         await p.goto(srv.base + '/#/' + r);
         await p.waitForFunction(() => document.querySelector('#page .page-head, #page h1') && !document.querySelector('#page .skeleton'));
@@ -526,6 +526,69 @@ async function fillAccountForm(p, tag) {
       const after = await srv.db.prepare('SELECT status FROM hr_requests WHERE id = ?').get(reqId);
       assert.equal(after.status, 'approved');
     }
+
+    // ───────── حسابات البوابة، صفحة الأقسام في الموارد البشرية، مسيّر الرواتب ─────────
+    {
+      log('owner: صفحة الأقسام ورموز الاستبيان ضمن الموارد البشرية');
+      const oc = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const o = await oc.newPage();
+      watch(o, 'payroll');
+      await o.goto(srv.base + '/');
+      await o.waitForSelector('#username');
+      await o.fill('#username', 'owner');
+      await o.fill('#password', 'Demo-Pass-2026');
+      await o.click('button[type=submit]');
+      await o.waitForSelector('.ws-tab');
+      await o.goto(srv.base + '/#/employees');
+      await o.waitForSelector('#page tbody tr');
+      await o.waitForSelector('.ws-tab.active[data-ws="hr"]');
+      assert.ok(await o.isVisible('.nav-item[data-route="employees"]'));
+      assert.ok(await o.isVisible('#page th >> text=حساب البوابة'));
+      await o.click('.ws-tab[data-ws="surveys"]');
+      await o.waitForURL(/#\/overview/);
+      assert.equal(await o.isVisible('.nav-item[data-route="employees"]'), false, 'لم تعد في مساحة الاستبيانات');
+
+      log('owner: إنشاء حسابات البوابة دفعة واحدة');
+      await o.goto(srv.base + '/#/hr-employees');
+      await o.waitForSelector('#page tbody tr');
+      await o.click('#page .alert-warning >> text=إنشاء حساباتهم الآن');
+      await o.waitForSelector('.modal');
+      await o.click('.modal-foot .btn-primary');
+      await o.waitForSelector('.modal >> text=حسابات بوابة الموظف');
+      assert.ok((await o.$$('.modal tbody tr')).length >= 2);
+      await shot(o, 'portal-accounts-bulk');
+      await o.click('.modal-foot >> text=إغلاق');
+      await o.waitForSelector('.modal', { state: 'detached' });
+      await o.waitForSelector('#page .alert-warning', { state: 'detached' });
+
+      log('owner: مسيّر الرواتب');
+      await o.click('.nav-item[data-route="hr-payroll"]');
+      await o.waitForSelector('#page >> text=مسيّر جديد');
+      await o.click('#page >> text=مسيّر جديد');
+      await o.waitForSelector('.modal select');
+      await o.click('.modal-foot .btn-primary');
+      await o.waitForURL(/hr-payroll\?run=/);
+      await o.waitForSelector('#page tbody tr');
+      await shot(o, 'hr-payroll-run');
+      await o.click('#page tbody tr');
+      await o.waitForSelector('.modal .form-grid');
+      const inputs = await o.$$('.modal .form-grid input');
+      await inputs[2].fill('5000');
+      await o.fill('.modal textarea', 'مكافأة أداء');
+      await o.click('.modal-foot .btn-primary');
+      await o.waitForSelector('#page >> text=تعديل يدوي');
+      await o.click('.page-actions >> text=اعتماد');
+      await o.waitForSelector('.modal');
+      await o.click('.modal-foot .btn-primary');
+      await o.waitForSelector('#page .badge-success >> text=معتمد');
+      assert.ok(await o.isVisible('.page-actions >> text=تصدير Excel'));
+      await shot(o, 'hr-payroll-approved');
+      await o.click('.page-actions >> text=كل المسيّرات');
+      await o.waitForSelector('#page tbody tr >> text=معتمد');
+      await shot(o, 'hr-payroll-list');
+      await oc.close();
+    }
+
 
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');

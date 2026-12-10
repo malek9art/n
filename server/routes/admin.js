@@ -21,20 +21,24 @@ const customers = require('../lib/customers');
 const { purgeEmployee } = require('../lib/employees');
 const QRCode = require('qrcode');
 const { registerHrRoutes } = require('./hr');
+const { issuePortalPassword } = require('../lib/portal-accounts');
 const { registerAdminRequestRoutes } = require('./hr-requests');
 const { registerAdminAttendanceRoutes } = require('./hr-attendance');
+const { registerAdminPayrollRoutes } = require('./hr-payroll');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
 // الصلاحيات حسب الدور، ثم تُقيَّد بنطاق المستخدم: الاستبيانات و/أو سجلات العملاء.
 const SCOPES = ['surveys', 'customers', 'hr', 'payroll'];
 const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب' };
-const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'insights_external'];
+const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'insights', 'insights_external'];
+// سجل الموظفين والأقسام ورموز الاستبيان: صفحة في مساحة الموارد البشرية، ومتاحة لنطاق الاستبيانات أو الموارد البشرية
+const STAFF_PERMS = ['manage_employees'];
 const CUSTOMER_PERMS = ['view_customers', 'manage_customers', 'export_customers', 'delete_customers'];
 const HR_PERMS = ['view_hr', 'manage_hr', 'manage_portal'];
 // الرواتب حساسة: نطاق مستقل يكشف الراتب في العقود ويسمح بتعديله (ويتطلب نطاق الموارد البشرية)
 const PAYROLL_PERMS = ['view_salaries', 'manage_salaries'];
-const ALL_PERMS = [...SURVEY_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
+const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
   manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers',
@@ -52,7 +56,8 @@ function permsOf(role, scopes) {
   if (!PERMISSIONS[role]) return [];
   if (PERMISSIONS[role].includes('*')) return [...ALL_PERMS];
   const sc = parseScopes(scopes, role);
-  return PERMISSIONS[role].filter((p) => (SURVEY_PERMS.includes(p) ? sc.includes('surveys')
+  return PERMISSIONS[role].filter((p) => (STAFF_PERMS.includes(p) ? sc.includes('surveys') || sc.includes('hr')
+    : SURVEY_PERMS.includes(p) ? sc.includes('surveys')
     : CUSTOMER_PERMS.includes(p) ? sc.includes('customers')
       : HR_PERMS.includes(p) ? sc.includes('hr')
         : PAYROLL_PERMS.includes(p) ? sc.includes('payroll') && sc.includes('hr')
@@ -557,7 +562,7 @@ function createAdminRouter({ db, config }) {
   }));
 
   // ───────────── departments ─────────────
-  router.get('/departments', need('view_analytics'), async (req, res) => {
+  router.get('/departments', (req, res, next) => ((can(req.admin, 'view_analytics') || can(req.admin, 'manage_employees') || can(req.admin, 'view_hr')) ? next() : res.status(403).json({ error: 'ليست لديك صلاحية لهذا الإجراء.' })), async (req, res) => {
     res.json({ items: (await db.prepare(`SELECT d.*, (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.is_active = 1) AS employees
                                   FROM departments d ORDER BY d.kind, d.name`).all()) });
   });
@@ -599,10 +604,11 @@ function createAdminRouter({ db, config }) {
     const surveyId = req.query.survey ? int(req.query.survey, { min: 1 }) : null;
     const rows = (await db.prepare(`SELECT e.id, e.employee_number, e.full_name, e.job_title, e.department_id, e.is_active,
                                e.access_code_hash IS NOT NULL AS has_code, e.access_code_set_at, d.name AS department_name,
+                               (SELECT 1 FROM employee_accounts a WHERE a.employee_id = e.id) AS has_account,
                                ${surveyId ? '(SELECT 1 FROM survey_participations p WHERE p.employee_id = e.id AND p.survey_id = ?)' : 'NULL'} AS participated
                              FROM employees e LEFT JOIN departments d ON d.id = e.department_id
                              ORDER BY e.is_active DESC, d.name, e.full_name`).all(...(surveyId ? [surveyId] : [])));
-    res.json({ items: rows.map((r) => ({ ...r, has_code: !!r.has_code, is_active: !!r.is_active, participated: !!r.participated })) });
+    res.json({ items: rows.map((r) => ({ ...r, has_code: !!r.has_code, has_account: !!r.has_account, is_active: !!r.is_active, participated: !!r.participated })) });
   }));
 
   async function upsertDepartmentByName(name) {
@@ -622,8 +628,14 @@ function createAdminRouter({ db, config }) {
     const code = generateAccessCode();
     const r = (await db.prepare('INSERT INTO employees (employee_number, full_name, job_title, department_id, access_code_hash, access_code_set_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(number, name, str(b.job_title, { max: 120, name: 'المسمى' }), deptId, hashAccessCode(code, config.secret), now()));
-    (await audit(db, req, 'employee_created', { entityType: 'employee', entityId: Number(r.lastInsertRowid) }));
-    res.status(201).json({ id: Number(r.lastInsertRowid), access_code: code });
+    const id = Number(r.lastInsertRowid);
+    (await audit(db, req, 'employee_created', { entityType: 'employee', entityId: id }));
+    let portal = null;
+    if (bool(b.create_portal) && can(req.admin, 'manage_portal')) {
+      portal = { employee_number: number, full_name: name, temp_password: (await issuePortalPassword(db, id)).password };
+      (await audit(db, req, 'portal_account_create', { entityType: 'employee', entityId: id }));
+    }
+    res.status(201).json({ id, access_code: code, portal });
   }));
 
   router.patch('/employees/:eid', need('manage_employees'), wrap(async (req, res) => {
@@ -951,6 +963,7 @@ function createAdminRouter({ db, config }) {
   registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
   registerAdminRequestRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
   registerAdminAttendanceRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int });
+  registerAdminPayrollRoutes(router, { db, need, wrap, HttpError, bad, str, int });
 
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {

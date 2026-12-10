@@ -108,11 +108,18 @@
         clear(page);
         var actions = can('manage_hr') ? [el('button', { class: 'btn btn-primary btn-sm', onclick: function () { employeeCreateDialog(function (id) { load(); openEmployee(id, load); }); } }, [icon('plus', 16), 'موظف جديد'])] : [];
         var active = items.filter(function (i) { return i.is_active; });
+        var noAcc = active.filter(function (i) { return !i.has_account; });
+        if (can('manage_portal')) actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { portalAccounts(null, load); } }, [icon('user', 16), 'إنشاء حسابات البوابة']));
         page.appendChild(K.pageHead('ملفات الموظفين', active.length + ' موظف نشط · ' + active.filter(function (i) { return i.active_contract; }).length + ' بعقد ساري · ' + active.filter(function (i) { return i.has_account && !i.must_change && i.account_enabled; }).length + ' مفعّل في البوابة', actions));
         var search = el('input', { class: 'input', placeholder: 'بحث بالاسم أو الرقم الوظيفي أو الجوال…', value: params.q || '' });
         var st = select([['active', 'النشطون'], ['inactive', 'الموقوفون'], ['', 'الكل']], 'active');
         var ct = select([['', 'كل حالات العقد'], ['none', 'بلا عقد ساري'], ['has', 'بعقد ساري'], ['draft', 'لديهم مسودة'], ['alerts', 'لديهم تنبيهات']], '');
         var pt = select([['', 'كل حالات البوابة'], ['none', 'بلا حساب'], ['pending', 'لم يفعّلوا'], ['on', 'مفعّلون']], '');
+        if (noAcc.length && can('manage_portal')) {
+          page.appendChild(el('div', { class: 'alert alert-warning', style: 'margin-bottom:14px' }, [icon('user', 18),
+            el('span', { style: 'flex:1', text: noAcc.length + ' موظف نشط بلا حساب في بوابة الموظف، فلا يستطيعون تسجيل الحضور أو تقديم الطلبات. رمز الاستبيان لا يكفي للدخول إلى البوابة.' }),
+            el('button', { class: 'btn btn-primary btn-sm', onclick: function () { portalAccounts(null, load); } }, 'إنشاء حساباتهم الآن')]));
+        }
         page.appendChild(el('div', { class: 'card filters' }, [el('div', { class: 'search' }, [icon('search', 16), search]), st, ct, pt]));
         var card = el('div', { class: 'card' });
         page.appendChild(card);
@@ -140,7 +147,9 @@
               el('td', null, [el('div', { text: e.job_title || '—' }), el('small', { class: 'subtle', text: e.department_name || '' })]),
               el('td', null, ac ? [el('span', { class: 'badge badge-success', text: ac.kind_label }), el('small', { class: 'subtle', style: 'display:block', text: ac.end_date ? 'حتى ' + fmtDate(ac.end_date) : 'غير محدد المدة' })]
                 : e.draft_contracts ? el('span', { class: 'badge badge-warning', text: 'مسودة' }) : el('span', { class: 'subtle', text: 'بلا عقد' })),
-              el('td', null, portalBadge(e)),
+              el('td', null, (!e.has_account && e.is_active && can('manage_portal'))
+                ? el('button', { class: 'btn btn-secondary btn-sm', onclick: function (ev) { ev.stopPropagation(); portalAccounts([e.id], load); } }, [icon('plus', 14), 'إنشاء حساب'])
+                : portalBadge(e)),
               el('td', { class: 'num', text: String(e.documents) }),
               el('td', null, e.alerts ? el('span', { class: 'badge badge-danger', text: e.alerts + ' تنبيه' }) : (e.is_active ? el('span', { class: 'subtle', text: '—' }) : el('span', { class: 'badge', text: 'موقوف' }))),
             ]));
@@ -163,12 +172,23 @@
         var dep = select([['', '—']].concat(m.departments.filter(function (d) { return d.is_active; }).map(function (d) { return [String(d.id), d.name]; })), '');
         var phone = input('', { maxlength: 30, dir: 'ltr', inputmode: 'tel' });
         var hire = input('', { type: 'date' });
+        var portal = el('label', { class: 'switch' }, [el('input', { type: 'checkbox' }), el('span', { class: 'track' }), 'إنشاء حساب في بوابة الموظف الآن (كلمة مرور مؤقتة تظهر بعد الحفظ)']);
+        portal.querySelector('input').checked = true;
+        var withPortal = can('manage_portal');
         UI.modal({ title: 'موظف جديد', body: el('div', { class: 'form-grid' }, [
-          field('الرقم الوظيفي', num), field('الاسم الكامل', name), field('المسمى الوظيفي', title), field('القسم/الفرع', dep), field('رقم الجوال', phone), field('تاريخ التعيين', hire),
+          field('الرقم الوظيفي', num, { hint: 'يستخدمه الموظف لتسجيل الدخول إلى البوابة' }), field('الاسم الكامل', name), field('المسمى الوظيفي', title), field('القسم/الفرع', dep), field('رقم الجوال', phone), field('تاريخ التعيين', hire),
+          withPortal ? el('div', { class: 'field full' }, portal) : null,
           el('p', { class: 'hint full', text: 'تُكمل باقي البيانات (الهوية، الطوارئ، البنك…) من ملف الموظف بعد الإنشاء.' }),
         ]), actions: [{ label: 'إنشاء', class: 'btn-primary', onClick: function () {
-          return api('/hr/employees', { method: 'POST', body: { employee_number: num.value, full_name: name.value, job_title: title.value, department_id: dep.value ? Number(dep.value) : null, profile: { phone: phone.value, hire_date: hire.value } } })
-            .then(function (r) { UI.toast('تم إنشاء ملف الموظف.', 'success'); META = null; if (done) setTimeout(function () { done(r.id); }, 50); })
+          var phoneV = phone.value;
+          return api('/hr/employees', { method: 'POST', body: { employee_number: num.value, full_name: name.value, job_title: title.value, department_id: dep.value ? Number(dep.value) : null, profile: { phone: phone.value, hire_date: hire.value }, create_portal: withPortal && portal.querySelector('input').checked } })
+            .then(function (r) {
+              UI.toast('تم إنشاء ملف الموظف.', 'success'); META = null;
+              setTimeout(function () {
+                if (r.portal) credentialsDialog(r.portal, { phone: phoneV }).then(function () { if (done) done(r.id); });
+                else if (done) done(r.id);
+              }, 50);
+            })
             .catch(function (e) { toast(e); return false; });
         } }, { label: 'إلغاء', class: 'btn-ghost' }] });
       }).catch(toast);
@@ -374,7 +394,7 @@
       var msg = 'مرحباً ' + r.full_name + '،\nتم إنشاء حسابك في بوابة موظفي أبو حذيفة للصرافة والتحويلات.\n\nالرابط: ' + url + '\nالرقم الوظيفي: ' + r.employee_number + '\nكلمة المرور المؤقتة: ' + r.temp_password +
         '\n\nسيُطلب منك تغيير كلمة المرور عند أول دخول. لا تشارك كلمة المرور مع أي شخص.\nيمكنك تثبيت البوابة على شاشة جوالك وتفعيل الإشعارات.';
       var wa = waNumber((profile && (profile.whatsapp || profile.phone)) || '');
-      UI.modal({ title: 'بيانات دخول بوابة الموظف', body: el('div', { style: 'display:flex;flex-direction:column;gap:12px' }, [
+      return UI.modal({ title: 'بيانات دخول بوابة الموظف', body: el('div', { style: 'display:flex;flex-direction:column;gap:12px' }, [
         el('div', { class: 'alert alert-warning' }, [icon('lock', 18), el('span', { text: 'كلمة المرور المؤقتة تُعرض الآن فقط ولا تُحفظ في النظام إلا مشفّرة. سلّمها للموظف بشكل شخصي.' })]),
         el('div', { class: 'cred' }, [el('div', null, [el('span', { text: 'الرقم الوظيفي' }), el('strong', { dir: 'ltr', text: r.employee_number })]), el('div', null, [el('span', { text: 'كلمة المرور المؤقتة' }), el('strong', { class: 'code-list', dir: 'ltr', text: r.temp_password })])]),
         el('textarea', { class: 'textarea', readonly: true, style: 'min-height:170px', text: msg }),
@@ -384,6 +404,41 @@
         { label: 'إغلاق', class: 'btn-ghost' },
       ].filter(Boolean) });
     }
+
+    /** ينشئ حسابات البوابة (لمن ليس لديهم حساب، أو لقائمة محددة) ويعرض كلمات المرور المؤقتة مرة واحدة. */
+    function portalAccounts(ids, done) {
+      var run = function () {
+        api('/hr/portal/accounts', { method: 'POST', body: ids ? { ids: ids } : {} }).then(function (r) {
+          if (done) done();
+          if (!r.items.length) { UI.toast('كل الموظفين النشطين لديهم حساب في البوابة.', 'success'); return; }
+          if (r.items.length === 1) { credentialsDialog(r.items[0], { phone: r.items[0].phone }); return; }
+          bulkCredentialsDialog(r.items);
+        }).catch(toast);
+      };
+      if (ids) return run();
+      UI.confirm('إنشاء حسابات بوابة الموظف', 'سيُنشأ حساب بكلمة مرور مؤقتة لكل موظف نشط ليس لديه حساب. تُعرض كلمات المرور مرة واحدة فقط لتوزيعها، ويُطلب من كل موظف تغييرها عند أول دخول. الحسابات الموجودة لا تتغير.', 'إنشاء الحسابات').then(function (ok) { if (ok) run(); });
+    }
+    function portalMessage(r) {
+      return 'مرحباً ' + r.full_name + '،\nتم إنشاء حسابك في بوابة موظفي أبو حذيفة للصرافة والتحويلات.\n\nالرابط: ' + location.origin + '/employee\nالرقم الوظيفي: ' + r.employee_number + '\nكلمة المرور المؤقتة: ' + r.temp_password +
+        '\n\nسيُطلب منك تغيير كلمة المرور عند أول دخول. لا تشارك كلمة المرور مع أي شخص.';
+    }
+    function bulkCredentialsDialog(items) {
+      var csv = 'الرقم الوظيفي,الاسم,القسم,كلمة المرور المؤقتة,رابط البوابة\n' + items.map(function (i) { return [i.employee_number, i.full_name, i.department || '', i.temp_password, location.origin + '/employee'].map(K.csvCell).join(','); }).join('\n');
+      var tb = el('tbody', null, items.map(function (i) {
+        var wa = waNumber(i.phone || '');
+        return el('tr', null, [el('td', { class: 'num', text: i.employee_number }), el('td', { text: i.full_name }), el('td', { text: i.department || '—' }), el('td', { class: 'code-list', dir: 'ltr', text: i.temp_password }),
+          el('td', null, el('div', { style: 'display:flex;gap:4px' }, [
+            wa ? el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'إرسال عبر واتساب', onclick: function () { window.open('https://wa.me/' + wa + '?text=' + encodeURIComponent(portalMessage(i)), '_blank', 'noopener'); } }, icon('whatsapp', 15)) : null,
+            el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'نسخ الرسالة', onclick: function () { copyText(portalMessage(i)); } }, icon('copy', 15)),
+          ]))]);
+      }));
+      return UI.modal({ title: 'حسابات بوابة الموظف (' + items.length + ')', wide: true, body: el('div', null, [
+        el('div', { class: 'alert alert-warning', style: 'margin-bottom:12px' }, [icon('lock', 18), el('span', { text: 'كلمات المرور المؤقتة تُعرض الآن فقط ولا تُحفظ في النظام إلا مشفّرة. سلّم كل موظف بياناته بشكل شخصي، ويُطلب منه تغييرها عند أول دخول. إن نزّلت الملف فاحذفه بعد التوزيع.' })]),
+        el('div', { class: 'table-wrap', style: 'max-height:50vh' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['الرقم الوظيفي', 'الاسم', 'القسم', 'كلمة المرور المؤقتة', ''].map(function (h) { return el('th', { text: h }); }))), tb])),
+      ]), actions: [{ label: 'تنزيل CSV', class: 'btn-primary', onClick: function () { K.download('portal-accounts-' + new Date().toISOString().slice(0, 10) + '.csv', csv); return false; } }, { label: 'إغلاق', class: 'btn-ghost' }] });
+    }
+    K.portalAccounts = portalAccounts;
+    K.portalCredentials = function (r) { return credentialsDialog(r, {}); };
 
     function docEditDialog(x, done) {
       var label = input(x.label || '', { maxlength: 120 });
