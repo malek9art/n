@@ -1,9 +1,8 @@
 'use strict';
 /* واجهة الموارد البشرية في لوحة التحكم: /api/admin/hr/...
    تُسجَّل داخل موجّه الإدارة (بعد التحقق من الجلسة)، والصلاحيات تُفحص لكل مسار. */
-const crypto = require('node:crypto');
 const { tx, now, getSettings, setSetting } = require('../db');
-const { hashPassword } = require('../lib/security');
+const { issuePortalPassword } = require('../lib/portal-accounts');
 const { audit } = require('../lib/audit');
 const { decodeDocument, CustomerError } = require('../lib/customers');
 const HR = require('../lib/hr');
@@ -14,15 +13,6 @@ const { openRequestCounts } = require('./hr-requests');
 const MAX_DOC_BYTES = 3 * 1024 * 1024; // حد Vercel لحجم الطلب 4.5 ميجابايت (base64 يزيد الحجم الثلث)
 const HR_SETTINGS = ['hr_company_legal_name', 'hr_commercial_reg', 'hr_company_address', 'hr_signatory_name', 'hr_signatory_title', 'hr_work_location',
   'hr_currency', 'hr_weekly_hours', 'hr_annual_leave_days', 'hr_notice_days', 'hr_probation_months'];
-
-/** كلمة مرور مؤقتة سهلة القراءة: 4 أحرف + 4 أرقام. */
-function tempPassword() {
-  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; const b = crypto.randomBytes(8);
-  let s = '';
-  for (let i = 0; i < 4; i++) s += L[b[i] % L.length];
-  for (let i = 4; i < 8; i++) s += String(b[i] % 10);
-  return s;
-}
 
 function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool }) {
   // أخطاء الموارد البشرية → رسائل واضحة
@@ -105,7 +95,14 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
       return eid;
     });
     await audit(db, req, 'hr_employee_created', { entityType: 'employee', entityId: id });
-    res.status(201).json({ id });
+    // إنشاء حساب بوابة الموظف مباشرة (اختياري، لمن يملك صلاحية إدارة البوابة)
+    let portal = null;
+    if (bool(b.create_portal) && can(req.admin, 'manage_portal')) {
+      const r = await issuePortalPassword(db, id);
+      await audit(db, req, 'portal_account_create', { entityType: 'employee', entityId: id });
+      portal = { employee_number: number, full_name: name, temp_password: r.password };
+    }
+    res.status(201).json({ id, portal });
   }));
 
   router.get('/hr/employees/:eid', need('view_hr'), h(async (req, res) => {
@@ -347,13 +344,7 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
     let password = null;
     if (action === 'create' || action === 'reset') {
       if (!e.is_active) throw bad('الموظف موقوف؛ فعّله أولاً');
-      password = tempPassword();
-      if (acc) {
-        await db.prepare('UPDATE employee_accounts SET password_hash = ?, must_change = 1, is_enabled = 1, session_version = session_version + 1, failed_attempts = 0, locked_until = NULL WHERE employee_id = ?')
-          .run(hashPassword(password), e.id);
-      } else {
-        await db.prepare('INSERT INTO employee_accounts (employee_id, password_hash) VALUES (?, ?)').run(e.id, hashPassword(password));
-      }
+      password = (await issuePortalPassword(db, e.id)).password;
     } else if (action === 'disable' || action === 'enable') {
       if (!acc) throw bad('لا يوجد حساب لهذا الموظف');
       await db.prepare('UPDATE employee_accounts SET is_enabled = ?, session_version = session_version + 1 WHERE employee_id = ?').run(action === 'enable' ? 1 : 0, e.id);
@@ -361,6 +352,29 @@ function registerHrRoutes(router, { db, config, need, can, wrap, HttpError, bad,
     } else throw bad('إجراء غير معروف');
     await audit(db, req, `portal_account_${action}`, { entityType: 'employee', entityId: e.id });
     res.json({ ok: true, employee_number: e.employee_number, full_name: e.full_name, temp_password: password });
+  }));
+
+  /** إنشاء حسابات البوابة دفعة واحدة: للموظفين النشطين بلا حساب (أو لقائمة محددة). كلمات المرور تُعرض مرة واحدة. */
+  router.post('/hr/portal/accounts', need('manage_portal'), h(async (req, res) => {
+    const b = req.body || {};
+    const ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(Number.isInteger) : null;
+    let rows = await db.prepare(`SELECT e.id, e.employee_number, e.full_name, d.name AS department, p.phone, p.whatsapp,
+        (SELECT 1 FROM employee_accounts a WHERE a.employee_id = e.id) AS has_account
+      FROM employees e LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN hr_profiles p ON p.employee_id = e.id
+      WHERE e.is_active = 1 ORDER BY d.name, e.full_name`).all();
+    if (ids) rows = rows.filter((r) => ids.includes(r.id));
+    else rows = rows.filter((r) => !r.has_account); // بدون قائمة: لمن ليس لديهم حساب فقط (لا نعيد تعيين كلمات مرور قائمة)
+    if (rows.length > 500) throw bad('عدد كبير جداً في دفعة واحدة');
+    const items = await tx(db, async (t) => {
+      const out = [];
+      for (const r of rows) {
+        const x = await issuePortalPassword(t, r.id);
+        out.push({ id: r.id, employee_number: r.employee_number, full_name: r.full_name, department: r.department, phone: r.whatsapp || r.phone || null, temp_password: x.password, reset: !x.created });
+      }
+      return out;
+    });
+    await audit(db, req, 'portal_accounts_bulk', { entityType: 'employee', details: { count: items.length, ids: !!ids } });
+    res.json({ items });
   }));
 
   // ───────────── notifications ─────────────

@@ -30,7 +30,11 @@ test('الموارد البشرية', async (t) => {
     assert.ok(hr.user.permissions.includes('manage_hr') && !hr.user.permissions.includes('view_salaries'));
     assert.ok(manager.user.permissions.includes('manage_salaries'));
     assert.equal((await hr.get('/api/admin/hr/overview')).status, 200);
-    for (const p of ['/api/admin/surveys', '/api/admin/customers', '/api/admin/employees', '/api/admin/logs']) assert.equal((await hr.get(p)).status, 403, p);
+    for (const p of ['/api/admin/surveys', '/api/admin/customers', '/api/admin/logs']) assert.equal((await hr.get(p)).status, 403, p);
+    // صفحة الأقسام ورموز الاستبيان انتقلت إلى مساحة الموارد البشرية
+    assert.ok(hr.user.permissions.includes('manage_employees'));
+    assert.equal((await hr.get('/api/admin/employees')).status, 200);
+    assert.equal((await hr.get('/api/admin/departments')).status, 200);
     for (const p of ['/api/admin/hr/overview', '/api/admin/hr/employees', '/api/admin/hr/contracts']) {
       assert.equal((await clerk.get(p)).status, 403, p);
       assert.equal((await analyst.get(p)).status, 403, p);
@@ -290,5 +294,42 @@ test('الموارد البشرية', async (t) => {
     const h2 = await adminLogin(srv.base, 'hr2');
     assert.ok(h2.user.permissions.includes('view_salaries'));
     assert.equal((await h2.get('/api/admin/hr/contracts')).body.salary_hidden, false);
+  });
+
+  await t.test('إنشاء مستخدم موظف: حساب البوابة عند الإضافة، ودفعة لمن ليس لديهم حساب', async () => {
+    // من ملفات الموظفين مع حساب البوابة مباشرة
+    const r = await hr.post('/api/admin/hr/employees', { employee_number: 'NEW-501', full_name: 'موظف جديد للبوابة', create_portal: true, profile: { phone: '+967 777000111' } });
+    assert.equal(r.status, 201, r.text);
+    assert.match(r.body.portal.temp_password, /^[A-Z]{4}\d{4}$/);
+    const p1 = await portalLogin(srv.base, 'NEW-501', r.body.portal.temp_password);
+    assert.equal(p1.login.status, 200, p1.login.text);
+    assert.equal(p1.login.body.must_change, true);
+    // دون صلاحية البوابة لا يُنشأ حساب (المحلل لا يملك إنشاء الموظف أصلاً)
+    assert.equal((await analyst.post('/api/admin/hr/employees', { employee_number: 'NEW-502', full_name: 'x', create_portal: true })).status, 403);
+    // من صفحة الأقسام ورموز الاستبيان: رمز استبيان + حساب بوابة
+    const s2 = await hr.post('/api/admin/employees', { employee_number: 'NEW-503', full_name: 'موظف من صفحة الأقسام', create_portal: true });
+    assert.equal(s2.status, 201, s2.text);
+    assert.ok(s2.body.access_code && s2.body.portal.temp_password);
+    assert.equal((await portalLogin(srv.base, 'NEW-503', s2.body.access_code)).login.status, 401, 'رمز الاستبيان ليس كلمة مرور البوابة');
+    assert.equal((await portalLogin(srv.base, 'NEW-503', s2.body.portal.temp_password)).login.status, 200);
+    // موظف بلا حساب (مثل الموظفين المضافين سابقاً من صفحة الاستبيان) ← دفعة
+    const s3 = await hr.post('/api/admin/employees', { employee_number: 'NEW-504', full_name: 'موظف بلا حساب' });
+    assert.equal(s3.body.portal, null);
+    const list = (await hr.get('/api/admin/employees')).body.items;
+    assert.equal(list.find((e) => e.employee_number === 'NEW-504').has_account, false);
+    assert.equal(list.find((e) => e.employee_number === 'NEW-503').has_account, true);
+    assert.equal((await clerk.post('/api/admin/hr/portal/accounts', {})).status, 403);
+    const before = (await srv.db.prepare('SELECT COUNT(*) c FROM employee_accounts').get()).c;
+    const bulk = await hr.post('/api/admin/hr/portal/accounts', {});
+    assert.equal(bulk.status, 200, bulk.text);
+    const mine = bulk.body.items.find((i) => i.employee_number === 'NEW-504');
+    assert.ok(mine && !mine.reset);
+    assert.ok(!bulk.body.items.some((i) => i.employee_number === 'NEW-503' || i.employee_number === 'EMP1001'), 'لا يعيد تعيين الحسابات الموجودة');
+    assert.equal((await srv.db.prepare('SELECT COUNT(*) c FROM employee_accounts').get()).c, before + bulk.body.items.length);
+    assert.equal((await portalLogin(srv.base, 'NEW-504', mine.temp_password)).login.status, 200);
+    assert.equal((await hr.post('/api/admin/hr/portal/accounts', {})).body.items.length, 0, 'الدفعة الثانية لا تجد أحداً');
+    // كلمات المرور لا تُخزَّن نصاً
+    const row = await srv.db.prepare('SELECT password_hash FROM employee_accounts a JOIN employees e ON e.id = a.employee_id WHERE e.employee_number = ?').get('NEW-504');
+    assert.ok(!row.password_hash.includes(mine.temp_password));
   });
 });

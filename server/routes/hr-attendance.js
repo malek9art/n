@@ -434,4 +434,4 @@ function registerPortalAttendanceRoutes(router, { db, config, ready, wrap, fail 
   }));
 }
 
-module.exports = { registerAdminAttendanceRoutes, registerPortalAttendanceRoutes, createKioskRouter, buildDays };
+module.exports = { registerAdminAttendanceRoutes, registerPortalAttendanceRoutes, createKioskRouter, buildDays, loadSettings, activeSalary };

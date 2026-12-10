@@ -137,7 +137,7 @@
   var WORKSPACES = [
     { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
     { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
-    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والدوام والطلبات والعقود', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
+    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -150,7 +150,6 @@
     { id: 'insights', label: 'التوصيات الذكية', icon: 'sparkles', perm: 'view_analytics', ws: 'surveys' },
     { group: 'إدارة الاستبيان', ws: 'surveys' },
     { id: 'manage', label: 'إدارة الاستبيانات', icon: 'edit', perm: 'manage_survey', ws: 'surveys' },
-    { id: 'employees', label: 'الموظفون والأقسام', icon: 'users', perm: 'manage_employees', ws: 'surveys' },
     { id: 'links', label: 'رابط الاستبيان', icon: 'link', perm: 'view_analytics', ws: 'surveys' },
     { group: 'العملاء', ws: 'customers' },
     { id: 'customers', label: 'سجلات العملاء', icon: 'id', perm: 'view_customers', ws: 'customers' },
@@ -158,13 +157,19 @@
     { group: 'الموارد البشرية', ws: 'hr' },
     { id: 'hr-home', label: 'لوحة الموارد البشرية', icon: 'home', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-requests', label: 'طلبات الموظفين', icon: 'list', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-notify', label: 'الإشعارات والتعاميم', icon: 'bell', perm: 'view_hr', ws: 'hr' },
+    { group: 'الموظفون', ws: 'hr' },
+    { id: 'hr-employees', label: 'ملفات الموظفين وحسابات البوابة', icon: 'users', perm: 'view_hr', ws: 'hr' },
+    { id: 'employees', label: 'الأقسام ورموز الاستبيان', icon: 'building', perm: 'manage_employees', ws: 'hr' },
+    { id: 'hr-contracts', label: 'عقود العمل', icon: 'signature', perm: 'view_hr', ws: 'hr' },
+    { id: 'hr-links', label: 'رابط بوابة الموظف', icon: 'link', perm: 'view_hr', ws: 'hr' },
+    { group: 'الدوام', ws: 'hr' },
     { id: 'hr-attendance', label: 'الحضور والانصراف', icon: 'clock', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-schedule', label: 'جداول الدوام', icon: 'calendar', perm: 'view_hr', ws: 'hr' },
-    { id: 'hr-employees', label: 'ملفات الموظفين', icon: 'users', perm: 'view_hr', ws: 'hr' },
-    { id: 'hr-contracts', label: 'عقود العمل', icon: 'signature', perm: 'view_hr', ws: 'hr' },
-    { id: 'hr-notify', label: 'الإشعارات والتعاميم', icon: 'bell', perm: 'view_hr', ws: 'hr' },
-    { id: 'hr-links', label: 'رابط بوابة الموظف', icon: 'link', perm: 'view_hr', ws: 'hr' },
     { id: 'hr-shifts', label: 'الورديات والحضور', icon: 'qr', perm: 'view_hr', ws: 'hr' },
+    { group: 'الرواتب', ws: 'hr' },
+    { id: 'hr-payroll', label: 'مسيّر الرواتب', icon: 'wallet', perm: 'view_salaries', ws: 'hr' },
+    { group: 'الإعدادات', ws: 'hr' },
     { id: 'hr-settings', label: 'قالب العقد والإعدادات', icon: 'settings', perm: 'view_hr', ws: 'hr' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
@@ -1078,11 +1083,11 @@
     function codesDialog(items, title) {
       if (!items.length) { UI.toast('لا يوجد موظفون لإنشاء رموز لهم.'); return; }
       var rows = items.map(function (i) { return [i.employee_number, i.full_name, i.department || '', i.access_code]; });
-      var csv = 'الرقم الوظيفي,الاسم,القسم,رمز الدخول\n' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n');
+      var csv = 'الرقم الوظيفي,الاسم,القسم,رمز الاستبيان\n' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n');
       var tb = el('tbody', null, rows.slice(0, 200).map(function (r) { return el('tr', null, [el('td', { text: r[0] }), el('td', { text: r[1] }), el('td', { text: r[2] }), el('td', { class: 'code-list', text: r[3] })]); }));
-      UI.modal({ title: title, wide: true, body: el('div', null, [
-        el('div', { class: 'alert alert-warning', style: 'margin-bottom:12px' }, [icon('lock', 18), el('span', { text: 'هذه الرموز تُعرض مرة واحدة فقط ولا تُحفظ في النظام إلا كبصمة مشفّرة. نزّلها الآن ووزّعها على الموظفين بشكل فردي، ثم احذف الملف.' })]),
-        el('div', { class: 'table-wrap', style: 'max-height:50vh' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['الرقم', 'الاسم', 'القسم', 'رمز الدخول'].map(function (h) { return el('th', { text: h }); }))), tb])),
+      return UI.modal({ title: title, wide: true, body: el('div', null, [
+        el('div', { class: 'alert alert-warning', style: 'margin-bottom:12px' }, [icon('lock', 18), el('span', { text: 'رموز الاستبيان تُعرض مرة واحدة فقط ولا تُحفظ في النظام إلا كبصمة مشفّرة. نزّلها الآن ووزّعها على الموظفين بشكل فردي، ثم احذف الملف. (هذه الرموز للاستبيان فقط، وليست كلمة مرور بوابة الموظف.)' })]),
+        el('div', { class: 'table-wrap', style: 'max-height:50vh' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['الرقم', 'الاسم', 'القسم', 'رمز الاستبيان'].map(function (h) { return el('th', { text: h }); }))), tb])),
       ]), actions: [{ label: 'تنزيل CSV', class: 'btn-primary', onClick: function () { download('access-codes-' + new Date().toISOString().slice(0, 10) + '.csv', csv); return false; } }, { label: 'إغلاق', class: 'btn-ghost' }] });
     }
     function draw(emps, deps) {
@@ -1091,17 +1096,25 @@
       addBtn.addEventListener('click', function () { employeeDialog(null, deps, load, codesDialog); });
       var importBtn = el('button', { class: 'btn btn-secondary btn-sm' }, [icon('upload', 16), 'استيراد CSV']);
       importBtn.addEventListener('click', function () { importDialog(load, codesDialog); });
-      var codesBtn = el('button', { class: 'btn btn-secondary btn-sm' }, [icon('key', 16), 'رموز الدخول']);
+      var codesBtn = el('button', { class: 'btn btn-secondary btn-sm' }, [icon('key', 16), 'رموز الاستبيان']);
       codesBtn.addEventListener('click', function () {
-        UI.modal({ title: 'إنشاء رموز الدخول', body: 'اختر: إنشاء رموز للموظفين الذين ليس لديهم رمز فقط، أو إعادة إنشاء رموز جميع الموظفين النشطين (تُلغى الرموز القديمة).', actions: [
+        UI.modal({ title: 'إنشاء رموز الاستبيان', body: 'رمز الاستبيان يُستخدم لدخول استبيان رضا الموظفين فقط. اختر: إنشاء رموز للموظفين الذين ليس لديهم رمز فقط، أو إعادة إنشاء رموز جميع الموظفين النشطين (تُلغى الرموز القديمة).', actions: [
           { label: 'لمن ليس لديهم رمز', class: 'btn-primary', value: 'missing' }, { label: 'إعادة إنشاء للجميع', class: 'btn-danger', value: 'all' }, { label: 'إلغاء', class: 'btn-ghost' }] }).then(function (v) {
           if (!v) return;
-          api('/employees/access-codes', { method: 'POST', body: { only_missing: v === 'missing' } }).then(function (r) { codesDialog(r.items, 'رموز الدخول (' + r.items.length + ')'); load(); }).catch(function (e) { UI.toast(e.message, 'error'); });
+          api('/employees/access-codes', { method: 'POST', body: { only_missing: v === 'missing' } }).then(function (r) { codesDialog(r.items, 'رموز الاستبيان (' + r.items.length + ')'); load(); }).catch(function (e) { UI.toast(e.message, 'error'); });
         });
       });
       var participated = emps.filter(function (e) { return e.participated; }).length;
       var active = emps.filter(function (e) { return e.is_active; }).length;
-      page.appendChild(pageHead('الموظفون والأقسام', active + ' موظف نشط · ' + participated + ' شاركوا في الاستبيان المحدد · ' + deps.length + ' قسم/فرع', [addBtn, importBtn, codesBtn]));
+      var noAccount = emps.filter(function (e) { return e.is_active && !e.has_account; });
+      var headBtns = [addBtn, importBtn, codesBtn];
+      if (can('manage_portal') && KIT.portalAccounts) {
+        var accBtn = el('button', { class: 'btn btn-secondary btn-sm' }, [icon('user', 16), 'حسابات البوابة']);
+        accBtn.addEventListener('click', function () { KIT.portalAccounts(null, load); });
+        headBtns.push(accBtn);
+      }
+      page.appendChild(pageHead('الأقسام ورموز الاستبيان', active + ' موظف نشط · ' + participated + ' شاركوا في الاستبيان المحدد · ' + deps.length + ' قسم/فرع', headBtns));
+      page.appendChild(el('div', { class: 'alert alert-info', style: 'margin-bottom:14px' }, [icon('info', 18), el('span', { text: 'لكل موظف وسيلتا دخول مختلفتان: «رمز الاستبيان» لدخول الاستبيان فقط، و«حساب البوابة» (الرقم الوظيفي + كلمة مرور) لدخول بوابة الموظف: الحضور والطلبات والإشعارات. ' + (noAccount.length ? noAccount.length + ' موظف نشط بلا حساب في البوابة.' : 'كل الموظفين النشطين لديهم حساب في البوابة.') })]));
       var search = el('input', { class: 'input', placeholder: 'بحث بالاسم أو الرقم الوظيفي…' });
       var depF = el('select', { class: 'select' }, [el('option', { value: '', text: 'كل الأقسام' })].concat(deps.map(function (d) { return el('option', { value: String(d.id), text: d.name }); })));
       var partF = el('select', { class: 'select' }, [['', 'الكل'], ['yes', 'شارك'], ['no', 'لم يشارك']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
@@ -1123,15 +1136,18 @@
             el('td', { text: e.job_title || '—' }), el('td', { text: e.department_name || '—' }),
             el('td', null, e.is_active ? badge({ a: ['نشط', 'badge-success'] }, 'a') : badge({ a: ['موقوف', 'badge'] }, 'a')),
             el('td', null, e.has_code ? el('span', { class: 'subtle', text: 'محدد' }) : el('span', { class: 'badge badge-warning', text: 'بلا رمز' })),
+            el('td', null, e.has_account ? el('span', { class: 'badge badge-success', text: 'لديه حساب' })
+              : (e.is_active && can('manage_portal') && KIT.portalAccounts) ? el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { KIT.portalAccounts([e.id], load); } }, [icon('plus', 14), 'إنشاء حساب'])
+                : el('span', { class: 'subtle', text: 'بلا حساب' })),
             el('td', null, e.participated ? badge({ a: ['شارك', 'badge-info'] }, 'a') : el('span', { class: 'subtle', text: '—' })),
             el('td', null, el('div', { style: 'display:flex;gap:2px' }, [
               el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'تعديل', onclick: function () { employeeDialog(e, deps, load, codesDialog); } }, icon('edit', 15)),
-              el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'رمز دخول جديد', onclick: function () { api('/employees/access-codes', { method: 'POST', body: { ids: [e.id] } }).then(function (r) { codesDialog(r.items, 'رمز دخول جديد'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); } }, icon('key', 15)),
+              el('button', { class: 'btn btn-ghost btn-icon btn-sm', title: 'رمز استبيان جديد', onclick: function () { api('/employees/access-codes', { method: 'POST', body: { ids: [e.id] } }).then(function (r) { codesDialog(r.items, 'رمز استبيان جديد'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); } }, icon('key', 15)),
               el('button', { class: 'btn btn-danger-ghost btn-icon btn-sm', title: 'حذف', onclick: function () { UI.confirm('حذف الموظف «' + e.full_name + '» نهائياً', 'سيُحذف الموظف وتُحذف معه إجاباته المرتبطة باسمه وكل الترشيحات التي حصل عليها، ولن تُحتسب في أي تحليل. لا يمكن التراجع. (للإيقاف المؤقت استخدم التعديل بدلاً من الحذف.)', 'حذف نهائي', true).then(function (ok) { if (ok) api('/employees/' + e.id, { method: 'DELETE' }).then(function (r) { var p = r.purged || {}; UI.toast('تم حذف الموظف' + ((p.responses || p.nominations) ? ' مع ' + (p.responses || 0) + ' إجابة و' + (p.nominations || 0) + ' ترشيح.' : '.'), 'success'); load(); }).catch(function (er) { UI.toast(er.message, 'error'); }); }); } }, icon('trash', 15)),
             ])),
           ]));
         });
-        card.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['الموظف', 'المسمى', 'القسم/الفرع', 'الحالة', 'رمز الدخول', 'المشاركة', ''].map(function (h) { return el('th', { text: h }); }))), tb])));
+        card.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['الموظف', 'المسمى', 'القسم/الفرع', 'الحالة', 'رمز الاستبيان', 'حساب البوابة', 'المشاركة', ''].map(function (h) { return el('th', { text: h }); }))), tb])));
       }
       search.addEventListener('input', UI.debounce(fill, 150));
       depF.addEventListener('change', fill); partF.addEventListener('change', fill);
@@ -1162,17 +1178,23 @@
     dep.value = e && e.department_id ? String(e.department_id) : '';
     var active = el('label', { class: 'switch' }, [el('input', { type: 'checkbox' }), el('span', { class: 'track' }), 'نشط']);
     active.querySelector('input').checked = e ? e.is_active : true;
+    var portal = el('label', { class: 'switch' }, [el('input', { type: 'checkbox' }), el('span', { class: 'track' }), 'إنشاء حساب بوابة الموظف الآن (كلمة مرور مؤقتة)']);
+    portal.querySelector('input').checked = true;
+    var withPortal = !e && can('manage_portal');
     UI.modal({ title: e ? 'تعديل بيانات الموظف' : 'إضافة موظف', body: el('div', { class: 'form-grid' }, [
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الرقم الوظيفي' }), num]), el('div', { class: 'field' }, [el('label', { class: 'label', text: 'الاسم الكامل' }), name]),
       el('div', { class: 'field' }, [el('label', { class: 'label', text: 'المسمى الوظيفي' }), title]), el('div', { class: 'field' }, [el('label', { class: 'label', text: 'القسم/الفرع' }), dep]),
       e ? el('div', { class: 'field full' }, active) : null,
+      withPortal ? el('div', { class: 'field full' }, portal) : null,
     ]), actions: [{ label: 'حفظ', class: 'btn-primary', onClick: function () {
       var body = { employee_number: num.value, full_name: name.value, job_title: title.value, department_id: dep.value ? Number(dep.value) : null };
+      if (withPortal) body.create_portal = portal.querySelector('input').checked;
       if (e) body.is_active = active.querySelector('input').checked;
       return api(e ? '/employees/' + e.id : '/employees', { method: e ? 'PATCH' : 'POST', body: body }).then(function (r) {
         UI.toast('تم الحفظ.', 'success');
         reload();
-        if (!e && r.access_code) setTimeout(function () { codesDialog([{ employee_number: body.employee_number, full_name: body.full_name, department: (deps.filter(function (d) { return d.id === body.department_id; })[0] || {}).name, access_code: r.access_code }], 'رمز دخول الموظف الجديد'); }, 50);
+        var showPortal = function () { if (r.portal && KIT.portalCredentials) KIT.portalCredentials(r.portal); };
+        if (!e && r.access_code) setTimeout(function () { codesDialog([{ employee_number: body.employee_number, full_name: body.full_name, department: (deps.filter(function (d) { return d.id === body.department_id; })[0] || {}).name, access_code: r.access_code }], 'رمز استبيان الموظف الجديد').then(showPortal); }, 50);
       }).catch(function (er) { UI.toast(er.message, 'error'); return false; });
     } }, { label: 'إلغاء', class: 'btn-ghost' }] });
   }
@@ -1196,13 +1218,13 @@
     var text = el('textarea', { class: 'textarea code-list', style: 'min-height:140px', placeholder: 'employee_number,full_name,job_title,department\nEMP2001,اسم الموظف,صراف,الفرع الرئيسي' });
     file.addEventListener('change', function () { var f = file.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { text.value = String(r.result); }; r.readAsText(f, 'utf-8'); });
     UI.modal({ title: 'استيراد الموظفين من CSV', wide: true, body: el('div', { style: 'display:flex;flex-direction:column;gap:12px' }, [
-      el('div', { class: 'alert alert-info' }, [icon('info', 18), el('span', { text: 'الأعمدة بالترتيب: الرقم الوظيفي، الاسم الكامل، المسمى الوظيفي، القسم أو الفرع. يُحدَّث الموظف إذا كان رقمه موجوداً، وتُنشأ الأقسام الجديدة تلقائياً، وتُولَّد رموز دخول للموظفين الجدد.' })]),
+      el('div', { class: 'alert alert-info' }, [icon('info', 18), el('span', { text: 'الأعمدة بالترتيب: الرقم الوظيفي، الاسم الكامل، المسمى الوظيفي، القسم أو الفرع. يُحدَّث الموظف إذا كان رقمه موجوداً، وتُنشأ الأقسام الجديدة تلقائياً، وتُولَّد رموز استبيان للموظفين الجدد. حسابات البوابة تُنشأ بعد الاستيراد من زر «حسابات البوابة».' })]),
       file, text,
     ]), actions: [{ label: 'استيراد', class: 'btn-primary', onClick: function () {
       return api('/employees/import', { method: 'POST', body: { csv: text.value } }).then(function (r) {
         UI.toast('أضيف ' + r.created + ' وحُدّث ' + r.updated + (r.errors.length ? ' · أخطاء: ' + r.errors.length : ''), r.errors.length ? 'error' : 'success');
         reload();
-        if (r.new_codes.length) setTimeout(function () { codesDialog(r.new_codes, 'رموز دخول الموظفين الجدد (' + r.new_codes.length + ')'); }, 50);
+        if (r.new_codes.length) setTimeout(function () { codesDialog(r.new_codes, 'رموز استبيان الموظفين الجدد (' + r.new_codes.length + ')'); }, 50);
       }).catch(function (er) { UI.toast(er.message, 'error'); return false; });
     } }, { label: 'إلغاء', class: 'btn-ghost' }] });
   }
@@ -1300,7 +1322,9 @@
     portal_account_create: 'إنشاء حساب بوابة موظف', portal_account_reset: 'إعادة تعيين كلمة مرور موظف', portal_account_disable: 'إيقاف حساب بوابة موظف', portal_account_enable: 'تفعيل حساب بوابة موظف',
     hr_notification_sent: 'إرسال إشعار للموظفين', hr_request_viewed: 'الاطلاع على طلب موظف', hr_request_status: 'تغيير حالة طلب موظف', hr_request_comment: 'الرد على طلب موظف',
     hr_shift_saved: 'حفظ وردية', hr_shift_deleted: 'إيقاف/حذف وردية', hr_attendance_settings: 'تعديل قواعد الحضور', hr_holiday_added: 'إضافة إجازة رسمية', hr_holiday_deleted: 'حذف إجازة رسمية',
-    hr_schedule_updated: 'تعديل جدول الدوام', hr_schedule_copied: 'نسخ جدول الدوام', hr_schedule_published: 'نشر جدول الدوام', hr_attendance_corrected: 'تصحيح حضور موظف', hr_kiosk_key_created: 'إنشاء رابط شاشة الحضور', hr_kiosk_key_revoked: 'إيقاف شاشة الحضور', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
+    hr_schedule_updated: 'تعديل جدول الدوام', hr_schedule_copied: 'نسخ جدول الدوام', hr_schedule_published: 'نشر جدول الدوام', hr_attendance_corrected: 'تصحيح حضور موظف', hr_kiosk_key_created: 'إنشاء رابط شاشة الحضور', portal_accounts_bulk: 'إنشاء حسابات بوابة الموظفين',
+    payroll_run_created: 'إنشاء مسيّر رواتب', payroll_run_viewed: 'عرض مسيّر رواتب', payroll_run_recalculated: 'إعادة احتساب مسيّر رواتب', payroll_line_adjusted: 'تعديل راتب موظف في المسيّر',
+    payroll_run_approved: 'اعتماد مسيّر رواتب', payroll_run_reopened: 'إعادة فتح مسيّر رواتب', payroll_run_deleted: 'حذف مسودة مسيّر رواتب', payroll_exported: 'تصدير مسيّر الرواتب للمحاسبة', hr_kiosk_key_revoked: 'إيقاف شاشة الحضور', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1742,6 +1766,7 @@
   };
   if (window.AdminHR) window.AdminHR(KIT);
   if (window.AdminAttendance) window.AdminAttendance(KIT);
+  if (window.AdminPayroll) window.AdminPayroll(KIT);
 
   // ───────────── boot ─────────────
   UI.api('/api/admin/me').then(function (r) {

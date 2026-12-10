@@ -466,3 +466,58 @@ CREATE TABLE IF NOT EXISTS hr_attendance (
   UNIQUE (employee_id, work_date)
 );
 CREATE INDEX IF NOT EXISTS idx_hr_attendance_date ON hr_attendance(work_date);
+
+-- ═════════════ الرواتب (المرحلة الرابعة) ═════════════
+-- مسيّر شهري: يُراجَع ويُعدَّل ثم يُعتمد ويُقفل، ثم يُصدَّر لنظام المحاسبة. النظام لا يصرف الرواتب.
+CREATE TABLE IF NOT EXISTS hr_payroll_runs (
+  id           INTEGER PRIMARY KEY,
+  period       TEXT NOT NULL UNIQUE,
+  status       TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved')),
+  from_date    TEXT NOT NULL,
+  to_date      TEXT NOT NULL,
+  notes        TEXT,
+  created_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  approved_by  INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  approved_at  TEXT,
+  exported_at  TEXT,
+  calculated_at TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS hr_payroll_lines (
+  id                  INTEGER PRIMARY KEY,
+  run_id              INTEGER NOT NULL REFERENCES hr_payroll_runs(id) ON DELETE CASCADE,
+  employee_id         INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  contract_id         INTEGER REFERENCES hr_contracts(id) ON DELETE SET NULL,
+  employee_number     TEXT NOT NULL,
+  full_name           TEXT NOT NULL,
+  department_name     TEXT,
+  job_title           TEXT,
+  currency            TEXT NOT NULL,
+  monthly_basic       REAL NOT NULL DEFAULT 0,
+  monthly_allowances  REAL NOT NULL DEFAULT 0,
+  allowances          TEXT NOT NULL DEFAULT '[]',
+  paid_days           INTEGER NOT NULL DEFAULT 0,
+  period_days         INTEGER NOT NULL DEFAULT 30,
+  basic               REAL NOT NULL DEFAULT 0,
+  allowances_total    REAL NOT NULL DEFAULT 0,
+  gross               REAL NOT NULL DEFAULT 0,
+  attendance          TEXT NOT NULL DEFAULT '{}',
+  late_deduction      REAL NOT NULL DEFAULT 0,
+  absence_deduction   REAL NOT NULL DEFAULT 0,
+  attendance_override REAL,
+  advance_suggested   REAL NOT NULL DEFAULT 0,
+  advance_override    REAL,
+  advances            TEXT NOT NULL DEFAULT '[]',
+  bonus               REAL NOT NULL DEFAULT 0,
+  other_deduction     REAL NOT NULL DEFAULT 0,
+  attendance_deduction REAL NOT NULL DEFAULT 0,
+  advance_deduction   REAL NOT NULL DEFAULT 0,
+  net                 REAL NOT NULL DEFAULT 0,
+  note                TEXT,
+  updated_by          INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (run_id, employee_id)
+);
+CREATE INDEX IF NOT EXISTS idx_hr_payroll_lines_employee ON hr_payroll_lines(employee_id);
