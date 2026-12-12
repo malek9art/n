@@ -14,6 +14,7 @@ const { vapidKeys } = require('../lib/notify');
 const { sendDocument } = require('./hr');
 const { registerPortalRequestRoutes } = require('./hr-requests');
 const { registerPortalAttendanceRoutes } = require('./hr-attendance');
+const { registerPortalCustodyRoutes } = require('./assets');
 
 const COOKIE = 'hs_portal';
 const SESSION_DAYS = 30;
@@ -169,6 +170,7 @@ function createPortalRouter({ db, config }) {
 
   registerPortalRequestRoutes(router, { db, config, ready, wrap, fail });
   registerPortalAttendanceRoutes(router, { db, config, ready, wrap, fail });
+  registerPortalCustodyRoutes(router, { db, ready, wrap, fail });
 
   // ───────────── push ─────────────
   router.get('/push/key', wrap(async (req, res) => {

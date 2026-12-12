@@ -209,7 +209,7 @@ async function fillAccountForm(p, tag) {
         await p.keyboard.press('Escape');
 
         log('desktop: مساحتا العمل منفصلتان');
-        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 3, 'الاستبيانات + العملاء + الموارد البشرية');
+        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 4, 'الاستبيانات + العملاء + الموارد البشرية + العهد والأصول');
         assert.equal(await p.isVisible('.survey-select'), true);
         await p.click('.ws-tab[data-ws="customers"]');
         await p.waitForURL(/#\/customers/);
@@ -404,6 +404,20 @@ async function fillAccountForm(p, tag) {
       await p.waitForFunction(() => location.hash === '#/documents' && document.querySelector('.emp-hello h1') && !document.querySelector('.loading-screen'));
       assert.ok(await p.isVisible('.emp-tab.active[href="#/profile"]'), 'المستندات ضمن تبويب حسابي');
 
+      log('portal: عهدتي والإقرار بالاستلام');
+      await p.goto(srv.base + '/employee#/profile');
+      await p.waitForSelector('a[href="#/custody"]');
+      await p.click('a[href="#/custody"]');
+      await p.waitForSelector('.emp-hello >> text=عهدتي');
+      assert.ok(await p.isVisible('.emp-tab.active[href="#/profile"]'), 'عهدتي ضمن تبويب حسابي');
+      await p.waitForSelector('.emp-row >> text=بانتظار إقرارك');
+      await shot(p, 'portal-custody');
+      const pending = await p.$$('.emp-row >> text=أقرّ بالاستلام');
+      await p.click('.emp-row .btn-primary');
+      await p.waitForSelector('.modal');
+      await p.click('.modal-foot .btn-primary');
+      await p.waitForFunction((n) => document.querySelectorAll('.emp-row .btn-primary').length === n - 1, pending.length);
+
       log('portal: تسجيل الحضور بالرمز من شاشة الفرع');
       await srv.db.prepare("DELETE FROM hr_attendance WHERE employee_id = (SELECT id FROM employees WHERE employee_number = 'EMP1001')").run();
       const kiosk = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -587,6 +601,71 @@ async function fillAccountForm(p, tag) {
       await o.waitForSelector('#page tbody tr >> text=معتمد');
       await shot(o, 'hr-payroll-list');
       await oc.close();
+    }
+
+    // ───────── العهد والأصول الثابتة (أمين العهد) ─────────
+    {
+      log('custodian: لوحة العهد والأصول');
+      const cc = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const c = await cc.newPage();
+      watch(c, 'assets');
+      await c.goto(srv.base + '/');
+      await c.waitForSelector('#username');
+      await c.fill('#username', 'custodian');
+      await c.fill('#password', 'Demo-Pass-2026');
+      await c.click('button[type=submit]');
+      await c.waitForSelector('#page .kpis');
+      assert.equal(await c.$('.ws-tab'), null, 'نطاق العهد فقط: لا تبديل لمساحات أخرى');
+      assert.equal(await c.isVisible('.nav-item[data-route="hr-employees"]'), false);
+      assert.ok(await c.isVisible('#page >> text=تنبيهات تحتاج متابعة'));
+      await shot(c, 'assets-home');
+
+      log('custodian: سجل الأصول وإضافة أصل');
+      await c.click('.nav-item[data-route="assets"]');
+      await c.waitForSelector('#page tbody tr');
+      await c.click('.page-actions >> text=أصل جديد');
+      await c.waitForSelector('.modal .form-grid');
+      await c.fill('.modal .form-grid input >> nth=0', 'طابعة ملصقات باركود');
+      await c.selectOption('.modal .form-grid select >> nth=0', 'printer');
+      await c.fill('.modal input[type=date] >> nth=0', '2026-01-15');
+      await c.fill('.modal .form-grid input >> nth=7', '120000');
+      await c.click('.modal-foot .btn-primary');
+      await c.waitForSelector('#page tbody tr >> text=طابعة ملصقات باركود');
+      await shot(c, 'assets-register');
+      await c.click('#page tbody tr >> text=طابعة ملصقات باركود');
+      await c.waitForSelector('.drawer >> text=القيمة والإهلاك');
+      await shot(c, 'assets-drawer');
+
+      log('custodian: تسليم الأصل كعهدة');
+      await c.click('.drawer >> text=تسليم كعهدة');
+      await c.waitForSelector('.modal .form-grid');
+      await c.selectOption('.modal .form-grid select >> nth=1', { index: 1 });
+      await c.click('.modal-foot .btn-primary');
+      await c.waitForSelector('.modal >> text=طباعة إيصال التسليم؟');
+      await c.click('.modal-foot .btn-ghost');
+      await c.waitForSelector('.drawer >> text=العهدة الحالية');
+      await c.keyboard.press('Escape');
+      await c.waitForSelector('.drawer', { state: 'detached' });
+
+      log('custodian: العهد لدى الموظفين والإيصال');
+      await c.click('.nav-item[data-route="custody"]');
+      await c.waitForSelector('#page tbody tr >> text=طابعة ملصقات باركود');
+      await shot(c, 'custody-list');
+      await c.click('#page tbody tr >> text=طابعة ملصقات باركود');
+      await c.waitForSelector('.drawer >> text=استلام العهدة');
+      const [rp] = await Promise.all([cc.waitForEvent('page'), c.click('.drawer >> text=إيصال التسليم')]);
+      watch(rp, 'receipt');
+      await rp.waitForSelector('.pg .ct-sign');
+      assert.ok(await rp.isVisible('#printBtn'));
+      await shot(rp, 'custody-receipt');
+      await rp.close();
+
+      log('custodian: استلام العهدة');
+      await c.click('.drawer >> text=استلام العهدة');
+      await c.waitForSelector('.modal .form-grid');
+      await c.click('.modal-foot .btn-primary');
+      await c.waitForSelector('.drawer .badge >> text=مُسترجعة');
+      await cc.close();
     }
 
 

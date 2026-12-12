@@ -55,7 +55,7 @@
     { id: 'notifications', label: 'الإشعارات', icon: 'bell' },
     { id: 'profile', label: 'حسابي', icon: 'user' },
   ];
-  var TAB_OF = { documents: 'profile', password: 'profile', scan: 'attendance' };
+  var TAB_OF = { documents: 'profile', custody: 'profile', password: 'profile', scan: 'attendance' };
   function current() { return (location.hash.replace(/^#\/?/, '') || '').split('?')[0]; }
   function section0() { return current().split('/')[0]; }
   function renderChrome() {
@@ -169,7 +169,7 @@
   function notifItem(n, onOpen) {
     var unread = !n.read_at;
     return el('button', { type: 'button', class: 'emp-notif' + (unread ? ' unread' : ''), onclick: function () { onOpen(n); } }, [
-      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : n.kind === 'schedule' ? 'calendar' : 'bell', 18)),
+      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : n.kind === 'schedule' ? 'calendar' : n.kind === 'custody' ? 'key' : 'bell', 18)),
       el('span', { class: 'emp-notif-body' }, [
         el('strong', { text: n.title }),
         n.body ? el('span', { class: 'emp-notif-text', text: n.body }) : null,
@@ -795,6 +795,50 @@
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageDocuments)); });
   }
 
+  // ───────── custody ─────────
+  function pageCustody() {
+    loading();
+    api('/custody').then(function (r) {
+      var active = r.items.filter(function (c) { return c.status === 'active'; });
+      var past = r.items.filter(function (c) { return c.status !== 'active'; });
+      function row(c) {
+        var detail = [c.kind_label];
+        if (c.kind === 'cash') detail.push(new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(c.amount) + ' ' + (c.currency_label || ''));
+        if (c.kind === 'item' && c.quantity > 1) detail.push('الكمية ' + c.quantity);
+        if (c.asset_serial) detail.push(c.asset_serial);
+        detail.push((c.status === 'active' ? 'استلمتها ' : 'من ') + fmtDate(c.issued_date) + (c.returned_date ? ' إلى ' + fmtDate(c.returned_date) : ''));
+        if (c.status === 'active' && c.expected_return_date) detail.push('تُعاد في ' + fmtDate(c.expected_return_date));
+        var action = null;
+        if (c.status === 'active' && !c.acknowledged_at) {
+          action = el('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: function (ev) {
+            var b = ev.currentTarget;
+            UI.confirm('إقرار باستلام العهدة', 'أقرّ بأنني استلمت «' + c.description + '» وأتعهد بالمحافظة عليها وإعادتها عند الطلب.', 'أقرّ بالاستلام').then(function (ok) {
+              if (!ok) return;
+              UI.setBusy(b, true);
+              api('/custody/' + c.id + '/acknowledge', { method: 'POST', body: {} }).then(function () { UI.toast('شكراً، سُجّل إقرارك.', 'success'); pageCustody(); })
+                .catch(function (e) { UI.setBusy(b, false); UI.toast(e.message, 'error'); });
+            });
+          } }, [icon('check', 15), el('span', { text: 'أقرّ بالاستلام' })]);
+        }
+        return el('div', { class: 'emp-row' }, [
+          el('span', null, [
+            el('strong', { text: c.description }),
+            el('span', { class: 'subtle', text: detail.join(' · ') }),
+            c.status !== 'active' ? el('span', { class: 'badge ' + (c.status === 'lost' ? 'badge-danger' : 'badge-success'), text: c.status_label })
+              : c.acknowledged_at ? el('span', { class: 'badge badge-success', text: 'أقررتَ بالاستلام' }) : el('span', { class: 'badge badge-warning', text: 'بانتظار إقرارك' }),
+          ]),
+          action ? el('span', { class: 'emp-row-actions' }, action) : null,
+        ]);
+      }
+      var list = el('div', { class: 'emp-list' }, active.length ? active.map(row) : emptyNote('لا توجد عهدة مسجلة باسمك حالياً.'));
+      render(el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello' }, [el('a', { href: '#/profile', class: 'emp-back' }, [icon('chevronLeft', 14), 'حسابي']), el('h1', { text: 'عهدتي' }), el('p', { class: 'muted', text: 'ما سلّمته لك الشركة من أجهزة ومبالغ ومفاتيح. راجع كل عهدة وأقرّ باستلامها، وأبلغ الإدارة فوراً عن أي خطأ أو فقد أو تلف.' })]),
+        section('العهد الحالية', 'key', list),
+        past.length ? section('عهد سابقة', 'list', el('div', { class: 'emp-list' }, past.map(row))) : null,
+      ]));
+    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, pageCustody)); });
+  }
+
   // ───────── profile ─────────
   var PROFILE_ORDER = ['national_id', 'id_type', 'id_expiry', 'birth_date', 'gender', 'nationality', 'marital_status', 'phone', 'whatsapp', 'email', 'address', 'qualification', 'hire_date', 'emergency_name', 'emergency_phone', 'emergency_relation', 'bank_name', 'bank_account'];
   var VALUE_LABEL = { male: 'ذكر', female: 'أنثى', single: 'أعزب', married: 'متزوج', divorced: 'مطلق', widowed: 'أرمل', national_id: 'بطاقة شخصية', passport: 'جواز سفر', residence: 'إقامة' };
@@ -815,6 +859,7 @@
           return el('div', null, [el('dt', { text: x[0] }), el('dd', { class: x[2] ? 'num' : null, dir: x[2] === 'ltr' ? 'ltr' : null, text: x[1] })]);
         }))),
         el('a', { href: '#/documents', class: 'card emp-quick-item emp-doc-link' }, [icon('file', 20), el('strong', { text: 'مستنداتي' }), el('span', { class: 'subtle', text: 'المستندات التي أتاحتها لك الموارد البشرية' })]),
+        el('a', { href: '#/custody', class: 'card emp-quick-item emp-doc-link' }, [icon('key', 20), el('strong', { text: 'عهدتي' }), el('span', { class: 'subtle', text: 'الأجهزة والمبالغ والمفاتيح المسلّمة لك' })]),
         section('الأمان', 'lock', el('div', { class: 'emp-actions' }, [
           el('a', { href: '#/password', class: 'btn btn-secondary' }, [icon('key', 16), el('span', { text: 'تغيير كلمة المرور' })]),
           el('button', { type: 'button', class: 'btn btn-ghost', onclick: logout }, [icon('logout', 16), el('span', { text: 'تسجيل الخروج' })]),
@@ -824,7 +869,7 @@
   }
 
   // ───────── router ─────────
-  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, profile: pageProfile, password: function () { renderChangePassword(false); } };
+  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, custody: pageCustody, profile: pageProfile, password: function () { renderChangePassword(false); } };
   function route() {
     if (!state.me) return;
     if (state.me.must_change) return renderChangePassword(true);
