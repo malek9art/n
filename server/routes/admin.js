@@ -25,12 +25,13 @@ const { issuePortalPassword } = require('../lib/portal-accounts');
 const { registerAdminRequestRoutes } = require('./hr-requests');
 const { registerAdminAttendanceRoutes } = require('./hr-attendance');
 const { registerAdminPayrollRoutes } = require('./hr-payroll');
+const { registerAdminAssetRoutes } = require('./assets');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
 // الصلاحيات حسب الدور، ثم تُقيَّد بنطاق المستخدم: الاستبيانات و/أو سجلات العملاء.
-const SCOPES = ['surveys', 'customers', 'hr', 'payroll'];
-const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب' };
+const SCOPES = ['surveys', 'customers', 'hr', 'payroll', 'assets'];
+const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب', assets: 'العهد والأصول' };
 const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'insights', 'insights_external'];
 // سجل الموظفين والأقسام ورموز الاستبيان: صفحة في مساحة الموارد البشرية، ومتاحة لنطاق الاستبيانات أو الموارد البشرية
 const STAFF_PERMS = ['manage_employees'];
@@ -38,12 +39,14 @@ const CUSTOMER_PERMS = ['view_customers', 'manage_customers', 'export_customers'
 const HR_PERMS = ['view_hr', 'manage_hr', 'manage_portal'];
 // الرواتب حساسة: نطاق مستقل يكشف الراتب في العقود ويسمح بتعديله (ويتطلب نطاق الموارد البشرية)
 const PAYROLL_PERMS = ['view_salaries', 'manage_salaries'];
-const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
+// العهد والأصول الثابتة: نطاق مستقل
+const ASSET_PERMS = ['view_assets', 'manage_assets'];
+const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, ...ASSET_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
   manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers',
-    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries'],
-  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr'],
+    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries', 'view_assets', 'manage_assets'],
+  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr', 'view_assets'],
 };
 const DEFAULT_SCOPES = 'surveys,customers';
 function parseScopes(v, role) {
@@ -61,6 +64,7 @@ function permsOf(role, scopes) {
     : CUSTOMER_PERMS.includes(p) ? sc.includes('customers')
       : HR_PERMS.includes(p) ? sc.includes('hr')
         : PAYROLL_PERMS.includes(p) ? sc.includes('payroll') && sc.includes('hr')
+          : ASSET_PERMS.includes(p) ? sc.includes('assets')
           : sc.includes('surveys') && sc.includes('customers'))); // general permissions (logs) for users with surveys + customers
 }
 /** can({role, scopes}, perm) */
@@ -657,7 +661,9 @@ function createAdminRouter({ db, config }) {
     const e = (await db.prepare('SELECT * FROM employees WHERE id = ?').get(Number(req.params.eid)));
     if (!e) throw new HttpError(404, 'الموظف غير موجود');
     const hrData = (await db.prepare('SELECT (SELECT COUNT(*) FROM hr_contracts WHERE employee_id = ?) + (SELECT COUNT(*) FROM hr_documents WHERE employee_id = ?) c').get(e.id, e.id)).c;
-    if (hrData) throw bad('لهذا الموظف ملف في الموارد البشرية (عقود أو مستندات)، لذلك لا يمكن حذفه نهائياً. أوقفه من التعديل بدلاً من ذلك.');
+    if (Number(hrData)) throw bad('لهذا الموظف ملف في الموارد البشرية (عقود أو مستندات)، لذلك لا يمكن حذفه نهائياً. أوقفه من التعديل بدلاً من ذلك.');
+    const custody = (await db.prepare('SELECT COUNT(*) c FROM asset_custody WHERE employee_id = ?').get(e.id)).c;
+    if (Number(custody)) throw bad('لهذا الموظف سجل عهد، لذلك لا يمكن حذفه نهائياً. أوقفه من التعديل بدلاً من ذلك.');
     // حذف نهائي: لا يُعتمد أي تحليل لموظف محذوف (إجاباته المرتبطة به وترشيحاته تُحذف معه)
     const r = (await tx(db, async (db) => purgeEmployee(db, e.id)));
     (await audit(db, req, 'employee_deleted', { entityType: 'employee', entityId: e.id, details: { employee_number: e.employee_number, ...r } }));
@@ -964,6 +970,7 @@ function createAdminRouter({ db, config }) {
   registerAdminRequestRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
   registerAdminAttendanceRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int });
   registerAdminPayrollRoutes(router, { db, need, wrap, HttpError, bad, str, int });
+  registerAdminAssetRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
 
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {

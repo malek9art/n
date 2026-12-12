@@ -63,7 +63,7 @@ for (let i = 0; i < 46; i++) {
 const DEMO_PASSWORD = 'Demo-Pass-2026';
 for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريبي)', 'owner', 'surveys,customers'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager', 'surveys,customers,hr,payroll'],
   ['analyst', 'محلل البيانات (تجريبي)', 'analyst', 'surveys'], ['clerk', 'موظف خدمة العملاء (تجريبي)', 'manager', 'customers'],
-  ['hrofficer', 'موظف شؤون الموظفين (تجريبي)', 'manager', 'hr']]) {
+  ['hrofficer', 'موظف شؤون الموظفين (تجريبي)', 'manager', 'hr'], ['custodian', 'أمين العهد (تجريبي)', 'manager', 'assets']]) {
   (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role, scopes));
 }
 
@@ -162,6 +162,49 @@ const DEMO_KIOSK_KEY = 'demo-kiosk-screen-key-2026';
   }
 }
 
+
+// ───── العهد والأصول الثابتة: أصول متنوعة، عهد لدى موظفين (إحداها مُقرّ بها)، عهدة نقدية، وأصل في الصيانة ─────
+{
+  const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const owner = (await db.prepare("SELECT id FROM admin_users WHERE username = 'owner'").get()).id;
+  const branch = deptIds[0].id;
+  const list = [
+    ['AS-0001', 'حاسوب مكتبي — شباك الصرافة 1', 'computer', 'Dell', 'OptiPlex 7010', 'DL7010-55821', -500, 420000, 36, 'assigned'],
+    ['AS-0002', 'جهاز عدّ نقود وكشف تزوير', 'cash_equipment', 'Glory', 'GFS-220', 'GL220-9931', -300, 650000, 60, 'assigned'],
+    ['AS-0003', 'خزينة حديدية مقاومة للحريق', 'safe', 'Chubb', 'Ultra 6', 'CB-U6-118', -900, 1200000, 120, 'available'],
+    ['AS-0004', 'طابعة إيصالات حرارية', 'printer', 'Epson', 'TM-T20III', 'EPT20-7712', -200, 95000, 36, 'maintenance'],
+    ['AS-0005', 'جوال الفرع لخدمة العملاء', 'phone', 'Samsung', 'Galaxy A35', 'SMA35-3301', -60, 140000, 24, 'assigned'],
+    ['AS-0006', 'كاميرا مراقبة — صالة العملاء', 'cctv', 'Hikvision', 'DS-2CD1043', 'HK1043-0042', -700, 60000, 48, 'available'],
+    ['AS-0007', 'حاسوب محمول — المحاسبة', 'computer', 'Lenovo', 'ThinkPad E14', 'LNE14-2218', -1200, 380000, 36, 'available'],
+  ];
+  const ids = {};
+  for (const [code, name, cat, brand, model, serial, ago, cost, life, status] of list) {
+    const r = await db.prepare(`INSERT INTO assets (code, name, category, brand, model, serial_number, department_id, purchase_date, purchase_cost, currency, useful_life_months,
+      warranty_until, supplier, status, condition, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'YER', ?, ?, 'مؤسسة التقنية الحديثة', ?, 'good', ?)`)
+      .run(code, name, cat, brand, model, serial, branch, day(ago), cost, life, code === 'AS-0002' ? day(20) : day(ago + 365), status === 'assigned' ? 'available' : status, owner);
+    ids[code] = Number(r.lastInsertRowid);
+    await db.prepare("INSERT INTO asset_events (asset_id, kind, admin_id) VALUES (?, 'created', ?)").run(ids[code], owner);
+  }
+  await db.prepare("INSERT INTO asset_events (asset_id, kind, note, admin_id) VALUES (?, 'maintenance', 'رأس الطباعة لا يعمل', ?)").run(ids['AS-0004'], owner);
+  const y = new Date().getUTCFullYear();
+  let n = 0;
+  const custody = async (emp, kind, assetCode, desc, amount, issuedAgo, ack) => {
+    n += 1;
+    const aid = assetCode ? ids[assetCode] : null;
+    const r = await db.prepare(`INSERT INTO asset_custody (reference, employee_id, kind, asset_id, description, amount, currency, issued_date, condition_out, issued_by, acknowledged_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'good', ?, ?)`).run(`CU-${y}-${String(n).padStart(4, '0')}`, emp.id, kind, aid, desc, amount, amount ? 'YER' : null, day(issuedAgo), owner, ack ? new Date().toISOString() : null);
+    if (aid) {
+      await db.prepare("UPDATE assets SET status = 'assigned' WHERE id = ?").run(aid);
+      await db.prepare("INSERT INTO asset_events (asset_id, kind, employee_id, custody_id, admin_id) VALUES (?, 'assigned', ?, ?, ?)").run(aid, emp.id, Number(r.lastInsertRowid), owner);
+    }
+  };
+  await custody(employees[0], 'asset', 'AS-0001', 'حاسوب مكتبي — شباك الصرافة 1 (AS-0001)', null, -120, true);
+  await custody(employees[0], 'cash', null, 'عهدة نقدية لمصروفات الفرع النثرية', 50000, -10, false);
+  await custody(employees[1], 'asset', 'AS-0002', 'جهاز عدّ نقود وكشف تزوير (AS-0002)', null, -90, true);
+  await custody(employees[2], 'asset', 'AS-0005', 'جوال الفرع لخدمة العملاء (AS-0005)', null, -30, false);
+  await custody(employees[2], 'item', null, 'مفتاح الخزينة الاحتياطي', null, -30, true);
+}
+
 const surveyId = (await createSurveyFromTemplate(db, { status: 'open', title: 'استبيان رضا الموظفين وتطوير بيئة العمل — 2026' }));
 const survey = (await db.prepare('SELECT * FROM surveys WHERE id = ?').get(surveyId));
 const sections = (await loadStructure(db, surveyId));
@@ -248,7 +291,7 @@ const remaining = [];
 for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id))) remaining.push(e);
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
-console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)`);
+console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)  /  custodian (العهد والأصول)`);
   console.log(`  بوابة الموظف (/employee): EMP1001 / ${DEMO_PASSWORD}   —   EMP1002 / TEMP2026 (كلمة مرور مؤقتة)`);
 console.log(`  شاشة الحضور: /attendance-screen#k=${DEMO_KIOSK_KEY}`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');

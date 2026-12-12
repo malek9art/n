@@ -138,6 +138,7 @@
     { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
     { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
     { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
+    { id: 'assets', label: 'العهد والأصول', sub: 'الأصول الثابتة وعهد الموظفين', icon: 'store', home: 'assets-home', perm: 'view_assets' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -171,6 +172,10 @@
     { id: 'hr-payroll', label: 'مسيّر الرواتب', icon: 'wallet', perm: 'view_salaries', ws: 'hr' },
     { group: 'الإعدادات', ws: 'hr' },
     { id: 'hr-settings', label: 'قالب العقد والإعدادات', icon: 'settings', perm: 'view_hr', ws: 'hr' },
+    { group: 'العهد والأصول', ws: 'assets' },
+    { id: 'assets-home', label: 'لوحة العهد والأصول', icon: 'home', perm: 'view_assets', ws: 'assets' },
+    { id: 'assets', label: 'سجل الأصول الثابتة', icon: 'database', perm: 'view_assets', ws: 'assets' },
+    { id: 'custody', label: 'العهد لدى الموظفين', icon: 'key', perm: 'view_assets', ws: 'assets' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
@@ -1264,7 +1269,7 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
-    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)']];
+    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة']];
     var boxes = {};
     var scope = el('div', { class: 'scope-boxes' }, SCOPE_OPTS.map(function (o) {
       var cb = el('input', { type: 'checkbox', value: o[0] });
@@ -1325,6 +1330,9 @@
     hr_schedule_updated: 'تعديل جدول الدوام', hr_schedule_copied: 'نسخ جدول الدوام', hr_schedule_published: 'نشر جدول الدوام', hr_attendance_corrected: 'تصحيح حضور موظف', hr_kiosk_key_created: 'إنشاء رابط شاشة الحضور', portal_accounts_bulk: 'إنشاء حسابات بوابة الموظفين',
     payroll_run_created: 'إنشاء مسيّر رواتب', payroll_run_viewed: 'عرض مسيّر رواتب', payroll_run_recalculated: 'إعادة احتساب مسيّر رواتب', payroll_line_adjusted: 'تعديل راتب موظف في المسيّر',
     payroll_run_approved: 'اعتماد مسيّر رواتب', payroll_run_reopened: 'إعادة فتح مسيّر رواتب', payroll_run_deleted: 'حذف مسودة مسيّر رواتب', payroll_exported: 'تصدير مسيّر الرواتب للمحاسبة', hr_kiosk_key_revoked: 'إيقاف شاشة الحضور', hr_settings_updated: 'تعديل إعدادات الموارد البشرية',
+    asset_created: 'إضافة أصل ثابت', asset_updated: 'تعديل أصل ثابت', asset_deleted: 'حذف أصل ثابت', assets_exported: 'تصدير سجل الأصول',
+    asset_maintenance: 'إرسال أصل للصيانة', asset_repaired: 'عودة أصل من الصيانة', asset_lost: 'تسجيل أصل كمفقود', asset_disposed: 'استبعاد أصل', asset_restored: 'إعادة أصل للخدمة',
+    custody_issued: 'تسليم عهدة لموظف', custody_returned: 'استلام عهدة من موظف', custody_lost: 'تسجيل عهدة كمفقودة',
   };
   PAGES.logs = function (page, params) {
     var p = Number(params.page) || 1;
@@ -1767,6 +1775,7 @@
   if (window.AdminHR) window.AdminHR(KIT);
   if (window.AdminAttendance) window.AdminAttendance(KIT);
   if (window.AdminPayroll) window.AdminPayroll(KIT);
+  if (window.AdminAssets) window.AdminAssets(KIT);
 
   // ───────────── boot ─────────────
   UI.api('/api/admin/me').then(function (r) {
