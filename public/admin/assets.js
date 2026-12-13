@@ -25,8 +25,22 @@
     function field(label, inp, hint, full) { return el('div', { class: 'field' + (full ? ' full' : '') }, [el('label', { class: 'label', text: label }), inp, hint ? el('span', { class: 'hint', text: hint }) : null]); }
     function stBadge(cls, text) { return el('span', { class: 'badge badge-dot ' + (cls || ''), text: text }); }
     function receipt(id) { window.open('/custody-receipt.html?id=' + id, '_blank', 'noopener'); }
-    function table(heads, rows) {
-      return el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, heads.map(function (h) { return el('th', { text: h }); }))), el('tbody', null, rows)]));
+    function table(heads, rows, opts) {
+      opts = opts || {};
+      var body = (rows && rows.nodeType === 1 && rows.tagName === 'TBODY') ? rows : el('tbody', null, rows);
+      if (opts.stack && body.tagName === 'TBODY') {
+        Array.prototype.forEach.call(body.children, function (tr) {
+          var tds = tr.children;
+          for (var i = 0; i < tds.length && i < heads.length; i++) {
+            if (!tds[i].getAttribute('data-label')) tds[i].setAttribute('data-label', heads[i]);
+            if (opts.main === i) tds[i].classList.add('cell-main');
+            if (opts.status === i) tds[i].classList.add('cell-status');
+            if (opts.ref === i) tds[i].classList.add('cell-ref');
+          }
+          if (tds.length === 1 && tds[0].hasAttribute('colspan')) tds[i - 1].classList.add('cell-main');
+        });
+      }
+      return el('div', { class: 'table-wrap' }, el('table', { class: 'table' + (opts.stack ? ' table-stack' : '') }, [el('thead', null, el('tr', null, heads.map(function (h) { return el('th', { text: h }); }))), body]));
     }
     function custodyValue(c) {
       if (c.kind === 'cash') return money(c.amount) + ' ' + (c.currency_label || c.currency || '');
@@ -277,7 +291,7 @@
           table(['التاريخ', 'الحدث', 'التفاصيل', 'بواسطة'], d.events.map(function (e) {
             return el('tr', null, [el('td', { text: fmtDate(e.created_at, true) }), el('td', { text: e.kind_label }),
               el('td', { text: [e.employee_name, e.note].filter(Boolean).join(' — ') || '—' }), el('td', { text: e.admin_name || (e.kind === 'acknowledged' ? 'الموظف' : '—') })]);
-          }))]));
+          }), { stack: true, main: 1 })]));
         drawer.appendChild(body);
       }
       load();
@@ -320,7 +334,7 @@
             el('td', null, stBadge(C_ST[c.status], c.status_label)),
             el('td', null, el('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'طباعة إيصال', title: 'طباعة إيصال', onclick: function (ev) { ev.stopPropagation(); receipt(c.id); } }, icon('printer', 16))),
           ]);
-        }))));
+        }), { stack: true, main: 1, status: 6, ref: 0 })));
       }
       load();
     };
