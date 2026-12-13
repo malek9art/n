@@ -164,7 +164,7 @@
     render(hero);
   }
   function purpose(ic, title, text) {
-    return el('div', { class: 'purpose-item' }, [el('span', { class: 'icon-badge' }, icon(ic, 19)), el('h3', { text: title }), el('p', { text: text })]);
+    return el('div', { class: 'purpose-item' }, [el('span', { class: 'icon-badge' }, icon(ic, 19)), el('h2', { text: title }), el('p', { text: text })]);
   }
 
   /** يستأنف الجلسة القائمة (مثلاً بعد إعادة تحميل الصفحة) أو يعرض شاشة التحقق. */

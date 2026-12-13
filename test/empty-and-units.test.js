@@ -109,3 +109,15 @@ test('وحدات: التوصيات لا تُنتج بلا بيانات', async (
   assert.ok(ins.executive_summary.some((s) => /غير كاف/.test(s)));
   db.close();
 });
+
+test('حدود الشهر للإحصاءات بتوقيت عدن لا بتوقيت الخادم', () => {
+  const { monthWindows } = require('../server/lib/customers');
+  // 22:00 UTC في 31 ديسمبر = 01:00 فجر 1 يناير في عدن → الشهر الحالي يناير
+  const a = monthWindows('Asia/Aden', new Date('2026-12-31T22:00:00Z'));
+  assert.equal(a.thisStart, '2026-12-31T21:00:00.000Z');
+  assert.equal(a.prevStart, '2026-11-30T21:00:00.000Z');
+  assert.equal(a.prevEnd, '2026-11-30T22:00:00.000Z');
+  // نهاية مارس: «نفس الفترة من الشهر الماضي» لا تتجاوز نهاية فبراير
+  const b = monthWindows('Asia/Aden', new Date('2026-03-31T10:00:00Z'));
+  assert.equal(b.prevEnd, b.thisStart);
+});

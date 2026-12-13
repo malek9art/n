@@ -14,6 +14,7 @@ const { saveSubmission } = require('../server/lib/submission');
 
 const args = process.argv.slice(2);
 const dbFile = (args.find((a) => a.startsWith('--db=')) || '').slice(5) || path.join(__dirname, '..', 'data', 'demo.db');
+const withCustomers = args.includes('--customers');
 const responsesTarget = Number((args.find((a) => a.startsWith('--responses=')) || '').slice(12)) || 34;
 const resolvedDb = /^postgres(ql)?:\/\//.test(dbFile) ? dbFile : path.resolve(dbFile);
 if (/survey\.db$/.test(resolvedDb)) { console.error('رفض: لا تُكتب البيانات التجريبية فوق قاعدة البيانات الحقيقية.'); process.exit(1); }
@@ -282,6 +283,66 @@ for (const [idx, emp] of respondents.entries()) {
   }
 }
 
+// سجلات عملاء تجريبية (اختيارية: --customers) — تمر عبر نفس التحقق الذي يمر به النموذج الحقيقي
+if (withCustomers) {
+  const zlib = require('node:zlib');
+  const { createApplication, updateStatus } = require('../server/lib/customers');
+  const crc32 = (buf) => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return (~c) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, 'latin1'), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+  // صورة PNG بسيطة (بطاقة ملونة) تمثل صورة الوثيقة — ليست وثيقة حقيقية
+  const png = (w, h, [r, g, b]) => {
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    const raw = Buffer.alloc((w * 3 + 1) * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const o = y * (w * 3 + 1) + 1 + x * 3, band = (y > h * 0.2 && y < h * 0.3) || (x > w * 0.65 && x < w * 0.9 && y > h * 0.4 && y < h * 0.85);
+      raw[o] = band ? 255 - r : r; raw[o + 1] = band ? 255 - g : g; raw[o + 2] = band ? 255 - b : b;
+    }
+    return 'data:image/png;base64,' + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+  };
+  const branches = deptIds.filter((d) => d.kind === 'branch');
+  const clerkId = (await db.prepare("SELECT id FROM admin_users WHERE username = 'clerk'").get()).id;
+  const CITIES = ['صنعاء', 'عدن', 'تعز', 'المكلا', 'إب', 'الحديدة', 'سيئون'];
+  const JOBS = ['تاجر', 'موظف حكومي', 'مهندس', 'معلم', 'سائق', 'طبيب', 'محاسب', 'صاحب محل'];
+  const BIZ = ['مؤسسة النور للتجارة', 'محلات الأمانة للمواد الغذائية', 'شركة الريان للمقاولات', 'مكتب الوفاء للسفريات'];
+  const pastDay = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const target = 26;
+  for (let i = 0; i < target; i++) {
+    const female = rand() < 0.3;
+    const business = i % 6 === 5;
+    const idType = weighted([['national_id', 6], ['passport', 3], ['residence', 1]]);
+    const first = female ? pick(['سارة', 'مريم', 'هدى', 'نور', 'ريم', 'أسماء', 'منى']) : pick(['أحمد', 'محمد', 'خالد', 'عبدالله', 'يوسف', 'سالم', 'عمر', 'فهد']);
+    const phone = '+9677' + String(10000000 + Math.floor(rand() * 89999999));
+    const data = {
+      account_type: business ? 'business' : 'individual', branch_id: pick(branches).id,
+      currencies: weighted([[['YER'], 3], [['YER', 'SAR'], 4], [['YER', 'USD'], 3], [['YER', 'SAR', 'USD'], 2]]),
+      purposes: weighted([[['receive'], 4], [['receive', 'exchange'], 4], [['send_local', 'receive'], 3], [['send_intl', 'exchange'], 2], [['salaries', 'deposit'], 1]]),
+      expected_volume: weighted([['lt1k', 5], ['1k_5k', 4], ['5k_20k', 2], ['gt20k', 1]]),
+      full_name: `${first} ${pick(FIRST.filter((n) => !['سارة', 'مريم', 'هدى', 'نور', 'ريم', 'أسماء', 'منى', 'ليلى'].includes(n)))} ${pick(LAST)}`,
+      gender: female ? 'female' : 'male', birth_date: pastDay(365 * (22 + Math.floor(rand() * 40)) + Math.floor(rand() * 300)),
+      nationality: rand() < 0.9 ? 'YE' : 'SA', occupation: business ? 'صاحب منشأة' : pick(JOBS),
+      source_of_funds: business ? 'business' : weighted([['salary', 4], ['remittances', 3], ['business', 2], ['investment', 1]]),
+      id_type: idType, id_number: (idType === 'passport' ? 'P' : idType === 'residence' ? 'R' : '') + String(10000000 + Math.floor(rand() * 89999999)),
+      id_issue_date: pastDay(200 + Math.floor(rand() * 1500)), id_expiry_date: new Date(Date.now() + (200 + Math.floor(rand() * 2000)) * 86400000).toISOString().slice(0, 10),
+      phone, whatsapp: rand() < 0.8 ? phone : '+9677' + String(10000000 + Math.floor(rand() * 89999999)), city: pick(CITIES), acts_for_self: 'yes', is_pep: 'no', consent: true,
+    };
+    if (business) Object.assign(data, { business_name: BIZ[(i / 6 | 0) % BIZ.length], commercial_reg: 'CR-' + (20000 + i), business_activity: 'تجارة عامة' });
+    const tint = [40 + Math.floor(rand() * 120), 90 + Math.floor(rand() * 100), 140 + Math.floor(rand() * 100)];
+    const documents = { doc_id_front: { name: 'id-front.png', data: png(96, 60, tint) } };
+    if (idType === 'national_id') documents.doc_id_back = { name: 'id-back.png', data: png(96, 60, tint.map((c) => 255 - c)) };
+    try {
+      const { id } = await createApplication(db, { data, documents, source: 'staff', adminId: clerkId });
+      const status = weighted([['new', 4], ['under_review', 3], ['approved', 6], ['rejected', 1], ['archived', 1]]);
+      if (status !== 'new') await updateStatus(db, id, { status, account_number: status === 'approved' ? String(300100 + id) : undefined, note: status === 'rejected' ? 'الوثيقة منتهية أو غير واضحة' : undefined }, clerkId);
+      // توزيع التواريخ على آخر 75 يوماً لإظهار الاتجاهات
+      const created = new Date(Date.now() - Math.floor((target - i) * (75 / target) * 86400000) + Math.floor(rand() * 6) * 3600000);
+      const reviewed = new Date(Math.min(Date.now(), created.getTime() + (1 + Math.floor(rand() * 3)) * 86400000));
+      await db.prepare('UPDATE customer_applications SET created_at = ?, updated_at = ?, reviewed_at = CASE WHEN reviewed_at IS NULL THEN NULL ELSE ? END WHERE id = ?')
+        .run(created.toISOString(), reviewed.toISOString(), reviewed.toISOString(), id);
+      await db.prepare('UPDATE customer_events SET created_at = ? WHERE application_id = ?').run(created.toISOString(), id);
+    } catch (e) { console.error(`تعذر إنشاء عميل تجريبي ${i}:`, e.message, e.fields || ''); }
+  }
+}
+
 // بعض الإجابات تمت مراجعتها
 (await db.prepare("UPDATE survey_responses SET review_status = 'reviewed' WHERE id IN (SELECT id FROM survey_responses ORDER BY id LIMIT 6)").run());
 (await db.prepare("UPDATE survey_responses SET review_status = 'follow_up', review_note = 'متابعة ملاحظة ضغط العمل مع مدير الفرع' WHERE id IN (SELECT id FROM survey_responses ORDER BY id DESC LIMIT 3)").run());
@@ -291,6 +352,7 @@ const remaining = [];
 for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELECT 1 FROM survey_participations WHERE employee_id = ?').get(e.id))) remaining.push(e);
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
+if (withCustomers) console.log(`  ${(await db.prepare('SELECT COUNT(*) c FROM customer_applications').get()).c} سجل عميل تجريبي.`);
 console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)  /  custodian (العهد والأصول)`);
   console.log(`  بوابة الموظف (/employee): EMP1001 / ${DEMO_PASSWORD}   —   EMP1002 / TEMP2026 (كلمة مرور مؤقتة)`);
 console.log(`  شاشة الحضور: /attendance-screen#k=${DEMO_KIOSK_KEY}`);

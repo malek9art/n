@@ -32,8 +32,22 @@
 
   // ───────────── common building blocks ─────────────
   function badge(map, key) { var v = map[key] || [key, 'badge']; return el('span', { class: 'badge badge-dot ' + v[1], text: v[0] }); }
-  function emptyState(title, text, ic) {
-    return el('div', { class: 'empty' }, [el('span', { class: 'icon-badge' }, icon(ic || 'chart', 22)), el('strong', { text: title }), text ? el('span', { text: text }) : null]);
+  /**
+   * حالة فارغة: أيقونة + عنوان + شرح + إجراء اختياري.
+   * action: { label, icon, onClick } أو { label, icon, href } — أو مصفوفة منها (الأول أساسي).
+   */
+  function emptyState(title, text, ic, action) {
+    var acts = action ? (Array.isArray(action) ? action : [action]).filter(Boolean) : [];
+    return el('div', { class: 'empty', role: 'status' }, [
+      el('span', { class: 'icon-badge empty-art' }, icon(ic || 'inbox', 24)),
+      el('strong', { text: title }),
+      text ? el('span', { class: 'empty-text', text: text }) : null,
+      acts.length ? el('div', { class: 'empty-actions' }, acts.map(function (a, i) {
+        var cls = 'btn btn-sm ' + (i === 0 ? 'btn-primary' : 'btn-secondary');
+        var kids = [a.icon ? icon(a.icon, 16) : null, a.label];
+        return a.href ? el('a', { class: cls, href: a.href }, kids) : el('button', { type: 'button', class: cls, onclick: a.onClick }, kids);
+      })) : null,
+    ]);
   }
   function panel(title, sub, body, opts) {
     opts = opts || {};
@@ -42,14 +56,41 @@
       body,
     ]);
   }
-  function kpi(label, ic, value, unit, sub, meterPct, meterCls) {
-    return el('div', { class: 'card kpi' }, [
+  /**
+   * مؤشر أداء. opts (اختياري):
+   *   tone: 'turq' | 'navy' | 'success' | 'warning' | 'danger' — لون الأيقونة
+   *   trend: { pct, label, upIsGood=true } — نسبة التغير مقارنة بفترة سابقة (pct=null يعني لا بيانات للمقارنة)
+   *   onClick: يجعل البطاقة قابلة للنقر (تصفية أو انتقال)
+   */
+  function kpi(label, ic, value, unit, sub, meterPct, meterCls, opts) {
+    opts = opts || {};
+    var trend = null;
+    if (opts.trend) {
+      var t = opts.trend, pct = t.pct;
+      var dir = pct == null || Math.abs(pct) < 0.5 ? 'flat' : pct > 0 ? 'up' : 'down';
+      var good = dir === 'flat' ? 'neutral' : ((dir === 'up') === (t.upIsGood !== false) ? 'good' : 'bad');
+      var txt = pct == null ? 'لا بيانات سابقة' : (dir === 'flat' ? 'دون تغيير' : (pct > 0 ? '+' : '−') + fmt(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0) + '٪');
+      trend = el('div', { class: 'kpi-trend is-' + good }, [
+        el('span', { class: 'chip' }, [icon(dir === 'up' ? 'trendUp' : dir === 'down' ? 'trendDown' : 'minus', 14), el('span', { class: 'num', text: txt })]),
+        t.label ? el('span', { class: 'kpi-trend-label', text: t.label }) : null,
+      ]);
+      if (t.title) trend.title = t.title;
+    }
+    var attrs = { class: 'card kpi' + (opts.tone ? ' tone-' + opts.tone : '') + (opts.onClick ? ' is-clickable' : '') };
+    if (opts.onClick) {
+      attrs.role = 'button'; attrs.tabindex = '0'; attrs.onclick = opts.onClick;
+      attrs.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onClick(e); } };
+    }
+    return el('div', attrs, [
       el('div', { class: 'kpi-top' }, [el('span', { class: 'kpi-label', text: label }), el('span', { class: 'icon-badge' }, icon(ic, 18))]),
       el('div', { class: 'kpi-value' }, [value, unit ? el('small', { text: unit }) : null]),
+      trend,
       sub ? el('div', { class: 'kpi-sub', text: sub }) : null,
       meterPct != null ? el('div', { class: 'meter ' + (meterCls || '') }, el('span', { style: 'width:' + Math.max(0, Math.min(100, meterPct)) + '%' })) : null,
     ]);
   }
+  /** نسبة التغير بين قيمتين (null إن لم تكن هناك قيمة سابقة للمقارنة). */
+  function pctChange(cur, prev) { return prev ? ((cur - prev) / prev) * 100 : (cur ? null : 0); }
   function scoreCell(avg) {
     if (avg == null) return el('span', { class: 'subtle', text: '—' });
     return el('span', { class: 'score' }, [fmt(avg, 1), el('span', { class: 'bar' }, el('span', { style: 'width:' + ((avg - 1) / 4 * 100) + '%;background:' + levelColor(avg) }))]);
@@ -59,9 +100,30 @@
   function pageHead(title, sub, actions) {
     return el('div', { class: 'page-head' }, [el('div', null, [el('h1', { text: title }), sub ? el('p', { text: sub }) : null]), actions ? el('div', { class: 'page-actions' }, actions) : null]);
   }
-  function loading() { return el('div', { class: 'empty' }, el('div', { class: 'spinner', style: 'color:var(--turq)' })); }
+  /** حالة التحميل: مؤشر دوران (للتوافق مع الاختبارات) وهيكل عظمي يوحي بشكل الصفحة. */
+  function loading() {
+    var bones = el('div', { class: 'skeleton', 'aria-hidden': 'true' }, [
+      el('div', { class: 'sk-row sk-kpis' }, [0, 1, 2, 3].map(function () { return el('div', { class: 'sk-block' }); })),
+      el('div', { class: 'sk-block sk-tall' }),
+    ]);
+    return el('div', { class: 'empty is-loading', role: 'status', 'aria-live': 'polite' }, [
+      el('div', { class: 'spinner', style: 'color:var(--turq)' }), el('span', { class: 'sr-only', text: 'جارٍ التحميل…' }), bones,
+    ]);
+  }
+  /** حالة خطأ: رسالة واضحة + سبب محتمل + إعادة المحاولة. */
   function errorBox(e, retry) {
-    return el('div', { class: 'card panel' }, el('div', { class: 'alert alert-danger' }, [icon('alert', 18), el('div', null, [el('div', { text: e.message }), retry ? el('button', { class: 'btn btn-secondary btn-sm', style: 'margin-top:10px', onclick: retry }, 'إعادة المحاولة') : null])]));
+    var offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    var hint = offline ? 'يبدو أن الجهاز غير متصل بالإنترنت. تحقق من الاتصال ثم أعد المحاولة.'
+      : e && e.status >= 500 ? 'حدث خطأ في الخادم. إن تكرر، أبلغ مسؤول النظام.'
+        : e && e.status === 403 ? 'حسابك لا يملك صلاحية هذا القسم.' : null;
+    return el('div', { class: 'card panel error-state', role: 'alert' }, [
+      el('span', { class: 'icon-badge' }, icon(offline ? 'wifiOff' : 'alert', 24)),
+      el('div', { class: 'error-body' }, [
+        el('strong', { text: (e && e.message) || 'تعذّر تحميل البيانات.' }),
+        hint ? el('span', { class: 'muted', text: hint }) : null,
+        retry ? el('div', null, el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: retry }, [icon('refresh', 16), 'إعادة المحاولة'])) : null,
+      ]),
+    ]);
   }
   function download(name, text, mime) {
     var blob = new Blob(['﻿' + text], { type: mime || 'text/csv;charset=utf-8' });
@@ -81,13 +143,13 @@
     var pass = el('input', { class: 'input', id: 'password', type: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
     var btn = el('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, 'تسجيل الدخول');
     var form = el('form', { class: 'login-form', novalidate: true }, [
-      el('img', { src: '/assets/logo.png', alt: 'شعار أبو حذيفة للصرافة والتحويلات', width: 72, height: 72 }),
+      el('img', { src: '/assets/logo-144.png', alt: 'شعار أبو حذيفة للصرافة والتحويلات', width: 72, height: 72 }),
       el('div', null, [el('h2', { text: 'لوحة تحكم الإدارة' }), el('p', { class: 'muted', text: 'الدخول مخصص للمخوّلين فقط. كل العمليات تُسجّل.' })]),
       err,
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'username', text: 'اسم المستخدم' }), user]),
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'password', text: 'كلمة المرور' }), pass]),
       btn,
-      S.demo || (window.APP_CONFIG && APP_CONFIG.demo) ? el('div', { class: 'alert alert-warning' }, [icon('info', 18), el('span', { text: 'نسخة تجريبية: owner أو manager أو analyst أو clerk أو hrofficer — كلمة المرور Demo-Pass-2026' })]) : null,
+      S.demo || (window.APP_CONFIG && APP_CONFIG.demo) ? el('div', { class: 'alert alert-warning' }, [icon('info', 18), el('span', { text: 'نسخة تجريبية: owner أو manager أو analyst أو clerk أو hrofficer أو custodian — كلمة المرور Demo-Pass-2026' })]) : null,
     ]);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -100,14 +162,14 @@
     app.appendChild(el('div', { class: 'login-page' }, [
       el('div', { class: 'login-form-wrap' }, form),
       el('div', { class: 'login-art' }, [
-        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;opacity:.7;letter-spacing:.06em' })])]),
+        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;opacity:.7;letter-spacing:.06em' })])]),
         el('div', null, [
-          el('h1', { text: 'استمع إلى فريقك، وقرّر بناءً على بيانات حقيقية.' }),
-          el('p', { text: 'تحليلات رضا الموظفين، والتحديات، والتغذية، والترشيحات الإيجابية، وتوصيات عملية مدعومة بالأدلة.' }),
+          el('h1', { text: 'منصة واحدة لإدارة العملاء والموظفين والعهد.' }),
+          el('p', { text: 'فتح حسابات العملاء ومراجعتها، وشؤون الموظفين والحضور والرواتب، والعهد والأصول، واستبيانات رضا الموظفين — بصلاحيات منفصلة لكل قسم.' }),
           el('div', { class: 'login-feats' }, [
+            el('div', null, [icon('id', 18), 'سجلات العملاء ومستنداتهم وتقارير PDF']),
+            el('div', null, [icon('users', 18), 'الموارد البشرية والحضور والرواتب']),
             el('div', null, [icon('shield', 18), 'صلاحيات حسب الدور وسجل تدقيق لكل عملية']),
-            el('div', null, [icon('chart', 18), 'تحليلات لحظية ونسب مشاركة مباشرة']),
-            el('div', null, [icon('sparkles', 18), 'توصيات ذكية لا تخترع ما لم يقله الموظفون']),
           ]),
         ]),
         el('span', { style: 'font-size:12px;opacity:.6', text: 'نظام داخلي — جميع البيانات سرية' }),
@@ -128,7 +190,8 @@
       route();
       if (can('view_analytics')) startLive();
       refreshCustomerBadge();
-      if (window.AdminHR && AdminHR.refreshBadge) AdminHR.refreshBadge();
+      if (window.AdminHR && window.AdminHR.refreshBadge) window.AdminHR.refreshBadge();
+      if (window.PwaInstall && !S.bannerShown) { S.bannerShown = true; PwaInstall.banner({ delay: 6000 }); }
     });
   }
 
@@ -182,7 +245,6 @@
     { id: 'settings', label: 'الإعدادات والنسخ الاحتياطي', icon: 'settings', perm: 'manage_settings', ws: 'common' },
   ];
   function myWorkspaces() { return WORKSPACES.filter(function (w) { return can(w.perm); }); }
-  function wsOf(routeId) { var n = NAV.filter(function (x) { return x.id === routeId; })[0]; return n ? n.ws : null; }
   function currentWs() {
     var mine = myWorkspaces();
     if (!S.ws || !mine.some(function (w) { return w.id === S.ws; })) {
@@ -197,8 +259,8 @@
   function renderShell() {
     clear(app);
     var brandSub = el('span');
-    var nav = el('nav', { class: 'sidebar', 'aria-label': 'التنقل الرئيسي' }, [
-      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), brandSub])]),
+    var nav = el('nav', { class: 'sidebar', id: 'sidebar', 'aria-label': 'التنقل الرئيسي' }, [
+      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), brandSub])]),
     ]);
     var mine = myWorkspaces();
     var wsSwitch = null;
@@ -240,14 +302,29 @@
     fillSurveySelect(select);
     select.addEventListener('change', function () { S.surveyId = Number(select.value); localStorage.setItem('hs_survey', S.surveyId); startLive(); route(); });
     var live = el('span', { class: 'live off' }, [el('span', { class: 'pulse' }), el('span', { class: 'txt num', text: '—' })]);
-    var menuBtn = el('button', { class: 'btn btn-ghost btn-icon mobile-menu', 'aria-label': 'القائمة', onclick: function () { nav.classList.toggle('open'); } }, icon('menu', 20));
+    var menuBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-icon mobile-menu', 'aria-label': 'القائمة', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onclick: function () { setNavOpen(!nav.classList.contains('open')); } }, icon('menu', 20));
+    // خلفية معتمة للقائمة الجانبية على الجوال: النقر خارج القائمة يغلقها
+    var backdrop = el('div', { class: 'nav-backdrop', 'aria-hidden': 'true', onclick: function () { setNavOpen(false); } });
     var title = el('div', { class: 'page-title' });
-    var top = el('header', { class: 'topbar' }, [menuBtn, title, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select]);
+    var installBtn = window.PwaInstall ? PwaInstall.button({ className: 'btn btn-ghost btn-sm install-btn', label: 'تثبيت' }) : null;
+    var top = el('header', { class: 'topbar' }, [menuBtn, title, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select, installBtn]);
     var page = el('main', { class: 'page', id: 'page', tabindex: '-1' });
-    app.appendChild(el('div', { class: 'shell' }, [nav, el('div', { class: 'content' }, [top, page])]));
-    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch };
+    app.appendChild(el('div', { class: 'shell' }, [nav, backdrop, el('div', { class: 'content' }, [top, page])]));
+    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch, menuBtn: menuBtn };
     setWs(currentWs());
   }
+  /** فتح/إغلاق القائمة الجانبية على الشاشات الصغيرة مع تحديث حالة الإتاحة وإعادة التركيز. */
+  function setNavOpen(open) {
+    if (!shell) return;
+    var was = shell.nav.classList.contains('open');
+    shell.nav.classList.toggle('open', open);
+    document.body.classList.toggle('nav-open', open);
+    shell.menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && !was) { var a = shell.nav.querySelector('.nav-item.active') || shell.nav.querySelector('.nav-item'); if (a) a.focus(); }
+    else if (!open && was && shell.nav.contains(document.activeElement)) shell.menuBtn.focus();
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && shell && shell.nav.classList.contains('open')) setNavOpen(false); });
+
   /** يبدّل مساحة العمل: يُظهر عناصر التنقل الخاصة بها فقط، ويُخفي محدد الاستبيان والمؤشر المباشر في مساحة العملاء. */
   function setWs(id) {
     S.ws = id;
@@ -285,7 +362,7 @@
     stopLive();
     if (!S.surveyId) return;
     var tick = function () {
-      if (!S.me || !S.surveyId) return;
+      if (!S.me || !S.surveyId || document.hidden) return; // لا استعلام والتبويب في الخلفية
       api('/surveys/' + S.surveyId + '/live').then(function (l) {
         var changed = S.live && S.live.surveyId === S.surveyId && S.live.participants !== l.participants;
         S.live = Object.assign({ surveyId: S.surveyId }, l);
@@ -299,7 +376,10 @@
     };
     tick();
     S.liveTimer = setInterval(tick, 15000);
+    S.liveTick = tick;
   }
+  // عند العودة للتبويب: تحديث فوري بدل انتظار الدورة التالية
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.liveTimer && S.liveTick) S.liveTick(); });
 
   // ───────────── routing ─────────────
   function parseHash() {
@@ -326,8 +406,12 @@
     if (def.ws !== 'common' && def.ws !== S.ws) setWs(def.ws);
     if (location.hash.replace(/^#\/?/, '').split('?')[0] !== p.route) { try { history.replaceState(null, '', '#/' + p.route); } catch (e) { /* ignore */ } }
     S.route = p.route; S.params = p.params;
-    shell.nav.classList.remove('open');
-    shell.nav.querySelectorAll('.nav-item').forEach(function (a) { a.classList.toggle('active', a.dataset.route === p.route); });
+    if (shell.nav.classList.contains('open')) setNavOpen(false);
+    shell.nav.querySelectorAll('.nav-item').forEach(function (a) {
+      var on = a.dataset.route === p.route;
+      a.classList.toggle('active', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
     shell.title.textContent = def.label;
     document.title = def.label + ' — لوحة التحكم';
     Charts.destroyAll();
@@ -374,15 +458,25 @@
       var s = currentSurvey();
       page.appendChild(pageHead(s.title, 'النسخة ' + s.version + ' · ' + STATUS[s.status][0] + (s.ends_at ? ' · يغلق ' + fmtDate(s.ends_at) : '') + (a.survey.identity_mode === 'anonymous' ? ' · مجهول الهوية' : ' · سري'), exportActions()));
       var c = a.cards;
+      // اتجاه المشاركة: آخر 7 أيام مقارنة بالسبعة التي قبلها (من بيانات التوزيع اليومي نفسها)
+      var DAY = 86400000, nowT = Date.now(), last7 = 0, prev7 = 0;
+      a.timeline.forEach(function (t) {
+        var age = nowT - Date.parse(t.day + 'T12:00:00');
+        if (age < 7 * DAY) last7 += t.count; else if (age < 14 * DAY) prev7 += t.count;
+      });
+      var partTrend = a.timeline.length ? { pct: pctChange(last7, prev7), label: fmt(last7) + ' مشاركة خلال آخر 7 أيام' } : null;
+      var canResp = can('view_responses');
       page.appendChild(el('div', { class: 'kpis' }, [
-        kpi('إجمالي الموظفين', 'users', fmt(a.totals.employees), null, 'الموظفون النشطون في النظام'),
-        kpi('أكملوا الاستبيان', 'check', fmt(a.totals.participants), null, 'المتبقون: ' + fmt(Math.max(0, a.totals.employees - a.totals.participants))),
+        kpi('إجمالي الموظفين', 'users', fmt(a.totals.employees), null, 'الموظفون النشطون في النظام', null, null, { tone: 'navy' }),
+        kpi('أكملوا الاستبيان', 'check', fmt(a.totals.participants), null, 'المتبقون: ' + fmt(Math.max(0, a.totals.employees - a.totals.participants)), null, null,
+          { tone: 'success', trend: partTrend, onClick: canResp ? function () { go('responses'); } : null }),
         kpi('نسبة المشاركة', 'chart', fmt(a.totals.participation_rate, 1), '٪', null, a.totals.participation_rate, a.totals.participation_rate >= 60 ? 'good' : a.totals.participation_rate >= 40 ? 'mid' : 'low'),
         kpi('متوسط الرضا الوظيفي', 'smile', c.satisfaction && c.satisfaction.avg != null ? fmt(c.satisfaction.avg, 2) : '—', '/ 5', c.satisfaction && c.satisfaction.n ? 'من ' + c.satisfaction.n + ' إجابة' : 'لا توجد بيانات', c.satisfaction ? c.satisfaction.score_pct : null, levelClass(c.satisfaction && c.satisfaction.avg)),
         kpi('تقييم بيئة العمل', 'building', c.environment && c.environment.avg != null ? fmt(c.environment.avg, 2) : '—', '/ 5', 'متوسط محور بيئة العمل', c.environment ? c.environment.score_pct : null, levelClass(c.environment && c.environment.avg)),
         kpi('الرضا عن التغذية', 'food', c.food.avg != null ? fmt(c.food.avg, 2) : '—', '/ 5', 'الجودة والكمية والتوقيت والتنوع', c.food.score_pct, levelClass(c.food.avg)),
-        kpi('المقترحات الواردة', 'idea', fmt(c.suggestions), null, 'إجابات مفتوحة تتضمن مقترحات'),
-        kpi('المشكلات والتحديات', 'alert', fmt(c.problems), null, fmt(c.problems_detail.text_answers) + ' نصية · ' + fmt(c.problems_detail.category_selections) + ' تصنيف'),
+        kpi('المقترحات الواردة', 'idea', fmt(c.suggestions), null, 'إجابات مفتوحة تتضمن مقترحات', null, null, { onClick: function () { go('insights'); } }),
+        kpi('المشكلات والتحديات', 'alert', fmt(c.problems), null, fmt(c.problems_detail.text_answers) + ' نصية · ' + fmt(c.problems_detail.category_selections) + ' تصنيف', null, null,
+          { tone: c.problems ? 'warning' : null, onClick: function () { go('challenges'); } }),
       ]));
       if (noData(a)) { page.appendChild(noDataPanel()); return; }
       var grid = el('div', { class: 'grid grid-2' });
@@ -399,7 +493,8 @@
       var tbl = el('table', { class: 'table' }, [el('thead', null, el('tr', null, [el('th', { text: 'القسم / الفرع' }), el('th', { text: 'الإجابات' }), el('th', { text: 'الرضا الوظيفي' }), el('th', { text: 'بيئة العمل' })]))]);
       var tb = el('tbody');
       deps.forEach(function (d) {
-        tb.appendChild(el('tr', { class: 'clickable', onclick: function () { go('responses', { department: d.id }); } }, [
+        var openDep = function () { go('responses', { department: d.id }); };
+        tb.appendChild(el('tr', { class: 'clickable', tabindex: '0', onclick: openDep, onkeydown: function (e) { if (e.key === 'Enter') openDep(); } }, [
           el('td', null, [el('strong', { text: d.name, style: 'font-weight:500' }), el('span', { class: 'subtle', text: d.kind === 'branch' ? '  · فرع' : '  · قسم' })]),
           el('td', { class: 'num', text: String(d.n) }),
           el('td', null, d.hidden ? el('span', { class: 'subtle', text: 'مخفي (أقل من ' + a.min_group_size + ')' }) : scoreCell(d.satisfaction_avg)),
@@ -1432,14 +1527,21 @@
     var f = Object.assign({ status: 'open', page: 1 }, params);
     var first = true;
     var listCard = el('div', { class: 'card' });
-    var kpiWrap = el('div', { class: 'kpis kpis-6' });
-    var tabs = el('div', { class: 'status-tabs' });
+    var kpiWrap = el('div', { class: 'kpis kpis-5' });
+    var tabs = el('div', { class: 'status-tabs', role: 'tablist', 'aria-label': 'تصفية حسب الحالة', 'data-scroll-x': '' });
     var formSwitch = null;
+    var ctl = {}; // عناصر الفلاتر (لإعادة ضبطها)
+    var FILTER_KEYS = ['q', 'account_type', 'branch', 'from', 'to'];
+    function hasFilters() { return FILTER_KEYS.some(function (k) { return f[k]; }); }
+    function query(keys) { return keys.filter(function (k) { return f[k] !== '' && f[k] != null; }).map(function (k) { return k + '=' + encodeURIComponent(f[k]); }).join('&'); }
+    function clearFilters() {
+      FILTER_KEYS.forEach(function (k) { f[k] = ''; if (ctl[k]) ctl[k].value = ''; });
+      f.page = 1; load();
+    }
 
     function load() {
       clear(listCard); listCard.appendChild(loading());
-      var q = Object.keys(f).filter(function (k) { return f[k] !== '' && f[k] != null; }).map(function (k) { return k + '=' + encodeURIComponent(f[k]); }).join('&');
-      api('/customers?' + q).then(function (r) {
+      api('/customers?' + query(Object.keys(f))).then(function (r) {
         if (first) { first = false; drawChrome(r); }
         drawKpis(r.stats);
         drawTabs(r.stats);
@@ -1465,61 +1567,98 @@
       }
       if (can('export_customers')) {
         actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { pdfDialog(f); } }, [icon('file', 16), 'تنزيل PDF']));
-        actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { location.href = '/api/admin/customers/export.xlsx?status=' + encodeURIComponent(f.status || '') + '&q=' + encodeURIComponent(f.q || '') + '&account_type=' + encodeURIComponent(f.account_type || ''); } }, [icon('download', 16), 'تصدير Excel']));
+        // التصدير يطابق ما يظهر في القائمة تماماً (الحالة + كل الفلاتر)
+        actions.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { location.href = '/api/admin/customers/export.xlsx?' + query(['status'].concat(FILTER_KEYS)); } }, [icon('download', 16), 'تصدير Excel']));
       }
       page.appendChild(pageHead('سجلات العملاء', 'طلبات فتح الحساب الواردة من الرابط العام أو من الفروع، وأرشيف العملاء ومستنداتهم.', actions));
       page.appendChild(kpiWrap);
       page.appendChild(tabs);
-      var search = el('input', { class: 'input', placeholder: 'بحث بالاسم أو الجوال أو رقم الهوية أو المرجع أو رقم الحساب…', value: f.q || '' });
-      var type = el('select', { class: 'select' }, [['', 'كل أنواع الحسابات'], ['individual', 'فردي'], ['business', 'تجاري']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+      var search = el('input', { class: 'input', type: 'search', placeholder: 'بحث بالاسم أو الجوال أو رقم الهوية أو المرجع أو رقم الحساب…', value: f.q || '', 'aria-label': 'بحث في سجلات العملاء', enterkeyhint: 'search' });
+      var type = el('select', { class: 'select', 'aria-label': 'نوع الحساب' }, [['', 'كل أنواع الحسابات'], ['individual', 'فردي'], ['business', 'تجاري']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
       type.value = f.account_type || '';
-      var br = el('select', { class: 'select' }, [el('option', { value: '', text: 'كل الفروع' })].concat(r.branches.map(function (b) { return el('option', { value: String(b.id), text: b.name }); })));
+      var br = el('select', { class: 'select', 'aria-label': 'الفرع' }, [el('option', { value: '', text: 'كل الفروع' })].concat(r.branches.map(function (b) { return el('option', { value: String(b.id), text: b.name }); })));
       br.value = f.branch || '';
       var from = el('input', { class: 'input', type: 'date', value: f.from ? String(f.from).slice(0, 10) : '', 'aria-label': 'من تاريخ' });
       var to = el('input', { class: 'input', type: 'date', value: f.to || '', 'aria-label': 'إلى تاريخ' });
-      page.appendChild(el('div', { class: 'card filters' }, [el('div', { class: 'search' }, [icon('search', 16), search]), type, br, el('span', { class: 'subtle', text: 'من' }), from, el('span', { class: 'subtle', text: 'إلى' }), to]));
+      ctl = { q: search, account_type: type, branch: br, from: from, to: to };
+      var clearBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm filters-clear', hidden: !hasFilters(), onclick: clearFilters }, [icon('x', 14), 'مسح الفلاتر']);
+      ctl.clearBtn = clearBtn;
+      page.appendChild(el('div', { class: 'card filters', role: 'search' }, [
+        el('div', { class: 'search' }, [icon('search', 16), search]),
+        el('div', { class: 'filters-group' }, [icon('filter', 16), type, br]),
+        el('div', { class: 'filters-group filters-dates' }, [el('span', { class: 'subtle', text: 'من' }), from, el('span', { class: 'subtle', text: 'إلى' }), to]),
+        clearBtn,
+      ]));
       page.appendChild(listCard);
       var reload = UI.debounce(function () { f.page = 1; load(); }, 300);
       search.addEventListener('input', function () { f.q = search.value.trim(); reload(); });
       [[type, 'account_type'], [br, 'branch'], [from, 'from'], [to, 'to']].forEach(function (p) { p[0].addEventListener('change', function () { f[p[1]] = p[0].value; f.page = 1; load(); }); });
     }
 
+    function setStatus(v) { f.status = v; f.page = 1; load(); }
     function drawKpis(st) {
       clear(kpiWrap);
-      [['إجمالي السجلات', 'id', st.total, 'كل الطلبات المحفوظة'], ['طلبات جديدة', 'clock', st.by_status.new, 'بانتظار المراجعة'],
-        ['قيد المراجعة', 'search', st.by_status.under_review, 'جارٍ التحقق منها'], ['حسابات مفتوحة', 'check', st.by_status.approved, st.approved_this_month + ' هذا الشهر'],
-        ['مرفوضة', 'x', st.by_status.rejected, null], ['طلبات هذا الشهر', 'growth', st.this_month, null]].forEach(function (k) {
-        kpiWrap.appendChild(kpi(k[0], k[1], fmt(k[2]), null, k[3]));
-      });
+      var pending = st.by_status.new + st.by_status.under_review;
+      var decided = st.by_status.approved + st.by_status.rejected;
+      var rate = decided ? st.by_status.approved / decided * 100 : null;
+      var vsLast = 'عن الشهر الماضي';
+      var cards = [
+        kpi('بانتظار الإجراء', 'clock', fmt(pending), null, fmt(st.by_status.new) + ' جديد · ' + fmt(st.by_status.under_review) + ' قيد المراجعة', null, null,
+          { tone: pending ? 'warning' : 'success', onClick: function () { setStatus('open'); } }),
+        kpi('طلبات هذا الشهر', 'growth', fmt(st.this_month), null, null, null, null,
+          { tone: 'turq', trend: st.last_month_to_date != null ? { pct: pctChange(st.this_month, st.last_month_to_date), label: vsLast, title: 'مقارنة بنفس عدد الأيام من الشهر الماضي' } : null }),
+        kpi('حسابات فُتحت هذا الشهر', 'check', fmt(st.approved_this_month), null, fmt(st.by_status.approved) + ' حساباً مفتوحاً إجمالاً', null, null,
+          { tone: 'success', trend: st.approved_last_month_to_date != null ? { pct: pctChange(st.approved_this_month, st.approved_last_month_to_date), label: vsLast, title: 'مقارنة بنفس عدد الأيام من الشهر الماضي' } : null,
+            onClick: function () { setStatus('approved'); } }),
+        kpi('نسبة القبول', 'shield', rate == null ? '—' : fmt(rate, 0), rate == null ? null : '٪', decided ? fmt(st.by_status.rejected) + ' مرفوض من ' + fmt(decided) + ' طلباً مُبتّاً فيه' : 'لا توجد طلبات مُبتّ فيها بعد', rate, rate != null && rate >= 70 ? 'good' : null,
+          { tone: 'navy', onClick: st.by_status.rejected ? function () { setStatus('rejected'); } : null }),
+        kpi('إجمالي السجلات', 'id', fmt(st.total), null, fmt(st.by_status.archived) + ' مؤرشف', null, null, { tone: 'navy', onClick: function () { setStatus(''); } }),
+      ];
+      var active = { open: 0, approved: 2, rejected: 3, '': 4 }[f.status || ''];
+      cards.forEach(function (c, i) { if (i === active) c.classList.add('is-active'); kpiWrap.appendChild(c); });
     }
 
     function drawTabs(st) {
       clear(tabs);
       [['open', 'بانتظار الإجراء', st.by_status.new + st.by_status.under_review], ['', 'الكل', st.total], ['new', 'جديدة', st.by_status.new], ['under_review', 'قيد المراجعة', st.by_status.under_review],
         ['approved', 'مقبولة (الأرشيف)', st.by_status.approved], ['rejected', 'مرفوضة', st.by_status.rejected], ['archived', 'مؤرشفة', st.by_status.archived]].forEach(function (t) {
-        tabs.appendChild(el('button', { class: 'tab' + ((f.status || '') === t[0] ? ' active' : ''), onclick: function () { f.status = t[0]; f.page = 1; load(); } }, [t[1], el('span', { class: 'count num', text: String(t[2]) })]));
+        var on = (f.status || '') === t[0];
+        tabs.appendChild(el('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', class: 'tab' + (on ? ' active' : ''), onclick: function () { setStatus(t[0]); } }, [t[1], el('span', { class: 'count num', text: String(t[2]) })]));
       });
     }
 
     function drawTable(r) {
       clear(listCard);
-      if (!r.items.length) { listCard.appendChild(emptyState(r.stats.total ? 'لا توجد سجلات مطابقة' : 'لا توجد طلبات بعد', r.stats.total ? 'جرّب تعديل الفلاتر أو البحث.' : 'شارك رابط نموذج فتح الحساب مع العملاء من صفحة «روابط المشاركة».', 'id')); return; }
+      if (ctl.clearBtn) ctl.clearBtn.hidden = !hasFilters();
+      if (!r.items.length) {
+        if (!r.stats.total) {
+          listCard.appendChild(emptyState('لا توجد طلبات بعد', 'عند وصول أول طلب فتح حساب من الرابط العام أو إدخاله في الفرع سيظهر هنا مع مستنداته وسجل مراجعته.', 'id', [
+            can('manage_customers') ? { label: 'إدخال طلب في الفرع', icon: 'plus', href: '/open-account?staff=1' } : null,
+            { label: 'رابط نموذج فتح الحساب', icon: 'link', href: '#/customer-links' },
+          ]));
+        } else if (hasFilters()) {
+          listCard.appendChild(emptyState('لا توجد سجلات مطابقة', 'لا يطابق البحث أو الفلاتر الحالية أي سجل. جرّب كلمات أخرى أو وسّع نطاق التاريخ.', 'search', [{ label: 'مسح الفلاتر', icon: 'x', onClick: clearFilters }]));
+        } else {
+          listCard.appendChild(emptyState('لا توجد سجلات بهذه الحالة', f.status === 'open' ? 'لا توجد طلبات بانتظار الإجراء — تمت معالجة كل الطلبات.' : 'اختر حالة أخرى من الأعلى لعرض سجلاتها.', f.status === 'open' ? 'check' : 'inbox', [{ label: 'عرض كل السجلات', icon: 'list', onClick: function () { setStatus(''); } }]));
+        }
+        return;
+      }
       var tb = el('tbody');
       r.items.forEach(function (it) {
         tb.appendChild(el('tr', { class: 'clickable', tabindex: '0', onclick: function () { openCustomer(it.id, load); }, onkeydown: function (e) { if (e.key === 'Enter') openCustomer(it.id, load); } }, [
-          el('td', null, el('code', { class: 'ref', text: it.reference })),
-          el('td', null, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: initials(it.full_name) }), el('div', null, [el('span', { text: it.full_name }), el('small', { text: it.business_name || ('حساب ' + ACCT_TYPE[it.account_type] + (it.source === 'staff' ? ' · أُدخل في الفرع' : '')) })])])),
-          el('td', null, [el('span', { class: 'num', dir: 'ltr', text: it.phone }), it.whatsapp && it.whatsapp !== it.phone ? el('small', { class: 'subtle num', dir: 'ltr', style: 'display:block', text: 'واتساب ' + it.whatsapp }) : null]),
-          el('td', null, [el('span', { class: 'num', dir: 'ltr', text: it.id_number || '—' }), el('small', { class: 'subtle', style: 'display:block', text: ID_TYPE[it.id_type] || '' })]),
-          el('td', { text: it.branch || '—' }),
-          el('td', { class: 'num', text: fmtDate(it.created_at, true) }),
-          el('td', null, [badge(CSTATUS, it.status), it.account_number ? el('small', { class: 'subtle num', style: 'display:block;margin-top:3px', text: 'حساب ' + it.account_number }) : null]),
-          el('td', { class: 'num subtle', title: 'عدد المستندات', text: String(it.documents) }),
+          el('td', { class: 'cell-ref', 'data-label': 'المرجع' }, el('code', { class: 'ref', text: it.reference })),
+          el('td', { class: 'cell-main', 'data-label': 'العميل' }, el('div', { class: 'who' }, [el('span', { class: 'avatar', text: initials(it.full_name) }), el('div', null, [el('span', { text: it.full_name }), el('small', { text: it.business_name || ('حساب ' + ACCT_TYPE[it.account_type] + (it.source === 'staff' ? ' · أُدخل في الفرع' : '')) })])])),
+          el('td', { 'data-label': 'الجوال' }, [el('span', { class: 'num', dir: 'ltr', text: it.phone }), it.whatsapp && it.whatsapp !== it.phone ? el('small', { class: 'subtle num', dir: 'ltr', style: 'display:block', text: 'واتساب ' + it.whatsapp }) : null]),
+          el('td', { 'data-label': 'الهوية' }, [el('span', { class: 'num', dir: 'ltr', text: it.id_number || '—' }), el('small', { class: 'subtle', style: 'display:block', text: ID_TYPE[it.id_type] || '' })]),
+          el('td', { 'data-label': 'الفرع', text: it.branch || '—' }),
+          el('td', { class: 'num nowrap', 'data-label': 'تاريخ الطلب', text: fmtDate(it.created_at, true) }),
+          el('td', { class: 'cell-status', 'data-label': 'الحالة' }, [badge(CSTATUS, it.status), it.account_number ? el('small', { class: 'subtle num', style: 'display:block;margin-top:3px', text: 'حساب ' + it.account_number }) : null]),
+          el('td', { class: 'num subtle', 'data-label': 'مستندات', title: 'عدد المستندات', text: String(it.documents) }),
         ]));
       });
-      listCard.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [el('thead', null, el('tr', null, ['المرجع', 'العميل', 'الجوال', 'الهوية', 'الفرع', 'تاريخ الطلب', 'الحالة', 'مستندات'].map(function (h) { return el('th', { text: h }); }))), tb])));
+      listCard.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table-stack' }, [el('thead', null, el('tr', null, ['المرجع', 'العميل', 'الجوال', 'الهوية', 'الفرع', 'تاريخ الطلب', 'الحالة', 'مستندات'].map(function (h) { return el('th', { text: h }); }))), tb])));
       listCard.appendChild(el('div', { class: 'pager' }, [
-        el('span', { text: 'عرض ' + r.items.length + ' من ' + r.total + ' سجل' }),
+        el('span', { 'aria-live': 'polite', text: 'عرض ' + fmt(r.items.length) + ' من ' + fmt(r.total) + ' سجل' }),
         el('div', { style: 'display:flex;gap:6px;align-items:center' }, [
           el('button', { class: 'btn btn-secondary btn-sm', disabled: r.page <= 1, onclick: function () { f.page = r.page - 1; load(); } }, [icon('chevronRight', 16), 'السابق']),
           el('span', { class: 'num', text: r.page + ' / ' + r.pages }),
@@ -1769,7 +1908,7 @@
   // ───────────── وحدات إضافية (الموارد البشرية) ─────────────
   var KIT = {
     el: el, icon: icon, clear: clear, fmt: fmt, fmtDate: fmtDate, api: api, can: can, go: go, route: route, PAGES: PAGES,
-    pageHead: pageHead, panel: panel, kpi: kpi, badge: badge, emptyState: emptyState, loading: loading, errorBox: errorBox, initials: initials,
+    pageHead: pageHead, panel: panel, kpi: kpi, pctChange: pctChange, badge: badge, emptyState: emptyState, loading: loading, errorBox: errorBox, initials: initials,
     download: download, csvCell: csvCell, me: function () { return S.me; },
   };
   if (window.AdminHR) window.AdminHR(KIT);
@@ -1777,8 +1916,10 @@
   if (window.AdminPayroll) window.AdminPayroll(KIT);
   if (window.AdminAssets) window.AdminAssets(KIT);
 
+  if (window.PwaInstall) PwaInstall.init({ app: 'لوحة التحكم', key: 'admin' });
   // ───────────── boot ─────────────
-  UI.api('/api/admin/me').then(function (r) {
+  UI.api('/api/admin/session').then(function (r) {
+    if (!r.authenticated) { S.demo = r.demo; return renderLogin(); }
     S.csrf = r.csrf; S.me = r.user; S.demo = r.demo;
     return start();
   }).catch(function (e) {

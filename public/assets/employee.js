@@ -61,6 +61,7 @@
   function renderChrome() {
     clear(topActions); clear(tabsBar);
     if (!state.me || state.me.must_change) { tabsBar.hidden = true; document.body.classList.remove('has-tabs'); return; }
+    topActions.appendChild(PwaInstall.button({ className: 'btn btn-ghost btn-icon', compact: true }));
     topActions.appendChild(el('span', { class: 'emp-who' }, [el('strong', { text: state.me.employee.full_name }), el('span', { class: 'num', text: state.me.employee.employee_number })]));
     topActions.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-icon', title: 'تسجيل الخروج', 'aria-label': 'تسجيل الخروج', onclick: logout }, icon('logout', 18)));
     var cur = section0(); cur = TAB_OF[cur] || cur;
@@ -271,6 +272,7 @@
   function pushCard() {
     var box = el('div', { class: 'emp-push-slot' });
     if (!pushSupported) {
+      // آيفون خارج التطبيق المثبّت لا يدعم الإشعارات: الحل هو التثبيت أولاً
       if (isIOS() && !isStandalone()) box.appendChild(installHint());
       return box;
     }
@@ -291,8 +293,9 @@
   }
   function installHint() {
     return el('div', { class: 'card card-pad emp-push' }, [
-      el('span', { class: 'icon-badge' }, icon('phone', 20)),
-      el('div', null, [el('strong', { text: 'ثبّت البوابة على شاشة الجوال' }), el('p', { class: 'muted', text: 'في آيفون: اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»، وافتح البوابة من الأيقونة لتتمكن من تفعيل الإشعارات.' })]),
+      el('span', { class: 'icon-badge' }, icon('smartphone', 20)),
+      el('div', null, [el('strong', { text: 'ثبّت البوابة على شاشة الجوال' }), el('p', { class: 'muted', text: 'على آيفون لا تعمل الإشعارات إلا بعد إضافة البوابة إلى الشاشة الرئيسية وفتحها من أيقونتها.' })]),
+      el('button', { type: 'button', class: 'btn btn-accent', onclick: function () { PwaInstall.showModal(); } }, [icon('install', 16), el('span', { text: 'طريقة التثبيت' })]),
     ]);
   }
 
@@ -880,8 +883,12 @@
   window.addEventListener('hashchange', route);
 
   function boot() {
-    return api('/me').then(function (me) { state.me = me; state.csrf = me.csrf; route(); });
+    return api('/session').then(function (me) {
+      if (!me.authenticated) return renderLogin();
+      state.me = me; state.csrf = me.csrf; route();
+    });
   }
   if (pushSupported) getReg().catch(function () {});
+  PwaInstall.init({ app: 'بوابة الموظف', key: 'emp' }).banner();
   boot().catch(function (e) { if (e.status !== 401) render(errorView(e, function () { location.reload(); })); });
 })();

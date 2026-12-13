@@ -5,7 +5,9 @@
 @font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 600; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
 @font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 700; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
 @font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 400; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-latin-400-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 500; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-latin-500-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 600; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-latin-600-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; font-weight: 700; font-display: swap; src: url('/vendor/fonts/ibm-plex-sans-arabic-latin-700-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
   --navy: #082D59;
@@ -24,7 +26,7 @@
   --border-strong: #CBD7E4;
   --text: #0C1E33;
   --text-2: #4A5E75;
-  --text-3: #7C8DA2;
+  --text-3: #627389; /* 4.85:1 على الأبيض (WCAG AA) — كان #7C8DA2 بتباين 3.39:1 */
   --accent: var(--turq);
   --accent-contrast: #FFFFFF;
   --primary: var(--navy);
@@ -55,7 +57,7 @@
   --border-strong: #27466A;
   --text: #E6EEF7;
   --text-2: #A6B8CC;
-  --text-3: #7189A3;
+  --text-3: #8299B2; /* ≥ 5.2:1 على أسطح الوضع الداكن */
   --primary: #D9EFF8;
   --info-bg: rgba(7, 155, 181, .14);
   --success-bg: rgba(14, 159, 110, .16);
@@ -196,4 +198,49 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 
 /* الشعار الرسمي كحلي: يوضع على خلفية بيضاء فوق الأسطح الداكنة */
-.login-art .brand img, [data-theme="dark"] img[src$="/logo.png"] { background: #fff; border-radius: 12px; padding: 3px; box-sizing: border-box; }
+.login-art .brand img, [data-theme="dark"] img[src*="/assets/logo"] { background: #fff; border-radius: 12px; padding: 3px; box-sizing: border-box; }
+
+/* ───────── تثبيت التطبيق (PWA) ───────── */
+.install-banner { position: fixed; z-index: 900; inset-inline: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 460px; margin-inline: auto;
+  display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-lg); transform: translateY(140%); opacity: 0; transition: transform .3s var(--ease), opacity .3s var(--ease); }
+.install-banner.show { transform: none; opacity: 1; }
+.install-banner img { border-radius: 10px; flex: none; background: #fff; }
+.install-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4; }
+.install-banner-text strong { font-size: 14px; }
+.install-banner-text span { font-size: 12.5px; color: var(--text-3); }
+body.has-tabs .install-banner { bottom: calc(84px + env(safe-area-inset-bottom)); }
+@media (min-width: 700px) { body.has-tabs .install-banner { bottom: 96px; } }
+@media (prefers-reduced-motion: reduce) { .install-banner { transition: none; } }
+.install-hero { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
+.install-hero img { border-radius: 14px; flex: none; background: #fff; }
+.install-hero strong { display: block; font-size: 16px; }
+.install-why { margin: 2px 0 0; font-size: 13px; }
+.install-steps { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.install-step { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+.install-step-no { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #fff; font-size: 12px; font-weight: 600; }
+[data-theme="dark"] .install-step-no { background: var(--turq); }
+.install-step-ic { flex: none; color: var(--turq-600); display: inline-flex; }
+
+/* ───────── طباعة: مظهر فاتح دائماً (حتى في الوضع الداكن) وإخفاء عناصر الواجهة ───────── */
+@media print {
+  :root, [data-theme="dark"] {
+    --bg: #FFFFFF; --surface: #FFFFFF; --surface-2: #F3F7FB; --border: #D5DFEA; --border-strong: #B9C8D8;
+    --text: #0C1E33; --text-2: #3E536B; --text-3: #5F7186; --primary: var(--navy);
+    --info-bg: #E9F7FA; --success-bg: #E7F7F0; --warning-bg: #FDF4E3; --danger-bg: #FCEBED; --turq-50: #E9F7FA;
+    --shadow-sm: none; --shadow: none; --shadow-lg: none;
+    color-scheme: light;
+  }
+  body { background: #fff !important; color: #0C1E33; font-size: 12px; }
+  *, *::before, *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .no-print, .toast-wrap, .modal-backdrop, .install-banner, .skip-link, [role="dialog"] { display: none !important; }
+  a[href]::after { content: none !important; }
+  h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+  /* وحدات صغيرة لا تنقسم؛ الحاويات الكبيرة (بطاقة جدول) يجب أن تنقسم وإلا تُدفع كاملة لصفحة جديدة تاركة فراغاً */
+  img, svg, canvas, tr, .kpi, .chart-box, .timeline-item { break-inside: avoid; page-break-inside: avoid; }
+  .card, .panel { break-inside: auto; }
+  thead { display: table-header-group; } /* تكرار رأس الجدول في كل صفحة */
+  table { width: 100% !important; }
+  .table-wrap, [data-scroll-x] { overflow: visible !important; }
+}
+

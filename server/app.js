@@ -2,15 +2,19 @@
 const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
+const compression = require('compression');
 const { createEmployeeRouter } = require('./routes/employee');
 const { createAdminRouter } = require('./routes/admin');
 const { createAccountsRouter } = require('./routes/accounts');
 const { createPortalRouter } = require('./routes/portal');
 const { createKioskRouter } = require('./routes/hr-attendance');
+const { createAssetVersioner } = require('./lib/static-cache');
 
 function createApp(config, db) {
   if (!db) throw new Error("createApp: db required");
   const app = express();
+  // ضغط gzip/brotli للنصوص (JS/CSS/HTML/JSON): كان حجم لوحة التحكم ~500KB غير مضغوط
+  app.use(compression({ threshold: 1024 }));
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 
@@ -71,19 +75,28 @@ function createApp(config, db) {
 
   // vendor assets served locally (no CDN; nothing leaves the company network)
   const nm = path.join(config.root, 'node_modules');
-  app.use('/vendor/chart.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'chart.js', 'dist', 'chart.umd.min.js')));
-  app.use('/vendor/jspdf.umd.min.js', (req, res) => res.sendFile(path.join(nm, 'jspdf', 'dist', 'jspdf.umd.min.js')));
-  app.use('/vendor/html2canvas.min.js', (req, res) => res.sendFile(path.join(nm, 'html2canvas-pro', 'dist', 'html2canvas-pro.min.js')));
-  app.use('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(nm, 'jsqr', 'dist', 'jsQR.js')));
-  app.use('/vendor/fonts', express.static(path.join(nm, '@fontsource', 'ibm-plex-sans-arabic', 'files'), { maxAge: '30d', immutable: true }));
-
   const pub = path.join(config.root, 'public');
+  const VENDOR = {
+    '/vendor/chart.umd.min.js': path.join(nm, 'chart.js', 'dist', 'chart.umd.min.js'),
+    '/vendor/jspdf.umd.min.js': path.join(nm, 'jspdf', 'dist', 'jspdf.umd.min.js'),
+    '/vendor/html2canvas.min.js': path.join(nm, 'html2canvas-pro', 'dist', 'html2canvas-pro.min.js'),
+    '/vendor/jsQR.js': path.join(nm, 'jsqr', 'dist', 'jsQR.js'),
+  };
+  const fontsDir = path.join(nm, '@fontsource', 'ibm-plex-sans-arabic', 'files');
+  // بصمة المحتوى: HTML بلا تخزين وروابطه مُبصَّمة؛ الملفات المُبصَّمة تُخزَّن سنة، وغيرها يُعاد التحقق منه (ETag قوي)
+  const assets = createAssetVersioner({ publicDir: pub, vendorMap: VENDOR, fontsDir });
+  app.get(['/admin', '/admin/', '/admin/index.html'], (req, res) => res.redirect(301, '/'));
+  app.use(assets.cacheHeaders);
+  const sendStatic = (file) => (req, res) => res.sendFile(file, { etag: false, lastModified: false, cacheControl: false });
+  for (const [url, file] of Object.entries(VENDOR)) app.get(url, sendStatic(file));
+  app.use('/vendor/fonts', express.static(fontsDir, { etag: false, lastModified: false, cacheControl: false }));
+
   app.get('/config.js', (req, res) => {
     res.type('application/javascript').setHeader('Cache-Control', 'no-store');
     res.send(`window.APP_CONFIG=${JSON.stringify({ demo: !!config.demo })};`);
   });
   // الروابط: «/» لوحة التحكم (بكلمة مرور)، «/survey» استبيان الموظفين، «/open-account» نموذج فتح حساب العملاء
-  const page = (file) => (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.sendFile(path.join(pub, file)); };
+  const page = (file) => (req, res) => assets.sendPage(res, path.join(pub, file));
   app.get('/', page('admin/index.html'));
   app.get(['/survey', '/survey/'], page('survey.html'));
   app.get(['/open-account', '/open-account/'], page('open-account.html'));
@@ -91,12 +104,12 @@ function createApp(config, db) {
   app.get(['/employee', '/employee/'], page('employee.html'));
   app.get(['/attendance-screen', '/attendance-screen/'], page('attendance-screen.html'));
   app.get('/employee-sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/employee'); res.sendFile(path.join(pub, 'employee-sw.js')); });
-  app.get('/employee.webmanifest', (req, res) => { res.type('application/manifest+json').setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'employee.webmanifest')); });
-  app.get(['/admin', '/admin/', '/admin/index.html'], (req, res) => res.redirect(301, '/'));
-  app.use('/admin', noStore, express.static(path.join(pub, 'admin'), { index: false }));
-  app.use(express.static(pub, { index: false, maxAge: '1h' }));
+  for (const m of ['employee.webmanifest', 'admin.webmanifest']) {
+    app.get('/' + m, (req, res) => { res.type('application/manifest+json').setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, m)); });
+  }
+  app.use(express.static(pub, { index: false, etag: false, lastModified: false, cacheControl: false }));
 
-  app.use((req, res) => res.status(404).sendFile(path.join(pub, '404.html')));
+  app.use((req, res) => assets.sendPage(res, path.join(pub, '404.html'), 404));
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'صيغة JSON غير صحيحة.' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'حجم البيانات كبير جداً.' });

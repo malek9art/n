@@ -123,16 +123,47 @@ async function listApplications(db, f = {}) {
   return { total, page, pages, page_size: pageSize, items: items.map((i) => ({ ...i, status_label: STATUS_LABEL[i.status] })) };
 }
 
-async function stats(db) {
+/** فرق التوقيت (ملي ثانية) لمنطقة زمنية في لحظة معينة — بلا مكتبات خارجية. */
+function tzOffsetMs(tz, date) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+/**
+ * حدود «هذا الشهر» و«نفس الفترة من الشهر الماضي» بتوقيت الشركة (لا بتوقيت الخادم: Vercel يعمل بـ UTC،
+ * فكان أول الشهر يُحسب قبل 3 ساعات من بدايته الفعلية في عدن).
+ */
+function monthWindows(tz = 'Asia/Aden', now = new Date()) {
+  let off;
+  try { off = tzOffsetMs(tz, now); } catch { off = 0; }
+  const local = new Date(now.getTime() + off);
+  const y = local.getUTCFullYear(), m = local.getUTCMonth();
+  const thisStart = Date.UTC(y, m, 1) - off;
+  const prevStart = Date.UTC(y, m - 1, 1) - off;
+  const prevEnd = Math.min(thisStart, prevStart + (now.getTime() - thisStart)); // نفس عدد الأيام المنقضية
+  const iso = (t) => new Date(t).toISOString();
+  return { thisStart: iso(thisStart), prevStart: iso(prevStart), prevEnd: iso(prevEnd) };
+}
+
+async function stats(db, { tz = 'Asia/Aden', now = new Date() } = {}) {
   const rows = (await db.prepare('SELECT status, COUNT(*) c FROM customer_applications GROUP BY status').all());
   const by = Object.fromEntries(AccountDef.STATUSES.map((s) => [s.value, 0]));
   for (const r of rows) by[r.status] = r.c;
-  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
+  const w = monthWindows(tz, now);
+  const count = async (sql, ...args) => (await db.prepare(sql).get(...args)).c;
+  const CREATED = 'SELECT COUNT(*) c FROM customer_applications WHERE created_at >= ? AND created_at < ?';
+  const APPROVED = "SELECT COUNT(*) c FROM customer_applications WHERE status = 'approved' AND reviewed_at >= ? AND reviewed_at < ?";
+  const end = new Date(now.getTime() + 1000).toISOString();
   return {
     total: rows.reduce((a, r) => a + r.c, 0),
     by_status: by,
-    this_month: (await db.prepare('SELECT COUNT(*) c FROM customer_applications WHERE created_at >= ?').get(monthStart.toISOString())).c,
-    approved_this_month: (await db.prepare("SELECT COUNT(*) c FROM customer_applications WHERE status = 'approved' AND reviewed_at >= ?").get(monthStart.toISOString())).c,
+    this_month: (await count(CREATED, w.thisStart, end)),
+    approved_this_month: (await count(APPROVED, w.thisStart, end)),
+    // للمقارنة العادلة: نفس عدد الأيام من الشهر الماضي (لا الشهر كاملاً)
+    last_month_to_date: (await count(CREATED, w.prevStart, w.prevEnd)),
+    approved_last_month_to_date: (await count(APPROVED, w.prevStart, w.prevEnd)),
+    month_start: w.thisStart,
   };
 }
 
@@ -215,5 +246,5 @@ async function buildCustomersWorkbook(db, filters) {
 
 module.exports = {
   CustomerError, STATUS_LABEL, FILE_LABEL, listBranches, sniffMime, decodeDocument, insertDocument, addEvent,
-  createApplication, listApplications, stats, getApplication, updateStatus, buildCustomersWorkbook,
+  createApplication, listApplications, stats, monthWindows, getApplication, updateStatus, buildCustomersWorkbook,
 };

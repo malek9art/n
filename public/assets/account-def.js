@@ -202,7 +202,7 @@
         if (f.type === 'text') s = s.replace(/\s+/g, ' ');
         if (f.id_number) {
           s = normalizeDigits(s).replace(/\s+/g, '').toUpperCase();
-          if (!/^[A-Z0-9\-\/]{4,30}$/.test(s)) return { error: 'رقم الوثيقة غير صالح' };
+          if (!/^[A-Z0-9/-]{4,30}$/.test(s)) return { error: 'رقم الوثيقة غير صالح' };
         }
         if (s.length > (f.max || 300)) return { error: 'النص أطول من المسموح (' + (f.max || 300) + ' حرف)' };
         if (f.min_words && s.split(' ').filter(Boolean).length < f.min_words) return { error: 'أدخل الاسم الرباعي (ثلاثة أسماء على الأقل)' };

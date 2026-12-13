@@ -22,7 +22,7 @@
     page = el('section', { class: 'pg' }, [
       el('div', { class: 'pg-accent' }),
       el('header', { class: 'pg-head' }, [
-        el('img', { src: '/assets/logo.png', alt: '', width: 46, height: 46 }),
+        el('img', { src: '/assets/logo-144.png', alt: '', width: 46, height: 46 }),
         el('div', { class: 'pg-brand' }, [el('strong', { text: company }), el('span', { dir: 'ltr', text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES' })]),
         el('div', { class: 'pg-title' }, [el('strong', { text: 'إيصال عهدة' }), el('span', { dir: 'ltr', text: c.reference })]),
       ]),
@@ -71,23 +71,12 @@
     pdf.hidden = false; pr.hidden = false;
     pr.onclick = function () { window.print(); };
     pdf.onclick = function () { downloadPdf(pdf); };
+    if (qs.get('download') === '1') PdfExport.waitAssets(root).then(function () { downloadPdf(pdf); });
+    else if (qs.get('print') === '1') PdfExport.waitAssets(root).then(function () { window.print(); });
   }
 
   function downloadPdf(btn) {
-    var status = document.getElementById('pdfStatus');
-    if (!window.jspdf || !window.html2canvas) { window.print(); return; }
-    UI.setBusy(btn, true, 'جارٍ الإنشاء…');
-    document.body.classList.add('rendering');
-    function done(msg) { status.textContent = msg; UI.setBusy(btn, false); document.body.classList.remove('rendering'); }
-    var imgs = Array.prototype.slice.call(root.querySelectorAll('img'));
-    Promise.all(imgs.map(function (im) { return im.complete ? null : new Promise(function (res) { im.onload = im.onerror = res; }); })).then(function () {
-      return window.html2canvas(page, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
-    }).then(function (canvas) {
-      var doc = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-      doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
-      doc.save(fileName);
-      done('تم تنزيل الإيصال.');
-    }).catch(function (e) { console.error(e); done('تعذّر إنشاء الملف مباشرة؛ استخدم «طباعة» ثم «حفظ بتنسيق PDF».'); });
+    PdfExport.save([page], { fileName: fileName, title: document.title, btn: btn, status: document.getElementById('pdfStatus'), doneText: function () { return 'تم تنزيل الإيصال.'; } });
   }
 
   function fail(e) {

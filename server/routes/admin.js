@@ -134,6 +134,15 @@ function createAdminRouter({ db, config }) {
   const need = (perm) => (req, res, next) => (can(req.admin, perm) ? next() : res.status(403).json({ error: 'ليست لديك صلاحية لهذا الإجراء.' }));
   const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
 
+  // فحص الجلسة عند فتح اللوحة: يرد 200 دائماً (authenticated=false بدل 401) حتى لا تظهر أخطاء شبكة في وحدة التحكم قبل تسجيل الدخول
+  router.get('/session', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const s = (await loadSession(req));
+    if (!s) return res.json({ authenticated: false, demo: config.demo });
+    const admin = { id: s.admin_id, username: s.username, full_name: s.full_name, role: s.role, scopes: s.scopes };
+    res.json({ authenticated: true, csrf: s.csrf_token, demo: config.demo, user: userOut(admin) });
+  }));
+
   router.post('/login', wrap(async (req, res) => {
     const lim = loginLimiter(`login:${req.ip}`);
     if (!lim.allowed) return res.status(429).json({ error: 'محاولات كثيرة، حاول لاحقاً.' });
@@ -696,7 +705,7 @@ function createAdminRouter({ db, config }) {
     const csv = String(req.body?.csv || '');
     if (!csv.trim()) throw bad('الملف فارغ');
     if (csv.length > 2_000_000) throw bad('الملف كبير جداً');
-    const lines = csv.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+    const lines = csv.replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l.trim());
     const parse = (line) => {
       const out = []; let cur = ''; let q = false;
       for (let i = 0; i < line.length; i++) {
@@ -842,19 +851,23 @@ function createAdminRouter({ db, config }) {
     }
   });
 
-  router.get('/customers', need('view_customers'), wrap(async (req, res) => {
-    const q = req.query;
+  /** فلاتر سجلات العملاء من الرابط — دالة واحدة للقائمة وتصدير Excel وتقرير PDF حتى تتطابق النتائج دائماً. */
+  function customerFilters(q) {
     const f = { q: q.q ? String(q.q) : '', status: q.status ? String(q.status) : '', account_type: q.account_type ? String(q.account_type) : '',
-      branch: q.branch ? int(q.branch, { min: 1 }) : null, from: q.from ? isoOrNull(q.from, 'التاريخ') : null, to: q.to ? String(q.to).slice(0, 10) : null,
-      page: q.page, page_size: q.page_size };
+      branch: q.branch ? int(q.branch, { min: 1 }) : null, from: q.from ? isoOrNull(q.from, 'التاريخ') : null, to: q.to ? String(q.to).slice(0, 10) : null };
     if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
+    if (f.account_type) oneOf(f.account_type, ['individual', 'business'], 'نوع الحساب');
     if (f.to && Number.isNaN(Date.parse(f.to))) throw bad('التاريخ غير صالح');
+    return f;
+  }
+
+  router.get('/customers', need('view_customers'), wrap(async (req, res) => {
+    const f = { ...customerFilters(req.query), page: req.query.page, page_size: req.query.page_size };
     res.json({ ...(await customers.listApplications(db, f)), stats: (await customers.stats(db)), form_open: (await getSettings(db, 0)).accounts_form_open === '1', branches: (await customers.listBranches(db)) });
   }));
 
   router.get('/customers/export.xlsx', need('export_customers'), wrap(async (req, res) => {
-    const f = { q: req.query.q ? String(req.query.q) : '', status: req.query.status ? String(req.query.status) : '', account_type: req.query.account_type ? String(req.query.account_type) : '' };
-    if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
+    const f = customerFilters(req.query); // كانت تتجاهل الفرع والتاريخ فيختلف الملف عن القائمة المعروضة
     const { buffer, count } = await customers.buildCustomersWorkbook(db, f);
     (await audit(db, req, 'customers_exported', { entityType: 'customer', details: { count, status: f.status || 'all' } }));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -865,10 +878,7 @@ function createAdminRouter({ db, config }) {
   /** بيانات تقرير PDF لعدة سجلات (حسب الفلاتر). full=1 يضيف الملف الكامل لكل عميل (حتى 150 سجلاً). */
   router.get('/customers/report', need('export_customers'), wrap(async (req, res) => {
     const q = req.query;
-    const f = { q: q.q ? String(q.q) : '', status: q.status ? String(q.status) : '', account_type: q.account_type ? String(q.account_type) : '',
-      branch: q.branch ? int(q.branch, { min: 1 }) : null, from: q.from ? isoOrNull(q.from, 'التاريخ') : null, to: q.to ? String(q.to).slice(0, 10) : null };
-    if (f.status && f.status !== 'open') oneOf(f.status, Object.keys(customers.STATUS_LABEL), 'الحالة');
-    if (f.to && Number.isNaN(Date.parse(f.to))) throw bad('التاريخ غير صالح');
+    const f = customerFilters(q);
     const full = bool(q.full);
     const limit = full ? 150 : 2000;
     const list = await customers.listApplications(db, { ...f, page: 1, page_size: 100000 });
