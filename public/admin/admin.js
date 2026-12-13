@@ -307,10 +307,19 @@
     var backdrop = el('div', { class: 'nav-backdrop', 'aria-hidden': 'true', onclick: function () { setNavOpen(false); } });
     var title = el('div', { class: 'page-title' });
     var installBtn = window.PwaInstall ? PwaInstall.button({ className: 'btn btn-ghost btn-sm install-btn', label: 'تثبيت' }) : null;
+    var heroTitle = el('h2', { class: 'workspace-hero-title', text: '' });
+    var heroSub = el('p', { class: 'workspace-hero-sub', text: '' });
+    var heroBand = el('div', { class: 'workspace-hero-band' }, [
+      el('div', { class: 'workspace-hero-inner' }, [
+        el('p', { class: 'workspace-eyebrow', text: 'أبو حذيفة للصرافة والتحويلات' }),
+        heroTitle,
+        heroSub,
+      ]),
+    ]);
     var top = el('header', { class: 'topbar' }, [menuBtn, title, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select, installBtn]);
     var page = el('main', { class: 'page', id: 'page', tabindex: '-1' });
-    app.appendChild(el('div', { class: 'shell' }, [nav, backdrop, el('div', { class: 'content' }, [top, page])]));
-    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch, menuBtn: menuBtn };
+    app.appendChild(el('div', { class: 'shell' }, [nav, backdrop, el('div', { class: 'content' }, [top, heroBand, page])]));
+    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch, menuBtn: menuBtn, heroTitle: heroTitle, heroSub: heroSub };
     setWs(currentWs());
   }
   /** فتح/إغلاق القائمة الجانبية على الشاشات الصغيرة مع تحديث حالة الإتاحة وإعادة التركيز. */
@@ -331,6 +340,8 @@
     try { localStorage.setItem('hs_ws', id); } catch (e) { /* ignore */ }
     var w = WORKSPACES.filter(function (x) { return x.id === id; })[0];
     shell.brandSub.textContent = w ? w.sub : '';
+    if (shell.heroTitle) shell.heroTitle.textContent = w ? w.label : '';
+    if (shell.heroSub) shell.heroSub.textContent = w ? w.sub : '';
     shell.nav.querySelectorAll('[data-ws]').forEach(function (n) {
       if (n.classList.contains('ws-tab')) { n.classList.toggle('active', n.dataset.ws === id); n.setAttribute('aria-selected', n.dataset.ws === id ? 'true' : 'false'); return; }
       n.hidden = !(n.dataset.ws === id || n.dataset.ws === 'common');

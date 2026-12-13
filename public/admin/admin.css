@@ -1,4 +1,5 @@
 /* ───────── لوحة تحكم المدير ───────── */
+html, body { overflow-x: clip; }
 body { background: var(--bg); }
 .boot { display: grid; place-items: center; min-height: 100vh; color: var(--turq); }
 
@@ -21,7 +22,7 @@ body { background: var(--bg); }
 /* shell */
 .nav-backdrop { display: none; }
 @media (max-width: 980px) { .nav-backdrop { display: block; } }
-.shell { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .sidebar { position: sticky; top: 0; height: 100vh; overflow: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 18px 14px; display: flex; flex-direction: column; gap: 4px; }
 .side-brand { display: flex; gap: 10px; align-items: center; padding: 4px 8px 18px; }
 .side-brand img { border-radius: 10px; }
@@ -57,7 +58,28 @@ body { background: var(--bg); }
 @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(14,159,110,0); } 100% { box-shadow: 0 0 0 0 rgba(14,159,110,0); } }
 .mobile-menu { display: none; }
 
-.page { padding: 24px 28px 48px; max-width: 1440px; width: 100%; animation: pageIn .3s var(--ease); }
+/* workspace hero band */
+.workspace-hero-band {
+  background: linear-gradient(160deg, #0B3A70 0%, #061F3F 100%);
+  color: #fff;
+  padding: 20px 28px 22px;
+  position: relative;
+  overflow: hidden;
+}
+.workspace-hero-band::after {
+  content: '';
+  position: absolute;
+  inset: auto -100px -140px auto;
+  width: 360px; height: 360px; border-radius: 50%;
+  border: 50px solid rgba(217,239,248,.06);
+  pointer-events: none;
+}
+.workspace-hero-inner { max-width: 1440px; position: relative; }
+.workspace-eyebrow { font-size: 12px; color: rgba(217,239,248,.72); margin-bottom: 4px; letter-spacing: .01em; }
+.workspace-hero-title { font-size: clamp(22px, 3vw, 28px); font-weight: 700; color: #fff; margin: 0; line-height: 1.25; }
+.workspace-hero-sub { font-size: 13.5px; color: rgba(217,239,248,.78); margin-top: 6px; line-height: 1.7; }
+
+.page { padding: 24px 28px 48px; max-width: 1440px; width: 100%; animation: pageIn .3s var(--ease); position: relative; }
 @keyframes pageIn { from { opacity: 0; transform: translateY(6px); } }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
 .page-head h1 { font-size: 24px; color: var(--primary); }
@@ -328,6 +350,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .grid-2, .grid-3, .plan, .settings-grid { grid-template-columns: 1fr; }
   .span-2 { grid-column: auto; }
   .topbar { padding: 10px 14px; flex-wrap: wrap; }
+  .workspace-hero-band { padding: 16px 14px 18px; }
   .page { padding: 18px 14px 40px; }
   .survey-select { min-width: 0; flex: 1; }
   .login-page { grid-template-columns: 1fr; }

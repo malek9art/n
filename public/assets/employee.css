@@ -2,15 +2,42 @@
 .emp-main { max-width: 760px; }
 body.has-tabs .emp-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .emp-stack { display: flex; flex-direction: column; gap: 16px; animation: rise .35s var(--ease); }
-.emp-hello h1 { font-size: 22px; color: var(--primary); margin-bottom: 4px; }
+.emp-hello {
+  background: linear-gradient(160deg, #0B3A70 0%, #061F3F 100%);
+  color: #fff;
+  margin: -28px calc(50% - 50vw) 8px;
+  padding: 28px calc(50vw - 50% + 20px) 26px;
+  position: relative;
+  overflow: hidden;
+}
+.emp-hello::after {
+  content: '';
+  position: absolute;
+  inset: auto -80px -120px auto;
+  width: 280px; height: 280px; border-radius: 50%;
+  border: 44px solid rgba(217,239,248,.06);
+  pointer-events: none;
+}
+.emp-hello h1 { font-size: 22px; color: #fff; margin-bottom: 4px; position: relative; }
+.emp-hello p, .emp-hello .muted { color: rgba(217,239,248,.82); position: relative; }
+.emp-hello .emp-back { color: rgba(217,239,248,.78); position: relative; }
+.emp-hello .emp-back:hover { color: #fff; }
+.emp-hello .btn-primary { position: relative; background: var(--turq); box-shadow: none; }
+.emp-hello .btn-primary:hover:not(:disabled) { background: var(--turq-600); }
+.emp-hello .btn-ghost { color: rgba(217,239,248,.85); }
+.emp-hello .btn-ghost:hover:not(:disabled) { background: rgba(255,255,255,.1); color: #fff; }
+.emp-hello .btn-secondary { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.25); }
+.emp-hello .btn-secondary:hover:not(:disabled) { background: rgba(255,255,255,.2); }
 .emp-center { text-align: center; margin-top: 14px; }
 .emp-badge-lg { width: 48px; height: 48px; border-radius: 14px; }
 .emp-demo { margin-top: 14px; font-size: 13px; }
 .emp-empty { padding: 10px 0; }
 .emp-state { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 32px 20px; }
 
-.emp-who { display: flex; flex-direction: column; line-height: 1.25; text-align: left; font-size: 12px; color: var(--text-3); }
-.emp-who strong { color: var(--text); font-size: 13px; font-weight: 600; text-align: right; }
+.emp-who { display: flex; flex-direction: column; line-height: 1.25; text-align: left; font-size: 12px; color: rgba(217,239,248,.72); }
+.emp-who strong { color: #fff; font-size: 13px; font-weight: 600; text-align: right; }
+.topbar .emp-who { color: rgba(217,239,248,.72); }
+.topbar .emp-who strong { color: #fff; }
 
 .emp-card { padding: 18px 20px; }
 .emp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
@@ -58,17 +85,18 @@ a.emp-row:hover strong { color: var(--turq-600); }
 .emp-row-actions { display: flex; gap: 6px; }
 
 /* شريط التنقل السفلي (نمط تطبيقات الجوال) */
-.emp-tabs { position: fixed; inset-inline: 0; bottom: 0; z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); background: rgba(255, 255, 255, .94); backdrop-filter: saturate(180%) blur(14px); border-top: 1px solid var(--border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
-.emp-tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; border-radius: 10px; color: var(--text-3); font-size: 11.5px; text-decoration: none !important; }
-.emp-tab:hover { color: var(--text); }
-.emp-tab.active { color: var(--navy); font-weight: 600; background: var(--turq-50); }
-.emp-tab:focus-visible { outline: none; box-shadow: var(--ring); }
-.emp-dot { position: absolute; top: 2px; inset-inline-start: calc(50% + 4px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; }
+.emp-tabs { position: fixed; inset-inline: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); background: linear-gradient(160deg, #0F3D6E, #082D59); border: 1px solid rgba(255,255,255,.1); border-radius: 20px; box-shadow: 0 8px 28px rgba(8,45,89,.28); padding: 6px; }
+.emp-tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px; border-radius: 14px; color: rgba(217,239,248,.72); font-size: 11.5px; text-decoration: none !important; transition: background .15s, color .15s; }
+.emp-tab:hover { color: #fff; background: rgba(255,255,255,.06); }
+.emp-tab.active { color: #fff; font-weight: 600; background: rgba(7,155,181,.28); box-shadow: inset 0 0 0 1px rgba(127,223,239,.18); }
+.emp-tab:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(7,155,181,.35); }
+.emp-dot { position: absolute; top: 2px; inset-inline-start: calc(50% + 4px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #E85D6A; color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; box-shadow: 0 0 0 2px #0B3563; }
 
 @media (min-width: 900px) {
-  .emp-tabs { inset-inline: auto; left: 50%; transform: translateX(-50%); bottom: 16px; width: 560px; border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow-lg); padding: 6px; }
+  .emp-tabs { inset-inline: auto; left: 50%; transform: translateX(-50%); bottom: 16px; width: min(560px, calc(100vw - 32px)); border-radius: 22px; padding: 6px; }
 }
 @media (max-width: 560px) {
+  .emp-hello { margin-top: -18px; padding: 22px calc(50vw - 50% + 14px) 22px; }
   .emp-dl { grid-template-columns: 1fr 1fr; gap: 10px 14px; }
   .emp-card { padding: 16px; }
   .emp-who { display: none; }
@@ -76,8 +104,8 @@ a.emp-row:hover strong { color: var(--turq-600); }
   .emp-row-actions { width: 100%; }
   .emp-row-actions .btn { flex: 1; justify-content: center; }
 }
-[data-theme="dark"] .emp-tabs { background: rgba(12, 31, 54, .94); }
-[data-theme="dark"] .emp-tab.active { color: var(--primary); background: var(--info-bg); }
+[data-theme="dark"] .emp-tabs { background: linear-gradient(160deg, #123a63, #0b2342); border-color: rgba(255,255,255,.08); }
+[data-theme="dark"] .emp-tab.active { color: #fff; background: rgba(7,155,181,.24); }
 
 /* ───────── الطلبات ───────── */
 .emp-hello-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
