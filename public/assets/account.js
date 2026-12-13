@@ -62,7 +62,6 @@
 
     var form = el('form', { novalidate: true, autocomplete: 'on' });
     form.appendChild(el('div', { class: 'hp', 'aria-hidden': 'true' }, [el('label', { text: 'Website' }), el('input', { name: 'website', tabindex: '-1', autocomplete: 'off', id: 'hpField' })]));
-    var n = 0;
     D.SECTIONS.forEach(function (s) {
       var sec = el('section', { class: 'card af-section', 'aria-labelledby': 'sec_' + s.key });
       var num = el('span', { class: 'num', text: '' });
@@ -73,7 +72,6 @@
       sec.appendChild(grid);
       state.sectionNodes[s.key] = { node: sec, num: num, def: s };
       form.appendChild(sec);
-      n++;
     });
     var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
     var btn = el('button', { class: 'btn btn-accent btn-lg', type: 'submit' }, [icon('check', 20), state.staff ? 'حفظ الطلب' : 'إرسال الطلب']);
@@ -276,7 +274,7 @@
 
   // ───────────── uploads ─────────────
   function renderUpload(f, id, describedBy) {
-    var input = el('input', { type: 'file', id: id, accept: 'image/jpeg,image/png,image/webp,application/pdf,image/*', 'aria-describedby': describedBy });
+    var input = el('input', { type: 'file', id: id, accept: 'image/jpeg,image/png,image/webp,application/pdf,image/*', 'aria-describedby': describedBy, 'aria-label': f.label });
     var box = el('div', { class: 'upload' });
     function draw() {
       clear(box);

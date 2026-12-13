@@ -6,7 +6,7 @@
   if (m) { try { localStorage.setItem(STORE, m[1]); } catch (e) { /* وضع التصفح الخاص */ } history.replaceState(null, '', location.pathname); }
   var key = m ? m[1] : (function () { try { return localStorage.getItem(STORE); } catch (e) { return null; } })();
   var $ = function (id) { return document.getElementById(id); };
-  var timer = null, tick = null, until = 0, total = 30, offset = 0;
+  var timer = null, until = 0, total = 30, offset = 0;
 
   function showError(text) {
     $('body').hidden = true;
@@ -46,7 +46,7 @@
     });
   }
   if (!key) { showError('افتح هذه الشاشة من الرابط الذي أنشأته الموارد البشرية في لوحة التحكم (الورديات والحضور ← شاشة الحضور في الفرع).'); return; }
-  tick = setInterval(clock, 1000);
+  setInterval(clock, 1000);
   load();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
 

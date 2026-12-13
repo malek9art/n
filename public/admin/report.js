@@ -12,7 +12,7 @@
 
   function cover(title, sub, meta) {
     return el('header', { class: 'r-cover' }, [
-      el('img', { src: '/assets/logo.png', alt: '', width: 72, height: 72 }),
+      el('img', { src: '/assets/logo-144.png', alt: '', width: 72, height: 72 }),
       el('div', null, [el('h1', { text: title }), el('p', { text: sub })]),
       el('div', { class: 'meta' }, meta.map(function (m) { return el('div', { text: m }); })),
     ]);
@@ -147,7 +147,7 @@
     var pg = el('section', { class: 'pg' }, [
       el('div', { class: 'pg-accent' }),
       el('header', { class: 'pg-head' }, [
-        el('img', { src: '/assets/logo.png', alt: '', width: 46, height: 46 }),
+        el('img', { src: '/assets/logo-144.png', alt: '', width: 46, height: 46 }),
         el('div', { class: 'pg-brand' }, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات' }), el('span', { dir: 'ltr', text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES' })]),
         el('div', { class: 'pg-title' }, [el('strong', { text: title }), sub ? el('span', { text: sub }) : null]),
       ]),
@@ -323,40 +323,10 @@
     if (qs.get('download') === '1') waitImages().then(function () { downloadPdf(btn); });
     else if (qs.get('print') === '1') waitImages().then(function () { window.print(); });
   }
-  function waitImages() {
-    var imgs = Array.prototype.slice.call(root.querySelectorAll('img'));
-    return Promise.all(imgs.map(function (im) { return im.complete ? null : new Promise(function (res) { im.onload = im.onerror = res; }); }))
-      .then(function () { return document.fonts && document.fonts.ready; });
-  }
-  /** تنزيل ملف PDF حقيقي: كل صفحة A4 تُرسم كصورة عالية الدقة (تحافظ على الخط العربي والتصميم كما يظهر). */
+  function waitImages() { return PdfExport.waitAssets(root); }
+  /** تنزيل ملف PDF حقيقي (انظر /assets/pdf-export.js). */
   function downloadPdf(btn) {
-    if (!window.jspdf || !window.html2canvas) { window.print(); return; }
-    var status = document.getElementById('pdfStatus');
-    UI.setBusy(btn, true, 'جارٍ الإنشاء…');
-    document.body.classList.add('rendering');
-    var pdf = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    pdf.setProperties({ title: docTitle, creator: 'أبو حذيفة للصرافة والتحويلات' });
-    var scale = pages.length > 12 ? 1.6 : 2;
-    var i = 0;
-    function next() {
-      if (i >= pages.length) {
-        pdf.save(fileName);
-        status.textContent = 'تم تنزيل الملف (' + pages.length + ' صفحة).';
-        UI.setBusy(btn, false); document.body.classList.remove('rendering');
-        return;
-      }
-      status.textContent = 'جارٍ تجهيز الصفحة ' + (i + 1) + ' من ' + pages.length + '…';
-      window.html2canvas(pages[i].pg, { scale: scale, backgroundColor: '#ffffff', useCORS: true, logging: false }).then(function (canvas) {
-        if (i > 0) pdf.addPage('a4', 'portrait');
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
-        i++; setTimeout(next, 0);
-      }).catch(function (e) {
-        console.error(e);
-        status.textContent = 'تعذّر إنشاء الملف مباشرة؛ استخدم «طباعة» ثم «حفظ بتنسيق PDF».';
-        UI.setBusy(btn, false); document.body.classList.remove('rendering');
-      });
-    }
-    waitImages().then(next);
+    PdfExport.save(pages.map(function (p) { return p.pg; }), { fileName: fileName, title: docTitle, btn: btn, status: document.getElementById('pdfStatus') });
   }
 
   function finish() {

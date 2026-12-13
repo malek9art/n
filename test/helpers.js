@@ -20,7 +20,7 @@ async function pgAdmin(url, sql) {
 }
 
 /** يبدأ خادماً على قاعدة بيانات مؤقتة؛ seed=true يملؤها ببيانات تجريبية (34 إجابة). */
-async function startServer({ seed = true } = {}) {
+async function startServer({ seed = true, customers = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-test-'));
   // TEST_PG_URL=postgres://… يشغّل نفس الاختبارات على PostgreSQL في مخطط مؤقت يُحذف بعد الانتهاء
   const pgUrl = process.env.TEST_PG_URL;
@@ -29,7 +29,7 @@ async function startServer({ seed = true } = {}) {
   const env = { ...process.env, ...(pgUrl ? { PG_SCHEMA: schema, PG_SET_SEARCH_PATH: '1' } : {}) };
   if (pgUrl) await pgAdmin(pgUrl, `CREATE SCHEMA ${schema}`);
   if (seed) {
-    execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'scripts', 'seed-demo.js'), `--db=${dbFile}`], { stdio: 'pipe', env });
+    execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'scripts', 'seed-demo.js'), `--db=${dbFile}`, ...(customers ? ['--customers'] : [])], { stdio: 'pipe', env });
   }
   const config = loadConfig({ demo: true, dbFile, backupDir: path.join(dir, 'backups'), cookieSecure: false });
   const db = (await openDatabase(dbFile, pgUrl ? { schema, searchPathOption: true } : {}));

@@ -4,7 +4,6 @@ const { loadDataset, scored } = require('./analytics');
 const { SCALES } = require('../db/surveyTemplate');
 
 const NAVY = 'FF082D59';
-const TURQ = 'FF079BB5';
 const ICE = 'FFD9EFF8';
 
 function styleHeader(row) {

@@ -22,7 +22,7 @@
       el('div', { class: 'pg-accent' }),
       draft ? el('div', { class: 'ct-watermark' }, el('span', { text: 'مسودة' })) : null,
       el('header', { class: 'pg-head' }, [
-        el('img', { src: '/assets/logo.png', alt: '', width: 46, height: 46 }),
+        el('img', { src: '/assets/logo-144.png', alt: '', width: 46, height: 46 }),
         el('div', { class: 'pg-brand' }, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات' }), el('span', { dir: 'ltr', text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES' })]),
         el('div', { class: 'pg-title' }, [el('strong', { text: 'عقد عمل' }), el('span', { dir: 'ltr', text: ref })]),
       ]),
@@ -91,30 +91,12 @@
     if (qs.get('download') === '1') waitAssets().then(function () { downloadPdf(pdf); });
   }
 
-  function waitAssets() {
-    var imgs = Array.prototype.slice.call(root.querySelectorAll('img'));
-    return Promise.all(imgs.map(function (im) { return im.complete ? null : new Promise(function (res) { im.onload = im.onerror = res; }); }))
-      .then(function () { return document.fonts && document.fonts.ready; });
-  }
+  function waitAssets() { return PdfExport.waitAssets(root); }
   function downloadPdf(btn) {
-    var status = document.getElementById('pdfStatus');
-    if (!window.jspdf || !window.html2canvas) { window.print(); return; }
-    UI.setBusy(btn, true, 'جارٍ الإنشاء…');
-    document.body.classList.add('rendering');
-    var doc = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    doc.setProperties({ title: docTitle, creator: 'أبو حذيفة للصرافة والتحويلات' });
-    var i = 0;
-    function done(msg) { status.textContent = msg; UI.setBusy(btn, false); document.body.classList.remove('rendering'); }
-    function next() {
-      if (i >= pages.length) { doc.save(fileName); return done('تم تنزيل العقد (' + pages.length + ' صفحة).'); }
-      status.textContent = 'جارٍ تجهيز الصفحة ' + (i + 1) + ' من ' + pages.length + '…';
-      window.html2canvas(pages[i].pg, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false }).then(function (canvas) {
-        if (i > 0) doc.addPage('a4', 'portrait');
-        doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
-        i++; setTimeout(next, 0);
-      }).catch(function (e) { console.error(e); done('تعذّر إنشاء الملف مباشرة؛ استخدم «طباعة» ثم «حفظ بتنسيق PDF».'); });
-    }
-    waitAssets().then(next);
+    PdfExport.save(pages.map(function (p) { return p.pg; }), {
+      fileName: fileName, title: docTitle, btn: btn, status: document.getElementById('pdfStatus'),
+      doneText: function (n) { return 'تم تنزيل العقد (' + n + ' صفحة).'; },
+    });
   }
 
   function fail(e) {

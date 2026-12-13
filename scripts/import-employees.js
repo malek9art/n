@@ -12,7 +12,7 @@ const { generateAccessCode, hashAccessCode } = require('../server/lib/security')
 (async () => {
 const { db, args, config } = (await open());
 if (!args.file) { console.error('حدد الملف: --file employees.csv'); process.exit(1); }
-const lines = fs.readFileSync(args.file, 'utf8').replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+const lines = fs.readFileSync(args.file, 'utf8').replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l.trim());
 const split = (l) => l.split(/[,;\t]/).map((x) => x.trim().replace(/^"|"$/g, ''));
 let start = /employee_number|الرقم/.test(lines[0]) ? 1 : 0;
 const codes = [];

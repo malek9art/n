@@ -141,5 +141,7 @@
 }
 @media screen and (max-width: 860px) { .pages { zoom: .5; } }
 body.rendering .pg { box-shadow: none; }
+/* أثناء إنشاء PDF تُلتقط الصفحات بحجمها الحقيقي حتى على الجوال (التصغير للعرض فقط) */
+body.rendering .pages { zoom: 1; }
 /* المسافة بين الحروف تفصل الحروف العربية عند رسم الصفحة كصورة PDF */
 .pg h1, .pg h2, .pg h3, .pg h4, .pg strong { letter-spacing: 0; }

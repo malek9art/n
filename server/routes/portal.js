@@ -44,16 +44,30 @@ function createPortalRouter({ db, config }) {
     return csrf;
   }
 
-  async function requireEmployee(req, res, next) {
+  /** يقرأ جلسة الموظف من الكوكي؛ null = لا جلسة، false = جلسة منتهية/ملغاة (يُمسح الكوكي) */
+  async function loadEmployee(req, res) {
     const s = verifyToken(parseCookies(req.headers.cookie)[COOKIE], config.secret);
-    if (!s) return fail(res, 401, 'يرجى تسجيل الدخول.');
+    if (!s) return null;
     const row = await db.prepare(`SELECT e.id, e.employee_number, e.full_name, e.job_title, e.is_active, d.name AS department_name,
         a.session_version, a.is_enabled, a.must_change FROM employees e JOIN employee_accounts a ON a.employee_id = e.id
         LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?`).get(s.eid);
     if (!row || !row.is_active || !row.is_enabled || row.session_version !== s.sv) {
       res.setHeader('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure, sameSite: 'Lax' }));
-      return fail(res, 401, 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً.');
+      return false;
     }
+    return { row, s };
+  }
+  const meOut = async (e, csrf) => ({
+    csrf, must_change: !!e.must_change,
+    employee: { id: e.id, employee_number: e.employee_number, full_name: e.full_name, job_title: e.job_title, department_name: e.department_name },
+    unread: (await db.prepare('SELECT COUNT(*) c FROM employee_notifications WHERE employee_id = ? AND read_at IS NULL').get(e.id)).c,
+  });
+
+  async function requireEmployee(req, res, next) {
+    const got = await loadEmployee(req, res);
+    if (got === null) return fail(res, 401, 'يرجى تسجيل الدخول.');
+    if (got === false) return fail(res, 401, 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً.');
+    const { row, s } = got;
     if (!['GET', 'HEAD'].includes(req.method)) {
       const a = Buffer.from(req.get('x-csrf-token') || ''); const b = Buffer.from(s.csrf);
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return fail(res, 403, 'طلب غير صالح (CSRF).');
@@ -92,17 +106,17 @@ function createPortalRouter({ db, config }) {
     res.json({ ok: true });
   });
 
+  // فحص الجلسة عند فتح البوابة: 200 دائماً (authenticated=false بدل 401) لتفادي أخطاء الشبكة في وحدة التحكم
+  router.get('/session', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const got = await loadEmployee(req, res);
+    if (!got) return res.json({ authenticated: false });
+    res.json({ authenticated: true, ...(await meOut(got.row, got.s.csrf)) });
+  }));
+
   router.use(wrap(requireEmployee));
 
-  router.get('/me', wrap(async (req, res) => {
-    const e = req.emp;
-    const unread = (await db.prepare('SELECT COUNT(*) c FROM employee_notifications WHERE employee_id = ? AND read_at IS NULL').get(e.id)).c;
-    res.json({
-      csrf: e.csrf, must_change: !!e.must_change,
-      employee: { id: e.id, employee_number: e.employee_number, full_name: e.full_name, job_title: e.job_title, department_name: e.department_name },
-      unread,
-    });
-  }));
+  router.get('/me', wrap(async (req, res) => { res.json(await meOut(req.emp, req.emp.csrf)); }));
 
   router.post('/password', wrap(async (req, res) => {
     const acc = await db.prepare('SELECT * FROM employee_accounts WHERE employee_id = ?').get(req.emp.id);
