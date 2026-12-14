@@ -1,48 +1,32 @@
 /* بوابة الموظف — تُبنى فوق base.css و survey.css */
 .emp-main { max-width: 760px; }
 body.has-tabs .emp-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-.emp-stack { display: flex; flex-direction: column; gap: 16px; animation: rise .35s var(--ease); }
-.emp-hello {
-  background: linear-gradient(160deg, #0B3A70 0%, #061F3F 100%);
-  color: #fff;
-  margin: -28px calc(50% - 50vw) 8px;
-  padding: 28px calc(50vw - 50% + 20px) 26px;
-  position: relative;
-  overflow: hidden;
-}
-.emp-hello::after {
-  content: '';
-  position: absolute;
-  inset: auto -80px -120px auto;
-  width: 280px; height: 280px; border-radius: 50%;
-  border: 44px solid rgba(217,239,248,.06);
-  pointer-events: none;
-}
-.emp-hello h1 { font-size: 22px; color: #fff; margin-bottom: 4px; position: relative; }
-.emp-hello p, .emp-hello .muted { color: rgba(217,239,248,.82); position: relative; }
-.emp-hello .emp-back { color: rgba(217,239,248,.78); position: relative; }
-.emp-hello .emp-back:hover { color: #fff; }
-.emp-hello .btn-primary { position: relative; background: var(--turq); box-shadow: none; }
-.emp-hello .btn-primary:hover:not(:disabled) { background: var(--turq-600); }
-.emp-hello .btn-ghost { color: rgba(217,239,248,.85); }
-.emp-hello .btn-ghost:hover:not(:disabled) { background: rgba(255,255,255,.1); color: #fff; }
-.emp-hello .btn-secondary { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.25); }
-.emp-hello .btn-secondary:hover:not(:disabled) { background: rgba(255,255,255,.2); }
+.emp-stack { display: flex; flex-direction: column; gap: 16px; animation: rise .35s var(--ease); position: relative; isolation: isolate; }
+/* رأس كل صفحة على الشريط الكحلي (النموذج ب)، وتتداخل البطاقة التالية معه */
+.emp-hello { position: relative; color: #fff; padding: 2px 0 58px; margin-bottom: -42px; }
+.emp-hello::before { content: ''; position: absolute; z-index: -1; top: -80px; bottom: 0; inset-inline: calc(50% - 50vw); background: var(--band); pointer-events: none; }
+.emp-hello h1 { font-size: 24px; color: #fff; margin-bottom: 4px; }
+.emp-hello .muted, .emp-hello p { color: #BBD0E8; }
+.emp-hello .btn-primary { background: var(--turq-300); color: var(--navy-900); font-weight: 600; box-shadow: 0 10px 22px -10px rgba(47, 195, 220, .9); }
+.emp-hello .btn-primary:hover:not(:disabled) { background: #5ED3E7; }
+.emp-hello .btn-secondary, .emp-hello .btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .22); color: #fff; }
+.emp-hello .badge { background: rgba(255, 255, 255, .14); color: #fff; }
+.emp-hello > :only-child { margin-bottom: 0; }
+/* رأس بلا بطاقة بعده (حالة فارغة/خطأ): لا تداخل */
+.emp-hello:last-child { margin-bottom: 0; padding-bottom: 28px; }
 .emp-center { text-align: center; margin-top: 14px; }
 .emp-badge-lg { width: 48px; height: 48px; border-radius: 14px; }
 .emp-demo { margin-top: 14px; font-size: 13px; }
 .emp-empty { padding: 10px 0; }
 .emp-state { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 32px 20px; }
 
-.emp-who { display: flex; flex-direction: column; line-height: 1.25; text-align: left; font-size: 12px; color: rgba(217,239,248,.72); }
-.emp-who strong { color: #fff; font-size: 13px; font-weight: 600; text-align: right; }
-.topbar .emp-who { color: rgba(217,239,248,.72); }
-.topbar .emp-who strong { color: #fff; }
+.emp-who { display: flex; flex-direction: column; line-height: 1.25; text-align: left; font-size: 12px; color: var(--text-3); }
+.emp-who strong { color: var(--text); font-size: 13px; font-weight: 600; text-align: right; }
 
 .emp-card { padding: 18px 20px; }
 .emp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .emp-card-head h2 { display: flex; align-items: center; gap: 8px; font-size: 15.5px; color: var(--primary); }
-.emp-card-head h2 .icon { color: var(--turq); }
+.emp-card-head h2 .icon { color: #fff; background: linear-gradient(135deg, #2FC3DC, #06859C); border-radius: 9px; padding: 5px; width: 28px; height: 28px; }
 
 .emp-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 0; }
 .emp-dl dt { font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
@@ -85,32 +69,30 @@ a.emp-row:hover strong { color: var(--turq-600); }
 .emp-row-actions { display: flex; gap: 6px; }
 
 /* شريط التنقل السفلي (نمط تطبيقات الجوال) */
-.emp-tabs { position: fixed; inset-inline: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); background: linear-gradient(160deg, #0F3D6E, #082D59); border: 1px solid rgba(255,255,255,.1); border-radius: 20px; box-shadow: 0 8px 28px rgba(8,45,89,.28); padding: 6px; }
-.emp-tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px; border-radius: 14px; color: rgba(217,239,248,.72); font-size: 11.5px; text-decoration: none !important; transition: background .15s, color .15s; }
-.emp-tab:hover { color: #fff; background: rgba(255,255,255,.06); }
-.emp-tab.active { color: #fff; font-weight: 600; background: rgba(7,155,181,.28); box-shadow: inset 0 0 0 1px rgba(127,223,239,.18); }
-.emp-tab:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(7,155,181,.35); }
-.emp-dot { position: absolute; top: 2px; inset-inline-start: calc(50% + 4px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #E85D6A; color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; box-shadow: 0 0 0 2px #0B3563; }
+.emp-tabs { position: fixed; inset-inline: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--navy); border-radius: 20px; padding: 7px 4px; box-shadow: 0 14px 32px -10px rgba(6, 31, 63, .65); }
+.emp-tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; border-radius: 14px; color: #9FB6D1; font-size: 11.5px; text-decoration: none !important; }
+.emp-tab:hover { color: #fff; }
+.emp-tab.active { color: var(--turq-300); font-weight: 600; background: rgba(255, 255, 255, .08); }
+.emp-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--turq-300); }
+.emp-dot { position: absolute; top: 2px; inset-inline-start: calc(50% + 4px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #FF5D73; box-shadow: 0 0 0 2px var(--navy); color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; }
 
 @media (min-width: 900px) {
-  .emp-tabs { inset-inline: auto; left: 50%; transform: translateX(-50%); bottom: 16px; width: min(560px, calc(100vw - 32px)); border-radius: 22px; padding: 6px; }
+  .emp-tabs { inset-inline: auto; left: 50%; transform: translateX(-50%); bottom: 16px; width: 560px; }
 }
 @media (max-width: 560px) {
-  .emp-hello { margin-top: -18px; padding: 22px calc(50vw - 50% + 14px) 22px; }
   .emp-dl { grid-template-columns: 1fr 1fr; gap: 10px 14px; }
   .emp-card { padding: 16px; }
   .emp-who { display: none; }
-  .emp-hello h1 { font-size: 19px; }
+  .emp-hello h1 { font-size: 21px; }
   .emp-row-actions { width: 100%; }
   .emp-row-actions .btn { flex: 1; justify-content: center; }
 }
-[data-theme="dark"] .emp-tabs { background: linear-gradient(160deg, #123a63, #0b2342); border-color: rgba(255,255,255,.08); }
-[data-theme="dark"] .emp-tab.active { color: #fff; background: rgba(7,155,181,.24); }
+[data-theme="dark"] .emp-tabs { background: #0A2546; border: 1px solid var(--border); }
 
 /* ───────── الطلبات ───────── */
 .emp-hello-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.emp-back { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-3); margin-bottom: 6px; text-decoration: none !important; }
-.emp-back:hover { color: var(--turq-600); }
+.emp-back { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #9FD8E6; margin-bottom: 6px; text-decoration: none !important; }
+.emp-back:hover { color: #fff; }
 .emp-reqs { display: flex; flex-direction: column; gap: 6px; }
 .emp-req { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); text-decoration: none !important; background: var(--surface); transition: border-color .15s, background .15s; }
 .emp-req:hover { border-color: var(--border-strong); background: var(--surface-2); }
@@ -217,3 +199,7 @@ a.emp-row:hover strong { color: var(--turq-600); }
   .emp-day > .badge { grid-column: 2; justify-self: start; }
   .emp-doc-link .subtle { display: none; }
 }
+
+/* اسم الموظف في الشريط العلوي الكحلي */
+.topbar .emp-who { color: #9FB6D1; }
+.topbar .emp-who strong { color: #fff; }

@@ -82,7 +82,7 @@
       attrs.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onClick(e); } };
     }
     return el('div', attrs, [
-      el('div', { class: 'kpi-top' }, [el('span', { class: 'kpi-label', text: label }), el('span', { class: 'icon-badge' }, icon(ic, 18))]),
+      el('div', { class: 'kpi-top' }, [el('span', { class: 'icon-badge' }, icon(ic, 19)), el('span', { class: 'kpi-label', text: label })]),
       el('div', { class: 'kpi-value' }, [value, unit ? el('small', { text: unit }) : null]),
       trend,
       sub ? el('div', { class: 'kpi-sub', text: sub }) : null,
@@ -198,10 +198,10 @@
   // ───────────── shell ─────────────
   // مساحتا عمل منفصلتان: الاستبيانات والتحليلات | سجلات العملاء. العناصر العامة (ws: 'common') تظهر في الاثنتين.
   var WORKSPACES = [
-    { id: 'surveys', label: 'الاستبيانات والتحليلات', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
-    { id: 'customers', label: 'سجلات العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
-    { id: 'hr', label: 'الموارد البشرية', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
-    { id: 'assets', label: 'العهد والأصول', sub: 'الأصول الثابتة وعهد الموظفين', icon: 'store', home: 'assets-home', perm: 'view_assets' },
+    { id: 'surveys', label: 'الاستبيانات والتحليلات', short: 'الاستبيان', sub: 'استبيان رضا الموظفين', icon: 'chart', home: 'overview', perm: 'view_analytics' },
+    { id: 'customers', label: 'سجلات العملاء', short: 'العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
+    { id: 'hr', label: 'الموارد البشرية', short: 'الموارد', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
+    { id: 'assets', label: 'العهد والأصول', short: 'العهد', sub: 'الأصول الثابتة وعهد الموظفين', icon: 'store', home: 'assets-home', perm: 'view_assets' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -256,23 +256,35 @@
   function wsHome(id) { return (WORKSPACES.filter(function (w) { return w.id === id; })[0] || WORKSPACES[0]).home; }
 
   var shell = {};
+  /**
+   * الهيكل (النموذج ب): عمود أيقونات كحلي داكن لمساحات العمل + قائمة جانبية كحلية لصفحات المساحة الحالية،
+   * وشريط علوي يندمج مع الشريط الكحلي في رأس الصفحة. على الجوال: شريط تنقل سفلي عائم + قائمة منزلقة.
+   */
   function renderShell() {
     clear(app);
-    var brandSub = el('span');
-    var nav = el('nav', { class: 'sidebar', id: 'sidebar', 'aria-label': 'التنقل الرئيسي' }, [
-      el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), brandSub])]),
-    ]);
     var mine = myWorkspaces();
+    var multi = mine.length > 1;
+    var wsTitle = el('h2', { class: 'side-ws-title' });
+    var brandSub = el('span', { class: 'side-ws-sub' });
+    var nav = el('nav', { class: 'sidebar' + (multi ? ' has-rail' : ''), id: 'sidebar', 'aria-label': 'التنقل الرئيسي' });
     var wsSwitch = null;
-    if (mine.length > 1) {
-      wsSwitch = el('div', { class: 'ws-switch', role: 'tablist', 'aria-label': 'مساحة العمل' });
+    if (multi) {
+      wsSwitch = el('div', { class: 'ws-switch', role: 'tablist', 'aria-label': 'مساحة العمل', 'aria-orientation': 'vertical' });
       mine.forEach(function (w) {
-        wsSwitch.appendChild(el('button', { type: 'button', class: 'ws-tab', role: 'tab', dataset: { ws: w.id }, onclick: function () { if (S.ws !== w.id) { setWs(w.id); go(w.home); } } }, [icon(w.icon, 16), el('span', { text: w.label })]));
+        wsSwitch.appendChild(el('button', { type: 'button', class: 'ws-tab', role: 'tab', title: w.label, 'aria-label': w.label, dataset: { ws: w.id }, onclick: function () { if (S.ws !== w.id) { setWs(w.id); go(w.home); } } }, [icon(w.icon, 20), el('span', { text: w.short || w.label, 'aria-hidden': 'true' })]));
       });
-      nav.appendChild(wsSwitch);
+      nav.appendChild(el('div', { class: 'rail' }, [
+        el('img', { class: 'rail-logo', src: '/assets/logo-144.png', alt: 'أبو حذيفة للصرافة', width: 46, height: 46 }),
+        wsSwitch,
+      ]));
     }
+    var panel = el('div', { class: 'side-panel' });
+    nav.appendChild(panel);
+    panel.appendChild(multi
+      ? el('div', { class: 'side-head' }, [wsTitle, brandSub])
+      : el('div', { class: 'side-brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة' }), brandSub])]));
     var navList = el('div', { class: 'nav-list' });
-    nav.appendChild(navList);
+    panel.appendChild(navList);
     NAV.forEach(function (n) {
       if (n.group) {
         var idx = NAV.indexOf(n), any = false;
@@ -291,7 +303,7 @@
       clear(themeBtn); themeBtn.appendChild(icon(t === 'dark' ? 'sun' : 'moon', 18));
       Charts.retheme();
     });
-    nav.appendChild(el('div', { class: 'side-foot' }, [
+    panel.appendChild(el('div', { class: 'side-foot' }, [
       el('span', { class: 'avatar', text: initials(S.me.full_name) }),
       el('div', { class: 'who' }, [el('strong', { text: S.me.full_name }), el('span', { text: S.me.role_label })]),
       themeBtn,
@@ -305,23 +317,40 @@
     var menuBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-icon mobile-menu', 'aria-label': 'القائمة', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onclick: function () { setNavOpen(!nav.classList.contains('open')); } }, icon('menu', 20));
     // خلفية معتمة للقائمة الجانبية على الجوال: النقر خارج القائمة يغلقها
     var backdrop = el('div', { class: 'nav-backdrop', 'aria-hidden': 'true', onclick: function () { setNavOpen(false); } });
-    var title = el('div', { class: 'page-title' });
+    var crumbWs = el('span', { class: 'crumb-ws' });
+    var title = el('span', { class: 'crumb-page' });
+    var crumbs = el('div', { class: 'page-title' }, [el('img', { class: 'top-logo', src: '/assets/logo-144.png', alt: '', width: 34, height: 34 }), crumbWs, el('span', { class: 'crumb-sep', 'aria-hidden': 'true', text: '‹' }), title]);
     var installBtn = window.PwaInstall ? PwaInstall.button({ className: 'btn btn-ghost btn-sm install-btn', label: 'تثبيت' }) : null;
-    var heroTitle = el('h2', { class: 'workspace-hero-title', text: '' });
-    var heroSub = el('p', { class: 'workspace-hero-sub', text: '' });
-    var heroBand = el('div', { class: 'workspace-hero-band' }, [
-      el('div', { class: 'workspace-hero-inner' }, [
-        el('p', { class: 'workspace-eyebrow', text: 'أبو حذيفة للصرافة والتحويلات' }),
-        heroTitle,
-        heroSub,
-      ]),
-    ]);
-    var top = el('header', { class: 'topbar' }, [menuBtn, title, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select, installBtn]);
+    var me = el('span', { class: 'top-avatar', title: S.me.full_name + ' — ' + S.me.role_label, 'aria-hidden': 'true', text: initials(S.me.full_name) });
+    var top = el('header', { class: 'topbar' }, [menuBtn, crumbs, el('span', { class: 'spacer' }), S.demo ? el('span', { class: 'badge demo-pill', text: 'بيانات تجريبية' }) : null, live, select, installBtn, me]);
     var page = el('main', { class: 'page', id: 'page', tabindex: '-1' });
-    app.appendChild(el('div', { class: 'shell' }, [nav, backdrop, el('div', { class: 'content' }, [top, heroBand, page])]));
-    shell = { nav: nav, select: select, live: live, page: page, title: title, brandSub: brandSub, wsSwitch: wsSwitch, menuBtn: menuBtn, heroTitle: heroTitle, heroSub: heroSub };
+    // شريط التنقل السفلي (الجوال): مساحات العمل + زر القائمة الكاملة
+    var tabbar = null;
+    if (multi) {
+      tabbar = el('nav', { class: 'mtabbar', 'aria-label': 'مساحات العمل' });
+      mine.forEach(function (w) {
+        tabbar.appendChild(el('button', { type: 'button', class: 'mtab', dataset: { ws: w.id }, onclick: function () { if (S.ws !== w.id) { setWs(w.id); go(w.home); } else go(w.home); } }, [icon(w.icon, 20), el('span', { text: w.short || w.label })]));
+      });
+      tabbar.appendChild(el('button', { type: 'button', class: 'mtab', 'aria-controls': 'sidebar', onclick: function () { setNavOpen(!nav.classList.contains('open')); } }, [icon('menu', 20), el('span', { text: 'القائمة' })]));
+    }
+    document.body.classList.toggle('admin-tabs', !!tabbar);
+    app.appendChild(el('div', { class: 'shell' + (multi ? ' has-rail' : '') }, [nav, backdrop, el('div', { class: 'content' }, [top, page]), tabbar]));
+    shell = { nav: nav, select: select, live: live, page: page, title: title, crumbWs: crumbWs, wsTitle: wsTitle, brandSub: brandSub, wsSwitch: wsSwitch, tabbar: tabbar, menuBtn: menuBtn, top: top };
     setWs(currentWs());
+    // ارتفاع الشريط الكحلي يتبع رأس الصفحة الحالية (يلتف على الجوال)، فيبقى النص الأبيض دائماً فوقه
+    var content = page.parentNode;
+    var syncHero = function () {
+      var head = page.firstElementChild && page.firstElementChild.classList.contains('page-head') ? page.firstElementChild : null;
+      var h = head ? Math.round(head.getBoundingClientRect().bottom - content.getBoundingClientRect().top + 78) : top.offsetHeight + 120;
+      if (shell.heroH !== h) { shell.heroH = h; content.style.setProperty('--hero-h', h + 'px'); }
+    };
+    shell.syncHero = syncHero;
+    if (window.ResizeObserver) new ResizeObserver(syncHero).observe(page);
+    new MutationObserver(syncHero).observe(page, { childList: true });
   }
+  // الشريط العلوي شفاف فوق الشريط الكحلي، ويصبح معتماً عند التمرير
+  window.addEventListener('scroll', function () { if (shell.top) shell.top.classList.toggle('scrolled', window.scrollY > 8); }, { passive: true });
+  window.addEventListener('resize', function () { if (shell.syncHero) shell.syncHero(); });
   /** فتح/إغلاق القائمة الجانبية على الشاشات الصغيرة مع تحديث حالة الإتاحة وإعادة التركيز. */
   function setNavOpen(open) {
     if (!shell) return;
@@ -340,8 +369,9 @@
     try { localStorage.setItem('hs_ws', id); } catch (e) { /* ignore */ }
     var w = WORKSPACES.filter(function (x) { return x.id === id; })[0];
     shell.brandSub.textContent = w ? w.sub : '';
-    if (shell.heroTitle) shell.heroTitle.textContent = w ? w.label : '';
-    if (shell.heroSub) shell.heroSub.textContent = w ? w.sub : '';
+    shell.wsTitle.textContent = w ? w.label : '';
+    shell.crumbWs.textContent = w ? w.label : '';
+    if (shell.tabbar) shell.tabbar.querySelectorAll('.mtab[data-ws]').forEach(function (n) { var on = n.dataset.ws === id; n.classList.toggle('active', on); if (on) n.setAttribute('aria-current', 'true'); else n.removeAttribute('aria-current'); });
     shell.nav.querySelectorAll('[data-ws]').forEach(function (n) {
       if (n.classList.contains('ws-tab')) { n.classList.toggle('active', n.dataset.ws === id); n.setAttribute('aria-selected', n.dataset.ws === id ? 'true' : 'false'); return; }
       n.hidden = !(n.dataset.ws === id || n.dataset.ws === 'common');
