@@ -15,8 +15,9 @@ body.kiosk { margin: 0; min-height: 100vh; background: radial-gradient(900px 520
 .kiosk-side h1 { font-size: clamp(24px, 3.2vw, 42px); margin: 0 0 18px; line-height: 1.3; }
 /* خطوات مرقّمة بشارات متدرجة (النموذج ب) */
 .kiosk-side ol { margin: 0 0 28px; padding: 0; list-style: none; counter-reset: k; display: flex; flex-direction: column; gap: 12px; font-size: clamp(15px, 1.7vw, 21px); line-height: 1.7; color: #D9EFF8; }
-.kiosk-side li { counter-increment: k; display: flex; align-items: center; gap: 14px; }
-.kiosk-side li::before { content: counter(k); flex: none; width: 1.9em; height: 1.9em; border-radius: 12px; display: grid; place-items: center; font-weight: 700; font-size: .9em; color: #fff; background: linear-gradient(135deg, #2FC3DC, #06859C); box-shadow: 0 8px 18px -8px rgba(47, 195, 220, .9); }
+.kiosk-side li { counter-increment: k; position: relative; padding-inline-start: 2.6em; min-height: 1.9em; display: flex; align-items: center; }
+.kiosk-side li > span { display: block; }
+.kiosk-side li::before { content: counter(k); position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%); width: 1.9em; height: 1.9em; border-radius: 12px; display: grid; place-items: center; font-weight: 700; font-size: .9em; color: #fff; background: linear-gradient(135deg, #2FC3DC, #06859C); box-shadow: 0 8px 18px -8px rgba(47, 195, 220, .9); }
 .kiosk-side b { color: #fff; }
 .kiosk-code { display: inline-flex; flex-direction: column; gap: 6px; padding: 16px 24px; border-radius: 20px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .16); }
 .kiosk-code span { color: #BBD0E8; font-size: 15px; }
@@ -29,5 +30,5 @@ body.kiosk { margin: 0; min-height: 100vh; background: radial-gradient(900px 520
   body.kiosk { overflow: auto; }
   .kiosk-body { grid-template-columns: 1fr; justify-items: center; text-align: center; }
   .kiosk-qr { width: min(82vw, 52vh); }
-  .kiosk-side ol { text-align: right; display: inline-flex; }
+  .kiosk-side ol { text-align: right; width: fit-content; margin-inline: auto; }
 }
