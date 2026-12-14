@@ -29,7 +29,7 @@
   --border-strong: #CBD7E4;
   --text: #0C1E33;
   --text-2: #4A5E75;
-  --text-3: #627389; /* 4.85:1 على الأبيض (WCAG AA) — كان #7C8DA2 بتباين 3.39:1 */
+  --text-3: #5A6B80; /* ≥ 4.85:1 حتى على خلفية الصفحة #EEF2F7 (WCAG AA) */
   --accent: var(--turq);
   --accent-contrast: #FFFFFF;
   --primary: var(--navy);

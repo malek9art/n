@@ -1,11 +1,12 @@
 /* عقد العمل (A4) — يعتمد على أنماط صفحات .pg في report.css */
 #notice { max-width: 210mm; margin: 14px auto 0; padding: 0 12px; }
 #notice:empty { display: none; }
-.ct-band { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #082D59, #0B4A7E); color: #fff; }
-.ct-band h1 { margin: 0; font-size: 22px; color: #fff; letter-spacing: 0; }
-.ct-band .ref { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; opacity: .85; }
+/* عنوان المستند: شريط فاتح بحافة فيروزية (رأس الصفحة كحلي أصلاً) */
+.ct-band { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #E9F7FA, #F3F8FC); color: #082D59; box-shadow: inset -4px 0 0 #079BB5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.ct-band h1 { margin: 0; font-size: 22px; color: #082D59; letter-spacing: 0; }
+.ct-band .ref { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #06859C; }
 .ct-band .pills { margin-inline-start: auto; display: flex; gap: 6px; }
-.ct-band .pill { background: rgba(255,255,255,.16); color: #fff; }
+.ct-band .pill { background: #fff; color: #082D59; }
 .ct-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px; padding: 10px 12px; border: 1px solid #E3EAF2; border-radius: 12px; background: #F8FAFC; }
 .ct-pre { margin: 0; font-size: 11.5px; line-height: 1.9; white-space: pre-wrap; text-align: justify; }
 .ct-clause { break-inside: avoid; }
