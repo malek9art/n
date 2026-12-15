@@ -2040,6 +2040,95 @@
   }
 
   // ───────────── share links ─────────────
+  // ───────────── مشاركة الاستبيان مع موظف بعينه: رسالة واحدة فيها الرابط وبيانات الدخول ─────────────
+  function copyText(text, okMsg) {
+    return (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))
+      .then(function () { UI.toast(okMsg || 'تم النسخ.', 'success'); })
+      .catch(function () { window.prompt('انسخ النص:', text); });
+  }
+  function shareWithEmployee(survey, base) {
+    var needCode = !survey.settings || survey.settings.verification_mode !== 'number';
+    var sel = el('select', { class: 'select', id: 'shareEmp', 'aria-label': 'اختر الموظف' }, el('option', { value: '', text: 'جارٍ تحميل الموظفين…' }));
+    var note = el('div', { class: 'share-note', hidden: true });
+    var gen = el('button', { type: 'button', class: 'btn btn-primary', disabled: true }, [icon('message', 16), el('span', { text: 'إنشاء رسالة الدخول' })]);
+    var out = el('div', { class: 'share-out', hidden: true });
+    var emps = [];
+    function chosen() { var id = Number(sel.value); return emps.filter(function (e) { return e.id === id; })[0] || null; }
+    function message(e, code) {
+      var link = base + '/survey?n=' + encodeURIComponent(e.employee_number);
+      var lines = [
+        'السلام عليكم ' + e.full_name + '،',
+        'ندعوك للمشاركة في «' + survey.title + '».',
+        '',
+        'رابط الاستبيان: ' + link,
+        'الرقم الوظيفي: ' + e.employee_number,
+      ];
+      if (code) lines.push('رمز الدخول: ' + code);
+      lines.push('');
+      lines.push(survey.identity_mode === 'anonymous'
+        ? 'الاستبيان مجهول الهوية: لا تُربط إجاباتك باسمك.'
+        : 'إجاباتك سرية ولا يطّلع عليها إلا المخوّلون في الإدارة.');
+      if (code) lines.push('رمز الدخول خاص بك، فلا تشاركه مع أحد.');
+      return lines.join('\n');
+    }
+    function show(e, code) {
+      clear(out);
+      var text = message(e, code);
+      var ta = el('textarea', { class: 'textarea share-text', readonly: true, rows: 10, 'aria-label': 'نص الرسالة', dir: 'rtl' });
+      ta.value = text;
+      var copy = el('button', { type: 'button', class: 'btn btn-primary btn-sm' }, [icon('copy', 15), el('span', { text: 'نسخ الرسالة' })]);
+      copy.addEventListener('click', function () { copyText(text, 'تم نسخ الرسالة. الصقها في محادثة الموظف.'); });
+      var wa = el('a', { class: 'btn btn-secondary btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, [icon('whatsapp', 15), el('span', { text: 'إرسال عبر واتساب' })]);
+      out.appendChild(ta);
+      out.appendChild(el('div', { class: 'link-actions' }, [copy, wa]));
+      if (code) out.appendChild(el('p', { class: 'link-note' }, [icon('lock', 14), el('span', { text: 'يظهر الرمز هنا مرة واحدة فقط لأنه يُحفظ مشفّراً. انسخ الرسالة الآن؛ إن فقدتها أنشئ رمزاً جديداً.' })]));
+      out.hidden = false;
+      ta.focus(); ta.select();
+    }
+    sel.addEventListener('change', function () {
+      out.hidden = true; clear(out);
+      var e = chosen();
+      gen.disabled = !e;
+      note.hidden = true; clear(note);
+      if (!e) return;
+      var warn = [];
+      if (e.participated) warn.push('شارك هذا الموظف في الاستبيان مسبقاً.');
+      if (needCode) warn.push('سيُنشأ له رمز دخول جديد ويتوقف رمزه السابق.');
+      if (warn.length) { note.appendChild(icon(e.participated ? 'alert' : 'info', 16)); note.appendChild(el('span', { text: warn.join(' ') })); note.hidden = false; note.className = 'share-note ' + (e.participated ? 'warn' : ''); }
+    });
+    gen.addEventListener('click', function () {
+      var e = chosen();
+      if (!e) return;
+      if (!needCode) { show(e, null); return; }
+      UI.setBusy(gen, true);
+      api('/employees/access-codes', { method: 'POST', body: { ids: [e.id] } }).then(function (r) {
+        var it = r.items && r.items[0];
+        if (!it) throw new Error('تعذّر إنشاء رمز الدخول.');
+        e.has_code = true;
+        show(e, it.access_code);
+      }).catch(function (err) { UI.toast(err.message, 'error'); })
+        .then(function () { UI.setBusy(gen, false); });
+    });
+    api('/employees?survey=' + survey.id).then(function (r) {
+      emps = r.items.filter(function (e) { return e.is_active; });
+      clear(sel);
+      sel.appendChild(el('option', { value: '', text: emps.length ? 'اختر الموظف…' : 'لا يوجد موظفون نشطون' }));
+      emps.forEach(function (e) {
+        sel.appendChild(el('option', { value: String(e.id), text: e.full_name + ' — ' + e.employee_number + (e.participated ? ' (شارك)' : '') }));
+      });
+    }).catch(function (err) { clear(sel); sel.appendChild(el('option', { value: '', text: err.message })); });
+    var statusWarn = survey.status !== 'open' ? el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: 'الاستبيان ليس مفتوحاً حالياً؛ لن يتمكن الموظف من الإجابة حتى تفتحه من «إدارة الاستبيانات».' })]) : null;
+    return el('section', { class: 'card share-card' }, [
+      el('div', { class: 'link-head' }, [el('span', { class: 'icon-badge' }, icon('users', 20)), el('div', null, [
+        el('h3', { text: 'مشاركة الاستبيان مع موظف' }),
+        el('p', { class: 'muted', text: needCode ? 'اختر الموظف لتحصل على رسالة واحدة جاهزة للنسخ فيها الرابط ورقمه الوظيفي ورمز دخول جديد.' : 'اختر الموظف لتحصل على رسالة واحدة جاهزة للنسخ فيها الرابط ورقمه الوظيفي.' }),
+      ])]),
+      statusWarn,
+      el('div', { class: 'share-row' }, [sel, gen]),
+      note, out,
+    ]);
+  }
+
   PAGES['customer-links'] = function (page) { PAGES.links(page, null, 'customers'); };
   PAGES['hr-links'] = function (page) { PAGES.links(page, null, 'hr'); };
   PAGES.links = function (page, params, which) {
@@ -2079,6 +2168,7 @@
     grid.appendChild(linkCard('لوحة التحكم (الرابط الأساسي)', 'يتطلب اسم مستخدم وكلمة مرور.', '/', 'shield', el('span', { class: 'badge badge-navy', text: 'محمي بكلمة مرور' }),
       'للإدارة فقط — لا تنشره للعامة. الدخول يتطلب حساباً مخوّلاً وكل العمليات تُسجَّل.', { noQr: true }));
     page.appendChild(grid);
+    if (which === 'surveys' && survey && can('manage_employees')) page.appendChild(shareWithEmployee(survey, base));
     if (which === 'customers' && can('view_customers')) {
       api('/customers?page_size=5').then(function (r) { formBadge.className = 'badge badge-dot ' + (r.form_open ? 'badge-success' : 'badge-warning'); formBadge.textContent = r.form_open ? 'يستقبل الطلبات' : 'متوقف'; }).catch(function () { formBadge.remove(); });
     } else formBadge.remove();

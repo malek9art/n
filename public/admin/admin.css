@@ -635,3 +635,13 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
 .fu-q-row { display: flex; gap: 6px; align-items: flex-start; }
 .fu-q-row .textarea { flex: 1; min-height: 48px; }
 .fu-kpis { margin-bottom: 14px; }
+
+/* مشاركة الاستبيان مع موظف */
+.share-card { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.share-card .link-head > div { flex: 1; }
+.share-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.share-row .select { flex: 1; min-width: 220px; max-width: 460px; }
+.share-note { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-2); background: var(--surface-3); border-radius: 10px; padding: 8px 12px; }
+.share-note.warn { color: var(--warning); }
+.share-out { display: flex; flex-direction: column; gap: 10px; }
+.share-text { min-height: 210px; line-height: 1.9; font-size: 14px; }
