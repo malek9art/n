@@ -178,6 +178,9 @@
     var err = el('p', { class: 'form-error', role: 'alert', hidden: true });
     var num = el('input', { class: 'input', id: 'empNum', name: 'employee_number', autocomplete: 'username', inputmode: 'text', required: true, maxlength: 40, placeholder: 'مثال: EMP1024' });
     var code = needCode ? el('input', { class: 'input code-input', id: 'empCode', name: 'access_code', autocomplete: 'one-time-code', required: true, maxlength: 16, placeholder: '••••••••' }) : null;
+    // رابط المشاركة الفردي يحمل الرقم الوظيفي فقط (?n=)، ورمز الدخول لا يوضع في الرابط أبداً
+    var preNum = (/[?&]n=([^&#]{1,40})/.exec(location.search) || [])[1];
+    if (preNum) { try { num.value = decodeURIComponent(preNum.replace(/\+/g, ' ')).trim(); } catch (e0) { /* تجاهل */ } }
     var btn = el('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, ['متابعة', icon('arrowLeft', 18)]);
     var form = el('form', { novalidate: true }, [
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'empNum', text: 'الرقم الوظيفي' }), num]),
