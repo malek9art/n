@@ -203,3 +203,12 @@ a.emp-row:hover strong { color: var(--turq-600); }
 /* اسم الموظف في الشريط العلوي الكحلي */
 .topbar .emp-who { color: #9FB6D1; }
 .topbar .emp-who strong { color: #fff; }
+
+/* المتابعة الشخصية بعد الاستبيان */
+.emp-fu-cta { display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-decoration: none !important; color: inherit; border-inline-start: 4px solid var(--turq-300); }
+.emp-fu-cta .emp-req-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.emp-fu-cta strong { color: var(--primary); }
+.emp-fu-msg { white-space: pre-wrap; line-height: 1.9; margin: 0; }
+.emp-fu-q .label { display: flex; gap: 8px; align-items: flex-start; line-height: 1.7; }
+.emp-fu-n { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--navy-900); color: #fff; font-size: 12.5px; margin-top: 2px; }
+.emp-fu-q + .emp-fu-q { margin-top: 14px; }

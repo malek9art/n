@@ -621,3 +621,17 @@ code.ref { font-family: inherit; font-size: 12.5px; background: var(--surface-2)
   .table-stack td.nowrap { white-space: normal; }
 }
 @media (max-width: 600px) { .topbar .install-btn span { display: none; } }
+
+/* المتابعة الشخصية (رد الإدارة + أسئلة التوضيح) */
+.fu-box > p { margin: 0 0 10px; }
+.fu-item { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: var(--surface); }
+.fu-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
+.fu-msg p { margin: 4px 0 8px; white-space: pre-wrap; line-height: 1.8; }
+.fu-label { display: block; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.fu-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.fu-form { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--border); padding-top: 12px; margin-top: 4px; }
+.fu-form > .textarea { min-height: 90px; }
+.fu-qs { display: flex; flex-direction: column; gap: 6px; }
+.fu-q-row { display: flex; gap: 6px; align-items: flex-start; }
+.fu-q-row .textarea { flex: 1; min-height: 48px; }
+.fu-kpis { margin-bottom: 14px; }

@@ -15,6 +15,7 @@ const { sendDocument } = require('./hr');
 const { registerPortalRequestRoutes } = require('./hr-requests');
 const { registerPortalAttendanceRoutes } = require('./hr-attendance');
 const { registerPortalCustodyRoutes } = require('./assets');
+const { registerPortalFollowupRoutes, openFollowups } = require('./followups');
 
 const COOKIE = 'hs_portal';
 const SESSION_DAYS = 30;
@@ -145,6 +146,7 @@ function createPortalRouter({ db, config }) {
       hire_date: profile.hire_date || null,
       notifications, documents: docs, reminders,
       requests: requests.map(R.summaryOut), open_requests: open,
+      followups: (await openFollowups(db, id)).map((f) => ({ ...f, questions: Number(f.questions) })),
     });
   }));
 
@@ -185,6 +187,7 @@ function createPortalRouter({ db, config }) {
   registerPortalRequestRoutes(router, { db, config, ready, wrap, fail });
   registerPortalAttendanceRoutes(router, { db, config, ready, wrap, fail });
   registerPortalCustodyRoutes(router, { db, ready, wrap, fail });
+  registerPortalFollowupRoutes(router, { db, ready, wrap, fail });
 
   // ───────────── push ─────────────
   router.get('/push/key', wrap(async (req, res) => {
