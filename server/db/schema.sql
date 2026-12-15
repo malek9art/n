@@ -592,3 +592,30 @@ CREATE TABLE IF NOT EXISTS asset_events (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_asset_events_asset ON asset_events(asset_id);
+
+-- متابعة شخصية بعد الاستبيان: رد الإدارة + أسئلة توضيح لموظف واحد (للاستبيان السري فقط، لا المجهول)
+CREATE TABLE IF NOT EXISTS survey_followups (
+  id           INTEGER PRIMARY KEY,
+  survey_id    INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  response_id  INTEGER NOT NULL REFERENCES survey_responses(id) ON DELETE CASCADE,
+  employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  message      TEXT,
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+  created_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  answered_at  TEXT,
+  closed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_followups_employee ON survey_followups(employee_id, id);
+CREATE INDEX IF NOT EXISTS idx_followups_response ON survey_followups(response_id);
+CREATE INDEX IF NOT EXISTS idx_followups_survey ON survey_followups(survey_id, id);
+
+CREATE TABLE IF NOT EXISTS survey_followup_items (
+  id           INTEGER PRIMARY KEY,
+  followup_id  INTEGER NOT NULL REFERENCES survey_followups(id) ON DELETE CASCADE,
+  sort_order   INTEGER NOT NULL DEFAULT 0,
+  question     TEXT NOT NULL,
+  answer       TEXT,
+  answered_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_followup_items ON survey_followup_items(followup_id, sort_order);

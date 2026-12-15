@@ -208,6 +208,7 @@
     { id: 'overview', label: 'نظرة عامة', icon: 'home', perm: 'view_analytics', ws: 'surveys' },
     { id: 'analytics', label: 'التحليلات والإحصائيات', icon: 'chart', perm: 'view_analytics', ws: 'surveys' },
     { id: 'responses', label: 'إجابات الموظفين', icon: 'table', perm: 'view_responses', ws: 'surveys' },
+    { id: 'followups', label: 'المتابعات الشخصية', icon: 'message', perm: 'view_identities', ws: 'surveys' },
     { id: 'nominations', label: 'العلاقات الإيجابية', icon: 'heart', perm: 'view_analytics', ws: 'surveys' },
     { id: 'food', label: 'تحليل التغذية', icon: 'food', perm: 'view_analytics', ws: 'surveys' },
     { id: 'challenges', label: 'التحديات والملاحظات', icon: 'alert', perm: 'view_analytics', ws: 'surveys' },
@@ -717,10 +718,11 @@
   function openResponse(id, onChange) {
     var backdrop = el('div', { class: 'drawer-backdrop' });
     var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'تفاصيل الإجابة' }, loading());
-    function close() { backdrop.remove(); drawer.remove(); document.removeEventListener('keydown', onKey); }
+    function close() { backdrop.remove(); drawer.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', close); }
     function onKey(e) { if (e.key === 'Escape') close(); }
     backdrop.addEventListener('click', close);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', close);
     document.body.appendChild(backdrop);
     document.body.appendChild(drawer);
     api('/responses/' + id).then(function (d) {
@@ -771,10 +773,146 @@
         });
         body.insertBefore(el('section', { class: 'card review-box' }, [el('strong', { text: 'حالة المراجعة' }), el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, [sel, save]), note]), body.firstChild);
       }
+      // المتابعة الشخصية أعلى الإجابات (بعد حالة المراجعة) لتكون في متناول المراجِع
+      if (d.identity_visible && can('view_identities')) {
+        var rb = body.querySelector('.review-box');
+        body.insertBefore(followupBox(d, onChange), rb ? rb.nextSibling : body.firstChild);
+      }
       drawer.appendChild(tabs);
       drawer.appendChild(body);
     }).catch(function (e) { clear(drawer); drawer.appendChild(errorBox(e)); });
   }
+
+  // ───────────── المتابعة الشخصية: رد الإدارة + أسئلة توضيح يجيب عنها الموظف من البوابة ─────────────
+  var FOLLOWUP = { open: ['بانتظار إجابة الموظف', 'badge-warning'], answered: ['أجاب الموظف', 'badge-success'], closed: ['مغلقة', ''] };
+  function followupCard(f, onClose) {
+    var card = el('div', { class: 'fu-item' }, [
+      el('div', { class: 'fu-head' }, [
+        badge(FOLLOWUP, f.status),
+        el('span', { class: 'subtle', text: fmtDate(f.created_at, true) + (f.created_by_name ? ' · ' + f.created_by_name : '') }),
+        f.answered_at && f.questions ? el('span', { class: 'subtle', text: 'أجاب ' + fmtDate(f.answered_at, true) }) : null,
+      ]),
+      f.message ? el('div', { class: 'fu-msg' }, [el('span', { class: 'fu-label', text: 'رد الإدارة' }), el('p', { text: f.message })]) : null,
+    ]);
+    f.items.forEach(function (it, i) {
+      card.appendChild(el('div', { class: 'qa long' }, [
+        el('div', { class: 'q', text: (i + 1) + '. ' + it.question }),
+        el('div', { class: 'a' + (it.answer ? '' : ' subtle'), text: it.answer || (f.status === 'closed' ? 'لم يُجب' : 'لم يُجب بعد') }),
+      ]));
+    });
+    if (f.status !== 'closed' && can('review_responses')) {
+      var b = el('button', { class: 'btn btn-ghost btn-sm', text: 'إغلاق المتابعة' });
+      b.addEventListener('click', function () {
+        UI.setBusy(b, true);
+        api('/followups/' + f.id + '/close', { method: 'POST', body: {} }).then(function () { UI.toast('أُغلقت المتابعة.', 'success'); onClose(); })
+          .catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(b, false); });
+      });
+      card.appendChild(el('div', { class: 'fu-actions' }, b));
+    }
+    return card;
+  }
+  function followupBox(d, onChange) {
+    var box = el('section', { class: 'card answer-section fu-box' }, [el('h4', null, [icon('message', 18), 'المتابعة الشخصية'])]);
+    var content = el('div', null, loading());
+    box.appendChild(content);
+    function load() {
+      api('/responses/' + d.id + '/followups').then(function (r) {
+        clear(content);
+        if (!r.eligible) { content.appendChild(el('p', { class: 'subtle', text: r.reason })); return; }
+        content.appendChild(el('p', { class: 'subtle', text: 'أرسل رداً للموظف وأسئلة لتوضيح ما لم يكن واضحاً في إجاباته. تصله في بوابة الموظف مع إشعار، ويجيب عنها هناك.' }));
+        if (!r.has_portal_account) content.appendChild(el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: 'ليس لهذا الموظف حساب مفعّل في بوابة الموظف؛ أنشئ له حساباً من «ملفات الموظفين وحسابات البوابة» ليتمكن من القراءة والإجابة.' })]));
+        r.items.forEach(function (f) { content.appendChild(followupCard(f, function () { load(); if (onChange) onChange(); })); });
+        if (can('review_responses')) content.appendChild(followupForm(d, function () { load(); if (onChange) onChange(); }));
+      }).catch(function (e) { clear(content); content.appendChild(errorBox(e, load)); });
+    }
+    load();
+    return box;
+  }
+  function followupForm(d, done) {
+    var msg = el('textarea', { class: 'textarea', maxlength: 2000, placeholder: 'رد الإدارة على الموظف (اختياري)', 'aria-label': 'رد الإدارة' });
+    var list = el('div', { class: 'fu-qs' });
+    function addQ(v) {
+      if (list.children.length >= 12) { UI.toast('الحد الأقصى 12 سؤالاً.', 'error'); return; }
+      var inp = el('textarea', { class: 'textarea fu-q-input', maxlength: 500, rows: 2, placeholder: 'سؤال توضيحي' , 'aria-label': 'سؤال توضيحي' });
+      inp.value = v || '';
+      var rm = el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'حذف السؤال' }, icon('x', 16));
+      var row = el('div', { class: 'fu-q-row' }, [inp, rm]);
+      rm.addEventListener('click', function () { row.remove(); });
+      list.appendChild(row);
+      return inp;
+    }
+    addQ('');
+    var add = el('button', { type: 'button', class: 'btn btn-secondary btn-sm' }, [icon('plus', 15), el('span', { text: 'إضافة سؤال' })]);
+    add.addEventListener('click', function () { var i = addQ(''); if (i) i.focus(); });
+    var send = el('button', { type: 'button', class: 'btn btn-primary btn-sm' }, [icon('message', 15), el('span', { text: 'إرسال للموظف' })]);
+    send.addEventListener('click', function () {
+      var qs = Array.prototype.map.call(list.querySelectorAll('.fu-q-input'), function (x) { return x.value.trim(); }).filter(Boolean);
+      if (!msg.value.trim() && !qs.length) { UI.toast('اكتب الرد أو سؤالاً واحداً على الأقل.', 'error'); return; }
+      UI.modal({
+        title: 'إرسال المتابعة إلى ' + d.display_name,
+        body: el('p', { text: 'سيصل الرد' + (qs.length ? ' و' + qs.length + ' من الأسئلة' : '') + ' إلى الموظف في بوابة الموظف مع إشعار. لا يمكن التراجع عن الإرسال، لكن يمكنك إغلاق المتابعة لاحقاً.' }),
+        actions: [
+          { label: 'إلغاء', class: 'btn-ghost' },
+          { label: 'إرسال', class: 'btn-primary', onClick: function () {
+            return api('/responses/' + d.id + '/followups', { method: 'POST', body: { message: msg.value, questions: qs } })
+              .then(function (r) { UI.toast(r.has_portal_account ? 'أُرسلت المتابعة إلى الموظف.' : 'حُفظت المتابعة، لكن الموظف ليس لديه حساب مفعّل في البوابة بعد.', r.has_portal_account ? 'success' : 'error'); done(); })
+              .catch(function (e) { UI.toast(e.message, 'error'); return false; });
+          } },
+        ],
+      });
+    });
+    return el('div', { class: 'fu-form' }, [el('strong', { text: 'متابعة جديدة' }), msg, el('span', { class: 'fu-label', text: 'أسئلة التوضيح' }), list, el('div', { class: 'fu-actions' }, [add, send])]);
+  }
+
+  // ───────────── صفحة كل المتابعات ─────────────
+  PAGES.followups = function (page) {
+    getAnalytics().then(function (a) {
+      var status = '';
+      clear(page);
+      page.appendChild(pageHead('المتابعات الشخصية', 'ردود الإدارة وأسئلة التوضيح المرسلة للموظفين بعد الاستبيان، وإجاباتهم. افتح أي إجابة من «إجابات الموظفين» لإرسال متابعة جديدة.'));
+      if (a.survey.identity_mode === 'anonymous') { page.appendChild(emptyState('غير متاحة لهذا الاستبيان', 'الاستبيان مجهول الهوية؛ لا يمكن مراسلة أصحاب الإجابات.', 'eye')); return; }
+      var kpis = el('div', { class: 'grid grid-3 fu-kpis' });
+      var seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'تصفية المتابعات' });
+      var card = el('div', { class: 'card' });
+      page.appendChild(kpis);
+      page.appendChild(el('div', { class: 'card filters' }, seg));
+      page.appendChild(card);
+      [['', 'الكل'], ['open', 'بانتظار الإجابة'], ['answered', 'أجاب الموظف'], ['closed', 'مغلقة']].forEach(function (o) {
+        var b = el('button', { type: 'button', class: 'btn btn-sm ' + (o[0] === status ? 'btn-primary' : 'btn-ghost'), text: o[1] });
+        b.addEventListener('click', function () { status = o[0]; Array.prototype.forEach.call(seg.children, function (x) { x.className = 'btn btn-sm btn-ghost'; }); b.className = 'btn btn-sm btn-primary'; load(); });
+        seg.appendChild(b);
+      });
+      function load() {
+        clear(card); card.appendChild(loading());
+        api('/surveys/' + a.survey.id + '/followups' + (status ? '?status=' + status : '')).then(function (r) {
+          clear(kpis);
+          kpis.appendChild(kpi('بانتظار إجابة الموظف', 'clock', r.counts.open));
+          kpis.appendChild(kpi('أجاب الموظف', 'check', r.counts.answered));
+          kpis.appendChild(kpi('مغلقة', 'inbox', r.counts.closed));
+          clear(card);
+          if (!r.items.length) { card.appendChild(emptyState('لا توجد متابعات', 'افتح إجابة موظف من «إجابات الموظفين» واكتب له رداً وأسئلة توضيح.', 'message')); return; }
+          var tb = el('tbody');
+          r.items.forEach(function (f) {
+            var tr = el('tr', { class: 'clickable', tabindex: '0' }, [
+              el('td', { class: 'cell-main', 'data-label': 'الموظف' }, [el('strong', { text: f.employee_name }), el('div', { class: 'subtle', text: [f.employee_number, f.job_title].filter(Boolean).join(' · ') })]),
+              el('td', { 'data-label': 'الحالة' }, badge(FOLLOWUP, f.status)),
+              el('td', { class: 'num', 'data-label': 'الإجابات', text: f.question_count ? f.answer_count + ' / ' + f.question_count : 'رد فقط' }),
+              el('td', { 'data-label': 'أُرسلت', text: fmtDate(f.created_at, true) }),
+              el('td', { 'data-label': 'أجاب', text: f.answered_at && f.question_count ? fmtDate(f.answered_at, true) : '—' }),
+            ]);
+            var open = function () { openResponse(f.response_id, load); };
+            tr.addEventListener('click', open);
+            tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+            tb.appendChild(tr);
+          });
+          card.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table-stack' }, [
+            el('thead', null, el('tr', null, ['الموظف', 'الحالة', 'الإجابات', 'أُرسلت', 'أجاب'].map(function (h) { return el('th', { text: h }); }))), tb,
+          ])));
+        }).catch(function (e) { clear(card); card.appendChild(errorBox(e, load)); });
+      }
+      load();
+    }).catch(function (e) { clear(page); page.appendChild(errorBox(e)); });
+  };
 
   // ───────────── nominations ─────────────
   PAGES.nominations = function (page) {

@@ -55,7 +55,7 @@
     { id: 'notifications', label: 'الإشعارات', icon: 'bell' },
     { id: 'profile', label: 'حسابي', icon: 'user' },
   ];
-  var TAB_OF = { documents: 'profile', custody: 'profile', password: 'profile', scan: 'attendance' };
+  var TAB_OF = { followups: '', documents: 'profile', custody: 'profile', password: 'profile', scan: 'attendance' };
   function current() { return (location.hash.replace(/^#\/?/, '') || '').split('?')[0]; }
   function section0() { return current().split('/')[0]; }
   function renderChrome() {
@@ -170,7 +170,7 @@
   function notifItem(n, onOpen) {
     var unread = !n.read_at;
     return el('button', { type: 'button', class: 'emp-notif' + (unread ? ' unread' : ''), onclick: function () { onOpen(n); } }, [
-      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : n.kind === 'schedule' ? 'calendar' : n.kind === 'custody' ? 'key' : 'bell', 18)),
+      el('span', { class: 'icon-badge' + (unread ? ' turq' : '') }, icon(n.kind === 'request' ? 'list' : n.kind === 'document' ? 'file' : n.kind === 'schedule' ? 'calendar' : n.kind === 'custody' ? 'key' : n.kind === 'followup' ? 'message' : 'bell', 18)),
       el('span', { class: 'emp-notif-body' }, [
         el('strong', { text: n.title }),
         n.body ? el('span', { class: 'emp-notif-text', text: n.body }) : null,
@@ -200,6 +200,17 @@
         ]),
       ]);
       h.reminders.forEach(function (r) { wrap.appendChild(el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: r })])); });
+      if (h.followups && h.followups.length) {
+        var fu = h.followups[0];
+        wrap.appendChild(el('a', { class: 'card emp-fu-cta', href: '#/followups/' + fu.id }, [
+          el('span', { class: 'icon-badge turq' }, icon('message', 20)),
+          el('span', { class: 'emp-req-body' }, [
+            el('strong', { text: 'لديك أسئلة متابعة من الإدارة' }),
+            el('span', { class: 'subtle', text: 'حول مشاركتك في الاستبيان · ' + qCount(fu.questions) + (h.followups.length > 1 ? ' · و' + (h.followups.length - 1) + ' متابعة أخرى' : '') }),
+          ]),
+          el('span', { class: 'btn btn-primary btn-sm', text: 'أجب الآن' }),
+        ]));
+      }
       wrap.appendChild(punchCard());
       wrap.appendChild(pushCard());
       var rq = el('div', { class: 'emp-reqs' });
@@ -872,7 +883,79 @@
   }
 
   // ───────── router ─────────
-  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, custody: pageCustody, profile: pageProfile, password: function () { renderChangePassword(false); } };
+  // ───────── follow-ups (رد الإدارة وأسئلة التوضيح بعد الاستبيان) ─────────
+  function qCount(n) { return n === 1 ? 'سؤال واحد' : n === 2 ? 'سؤالان' : n <= 10 ? n + ' أسئلة' : n + ' سؤالاً'; }
+  var FU_CLASS = { open: 'badge-warning', answered: 'badge-success', closed: '' };
+  function followupRow(f) {
+    var label = f.questions ? (f.status === 'open' ? 'بانتظار إجابتك' : f.status === 'answered' ? 'تم إرسال إجاباتك' : 'مغلقة') : 'رد من الإدارة';
+    return el('a', { class: 'emp-req', href: '#/followups/' + f.id }, [
+      el('span', { class: 'icon-badge' + (f.status === 'open' ? ' turq' : '') }, icon('message', 18)),
+      el('span', { class: 'emp-req-body' }, [
+        el('span', { class: 'emp-req-top' }, [el('strong', { text: f.questions ? 'أسئلة متابعة من الإدارة' : 'رد الإدارة' }), el('span', { class: 'badge badge-dot ' + (FU_CLASS[f.status] || ''), text: label })]),
+        f.message ? el('span', { class: 'emp-req-sum', text: f.message }) : null,
+        el('span', { class: 'subtle' }, [f.survey_title || 'الاستبيان', ' · ', fmtWhen(f.created_at)]),
+      ]),
+    ]);
+  }
+  function pageFollowups(args) {
+    args = args || [];
+    if (/^\d+$/.test(args[0] || '')) return pageFollowup(Number(args[0]));
+    loading();
+    api('/followups').then(function (r) {
+      var list = el('div', { class: 'emp-reqs' });
+      if (!r.items.length) list.appendChild(emptyNote('لا توجد ردود أو أسئلة متابعة من الإدارة.'));
+      r.items.forEach(function (f) { list.appendChild(followupRow(f)); });
+      render(el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello' }, [el('a', { href: '#/', class: 'emp-back' }, [icon('chevronLeft', 14), 'الرئيسية']), el('h1', { text: 'ردود الإدارة على الاستبيان' }), el('p', { class: 'muted', text: 'ردود الإدارة على مشاركتك، وأسئلة لتوضيح ملاحظاتك.' })]),
+        section('المتابعات', 'message', list),
+      ]));
+    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageFollowups(args); })); });
+  }
+  function pageFollowup(id) {
+    loading();
+    api('/followups/' + id).then(function (f) {
+      var closed = f.status === 'closed';
+      var wrap = el('div', { class: 'emp-stack' }, [
+        el('div', { class: 'emp-hello' }, [
+          el('a', { href: '#/followups', class: 'emp-back' }, [icon('chevronLeft', 14), 'ردود الإدارة']),
+          el('h1', { text: f.questions ? 'أسئلة متابعة من الإدارة' : 'رد الإدارة' }),
+          el('p', { class: 'muted', text: (f.survey_title || 'الاستبيان') + ' · ' + fmtDate(f.created_at) }),
+        ]),
+      ]);
+      if (f.message) wrap.appendChild(section('رسالة الإدارة', 'message', el('p', { class: 'emp-fu-msg', text: f.message })));
+      if (f.items.length) {
+        var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
+        var showErr = function (m) { clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode(m)); err.hidden = false; };
+        var inputs = {};
+        var fields = f.items.map(function (it, i) {
+          var fid = 'fu_' + it.id;
+          var ta = el('textarea', { class: 'textarea', id: fid, rows: 3, maxlength: 3000, disabled: closed, placeholder: closed ? '' : 'اكتب إجابتك هنا' });
+          ta.value = it.answer || '';
+          inputs[it.id] = ta;
+          return el('div', { class: 'field emp-fu-q' }, [el('label', { class: 'label', for: fid }, [el('span', { class: 'emp-fu-n num', text: String(i + 1) }), el('span', { text: it.question })]), ta]);
+        });
+        var btn = el('button', { type: 'submit', class: 'btn btn-primary btn-lg', hidden: closed, text: f.status === 'answered' ? 'تحديث الإجابات' : 'إرسال الإجابات' });
+        var form = el('form', { class: 'emp-form', novalidate: true, onsubmit: function (e) {
+          e.preventDefault(); err.hidden = true;
+          var answers = {}; var any = false;
+          Object.keys(inputs).forEach(function (k) { answers[k] = inputs[k].value.trim(); if (answers[k]) any = true; });
+          if (!any) { inputs[f.items[0].id].focus(); return showErr('اكتب إجابة سؤال واحد على الأقل.'); }
+          UI.setBusy(btn, true);
+          api('/followups/' + f.id + '/answers', { method: 'POST', body: { answers: answers } })
+            .then(function () { UI.toast('شكراً لك، وصلت إجاباتك إلى الإدارة.', 'success'); pageFollowup(f.id); })
+            .catch(function (e2) { showErr(e2.message); UI.setBusy(btn, false); });
+        } }, fields.concat([
+          err,
+          el('p', { class: 'subtle', text: closed ? 'أُغلقت هذه المتابعة.' : 'إجاباتك تصل إلى الإدارة باسمك وتُعامل بسرية، ويمكنك تعديلها لاحقاً ما دامت المتابعة مفتوحة.' }),
+          el('div', { class: 'emp-actions' }, [btn]),
+        ]));
+        wrap.appendChild(section('أسئلة التوضيح', 'list', form));
+      }
+      render(wrap);
+    }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageFollowup(id); })); });
+  }
+
+  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, custody: pageCustody, followups: pageFollowups, profile: pageProfile, password: function () { renderChangePassword(false); } };
   function route() {
     if (!state.me) return;
     if (state.me.must_change) return renderChangePassword(true);

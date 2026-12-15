@@ -26,6 +26,7 @@ const { registerAdminRequestRoutes } = require('./hr-requests');
 const { registerAdminAttendanceRoutes } = require('./hr-attendance');
 const { registerAdminPayrollRoutes } = require('./hr-payroll');
 const { registerAdminAssetRoutes } = require('./assets');
+const { registerAdminFollowupRoutes } = require('./followups');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
@@ -981,6 +982,7 @@ function createAdminRouter({ db, config }) {
   registerAdminAttendanceRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int });
   registerAdminPayrollRoutes(router, { db, need, wrap, HttpError, bad, str, int });
   registerAdminAssetRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
+  registerAdminFollowupRoutes(router, { db, config, can, wrap, HttpError, bad, str });
 
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {
