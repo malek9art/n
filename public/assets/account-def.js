@@ -147,12 +147,17 @@
   function validateField(f, raw, ctx) {
     ctx = ctx || {};
     if (isFileField(f)) {
+      // تعديل سجل قائم: المستندات تُدار من السجل نفسه لا من النموذج
+      if (ctx.edit) return { value: null };
       var has = ctx.files && ctx.files[f.key];
       // الطلب المُدخل بواسطة الموظف في الفرع (العميل حاضر) لا يُلزم بصورة الكاميرا
       var required = f.required && !(f.type === 'camera' && ctx.staff);
       return has || !required ? { value: null } : { error: f.type === 'camera' ? 'التقط صورة السيلفي مع الهوية' : 'أرفق هذا المستند' };
     }
-    if (f.type === 'consent') return raw === true ? { value: true } : { error: 'يجب الموافقة على الإقرار للمتابعة' };
+    if (f.type === 'consent') {
+      if (ctx.edit) return { value: raw === true ? true : null }; // الإقرار يبقى كما وقّعه العميل
+      return raw === true ? { value: true } : { error: 'يجب الموافقة على الإقرار للمتابعة' };
+    }
     if (isEmpty(raw)) return f.required ? { error: 'هذا الحقل مطلوب' } : { value: null };
     var vals = (f.options || []).map(function (x) { return x.value; });
     switch (f.type) {
@@ -178,7 +183,8 @@
         if (!isISODate(d)) return { error: 'تاريخ غير صالح' };
         var today = todayISO();
         if (f.past && d > today) return { error: 'التاريخ لا يمكن أن يكون في المستقبل' };
-        if (f.future && d <= today) return { error: 'الوثيقة منتهية الصلاحية. يلزم تجديدها لفتح الحساب.' };
+        // عند تصحيح سجل قديم لا نمنع الحفظ لأن الوثيقة انتهت بعد تقديم الطلب
+        if (f.future && d <= today && !ctx.edit) return { error: 'الوثيقة منتهية الصلاحية. يلزم تجديدها لفتح الحساب.' };
         if (d < '1900-01-01') return { error: 'تاريخ غير صالح' };
         if (f.min_age) {
           var lim = new Date(); lim.setFullYear(lim.getFullYear() - f.min_age);

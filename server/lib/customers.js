@@ -214,6 +214,53 @@ async function updateStatus(db, id, { status, account_number, note }, adminId) {
   }));
 }
 
+/** بيانات النموذج الخام لسجل (لتعبئة نموذج التعديل). */
+async function getApplicationData(db, id) {
+  const a = await db.prepare('SELECT id, reference, full_name, status, data FROM customer_applications WHERE id = ?').get(Number(id));
+  if (!a) return null;
+  return { id: a.id, reference: a.reference, full_name: a.full_name, status: a.status, data: JSON.parse(a.data) };
+}
+
+/**
+ * تعديل بيانات سجل عميل وتصحيحها (بواسطة موظف مخوّل).
+ * يتحقق بنفس قواعد النموذج، ويحفظ في سجل الإجراءات ما تغيّر (القيمة السابقة ← الجديدة) للمراجعة.
+ */
+async function updateData(db, id, data, adminId) {
+  const a = await db.prepare('SELECT * FROM customer_applications WHERE id = ?').get(Number(id));
+  if (!a) throw new CustomerError('السجل غير موجود', null, 404);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CustomerError('صيغة البيانات غير صحيحة', null, 400);
+  const old = JSON.parse(a.data);
+  const branches = await listBranches(db);
+  const ids = branches.map((b) => b.id);
+  if (old.branch_id && !ids.includes(Number(old.branch_id))) ids.push(Number(old.branch_id)); // فرع السجل الأصلي يبقى مقبولاً حتى لو أُوقف
+  const input = { ...data, consent: old.consent === true };
+  const result = AccountDef.validate(input, { branchIds: ids.length ? ids : null, staff: true, edit: true });
+  if (!branches.length) delete result.errors.branch_id;
+  if (Object.keys(result.errors).length) throw new CustomerError('يرجى تصحيح الحقول المحددة.', result.errors);
+  const clean = result.data;
+  if (old.consent === true) clean.consent = true;
+  const allBranches = await db.prepare('SELECT id, name FROM departments').all();
+  const changes = [];
+  for (const f of AccountDef.FIELDS) {
+    if (AccountDef.isFileField(f) || f.type === 'consent') continue;
+    const before = JSON.stringify(old[f.key] ?? null), after = JSON.stringify(clean[f.key] ?? null);
+    if (before === after) continue;
+    const show = (v) => AccountDef.displayValue(f, v, { branches: allBranches });
+    changes.push(`${f.label}: ${show(old[f.key])} ← ${show(clean[f.key])}`);
+  }
+  if (!changes.length) return { changed: 0 };
+  await tx(db, async (db) => {
+    await db.prepare(`UPDATE customer_applications SET account_type = ?, full_name = ?, phone = ?, whatsapp = ?, id_type = ?, id_number = ?, branch_id = ?,
+                       business_name = ?, data = ?, updated_at = ? WHERE id = ?`)
+      .run(clean.account_type, clean.full_name, clean.phone, clean.whatsapp || null, clean.id_type || null, clean.id_number || null, clean.branch_id || null,
+        clean.business_name || null, JSON.stringify(clean), now(), a.id);
+    let note = changes.join('\n');
+    if (note.length > 2000) note = note.slice(0, 1990) + '…';
+    await addEvent(db, a.id, 'data_edited', { adminId, note });
+  });
+  return { changed: changes.length, fields: changes.map((c) => c.split(':')[0]) };
+}
+
 async function buildCustomersWorkbook(db, filters) {
   const all = (await listApplications(db, { ...filters, page_size: 100000, page: 1 }));
   const ids = all.items.map((i) => i.id);
@@ -246,5 +293,5 @@ async function buildCustomersWorkbook(db, filters) {
 
 module.exports = {
   CustomerError, STATUS_LABEL, FILE_LABEL, listBranches, sniffMime, decodeDocument, insertDocument, addEvent,
-  createApplication, listApplications, stats, monthWindows, getApplication, updateStatus, buildCustomersWorkbook,
+  createApplication, listApplications, stats, monthWindows, getApplication, getApplicationData, updateData, updateStatus, buildCustomersWorkbook,
 };

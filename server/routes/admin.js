@@ -926,6 +926,40 @@ function createAdminRouter({ db, config }) {
     res.json({ ok: true, ...r });
   }));
 
+  // تعديل بيانات السجل وتصحيحها
+  router.get('/customers/:cid/data', need('manage_customers'), wrap(async (req, res) => {
+    const d = await customers.getApplicationData(db, cid(req.params.cid));
+    if (!d) throw new HttpError(404, 'السجل غير موجود');
+    res.json({ ...d, branches: await customers.listBranches(db) });
+  }));
+  router.put('/customers/:cid/data', need('manage_customers'), custErr(async (req, res) => {
+    const id = cid(req.params.cid);
+    const r = await customers.updateData(db, id, req.body && req.body.data, req.admin.id);
+    if (r.changed) await audit(db, req, 'customer_data_edited', { entityType: 'customer', entityId: id, details: { fields: r.fields } });
+    res.json({ ok: true, ...r });
+  }));
+
+  // حفظ نسخة معدّلة من صورة مستند (من محرر الصور) — يبقى الأصل محفوظاً كما هو
+  router.post('/customers/:cid/documents/:did/edited', need('manage_customers'), custErr(async (req, res) => {
+    const id = cid(req.params.cid);
+    const src = await db.prepare('SELECT id, kind, label, mime FROM customer_documents WHERE id = ? AND application_id = ?').get(int(req.params.did, { min: 1, required: true }), id);
+    if (!src) throw new HttpError(404, 'المستند غير موجود');
+    if (!/^image\//.test(src.mime)) throw bad('يمكن تعديل الصور فقط');
+    const decoded = customers.decodeDocument(req.body?.document, 'document');
+    if (!/^image\//.test(decoded.mime)) throw bad('الملف المعدّل يجب أن يكون صورة');
+    const base = String(src.label || customers.FILE_LABEL[src.kind] || 'مستند').replace(/\s*\(معدّلة(?: \d+)?\)$/, '');
+    const label = (base + ' (معدّلة)').slice(0, 120);
+    const ops = Array.isArray(req.body?.operations) ? req.body.operations.filter((x) => typeof x === 'string').slice(0, 12).map((x) => x.slice(0, 40)) : [];
+    const docId = await tx(db, async (db) => {
+      const d = await customers.insertDocument(db, id, src.kind, label, decoded, req.admin.id);
+      await customers.addEvent(db, id, 'document_edited', { adminId: req.admin.id, note: `${base}${ops.length ? ' — ' + ops.join('، ') : ''} (الأصل محفوظ)` });
+      await db.prepare('UPDATE customer_applications SET updated_at = ? WHERE id = ?').run(now(), id);
+      return d;
+    });
+    await audit(db, req, 'customer_document_edited', { entityType: 'customer', entityId: id, details: { source: src.id, document: docId } });
+    res.status(201).json({ id: docId });
+  }));
+
   /** يُسجّل فتح رسالة واتساب للعميل (الإرسال الفعلي يتم من تطبيق واتساب لدى الموظف). */
   router.post('/customers/:cid/whatsapp', need('manage_customers'), wrap(async (req, res) => {
     const id = cid(req.params.cid);
