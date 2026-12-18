@@ -43,12 +43,14 @@ function inspectPdf(buf) {
       const cust = await srv.db.prepare('SELECT id FROM customer_applications ORDER BY id LIMIT 1').get();
       const contract = await srv.db.prepare('SELECT id FROM hr_contracts ORDER BY id LIMIT 1').get();
       const custody = await srv.db.prepare('SELECT id FROM asset_custody ORDER BY id LIMIT 1').get();
+      const agent = await srv.db.prepare("SELECT id FROM ag_users WHERE role = 'agent' ORDER BY id LIMIT 1").get();
       const cases = [
         ['customers-table', '/admin/report.html?customers=all&download=1'],
         ['customers-full', '/admin/report.html?customers=all&full=1&download=1'],
         ['customer', '/admin/report.html?customer=' + cust.id + '&download=1'],
         ['contract', '/contract.html?id=' + contract.id + '&download=1'],
         ['custody', '/custody-receipt.html?id=' + custody.id + '&download=1'],
+        ['agent-statement', '/agent-statement.html?id=' + agent.id + '&from=2000-01-01&download=1'],
       ];
       for (const [name, url] of cases) {
         const r = await p.context().newPage();

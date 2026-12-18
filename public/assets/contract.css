@@ -23,3 +23,9 @@
 .ct-watermark { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2; }
 .ct-watermark span { transform: rotate(-30deg); font-size: 110px; font-weight: 800; color: rgba(210, 56, 75, .10); letter-spacing: 0; }
 .ct-legal { font-size: 9.5px; color: #7C8DA2; margin: 0; }
+/* كشف حساب المندوب */
+.st-note { font-size: 9.5px; color: #7C8DA2; margin: 0; }
+.st-table td.amt { text-align: end; direction: ltr; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-table td.amt.neg { color: #C8354A; }
+.st-table tr.st-open td, .st-table tr.st-total td { background: #EEF4FA !important; font-weight: 700; }
+.st-table tr.st-rev td { color: #9AA6B4; text-decoration: line-through; }

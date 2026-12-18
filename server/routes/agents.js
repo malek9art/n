@@ -3,7 +3,7 @@
    /api/admin/agents/...  الاطلاع view_agents، التصدير export_agents، ربط المندوب بملفه الوظيفي manage_agents.
    لا يوجد أي مسار يكتب على بيانات نظام المناديب؛ الكتابة الوحيدة هي جدول الربط agent_links في مخطط النظام. */
 const ExcelJS = require('exceljs');
-const { tx } = require('../db');
+const { tx, getSettings, setSetting } = require('../db');
 const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
 
@@ -136,6 +136,77 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
 
   router.get('/agents/issues', need('view_agents'), wrap(async (req, res) => {
     res.json({ ...(await AG.issues(db)), currency: AG.CURRENCY });
+  }));
+
+  // ───────── المرحلة الثانية ─────────
+  const cfg = async () => AG.alertSettings(await getSettings(db, 0));
+
+  router.get('/agents/alerts', need('view_agents'), wrap(async (req, res) => {
+    res.json({ ...(await AG.alerts(db, date(req.query.date, AG.today()), await cfg())), currency: AG.CURRENCY });
+  }));
+
+  router.put('/agents/alert-settings', need('manage_agents'), wrap(async (req, res) => {
+    const b = req.body || {};
+    const num = (v, name, max) => {
+      const x = Number(v);
+      if (!Number.isFinite(x) || x < 0 || x > max) throw bad(`قيمة «${name}» غير صحيحة`);
+      return String(Math.round(x));
+    };
+    const vals = {
+      agents_cash_limit: num(b.cash_limit, 'حد العهدة النقدية', 100000000),
+      agents_ceiling_pct: num(b.ceiling_pct, 'نسبة السقف', 100),
+      agents_failed_days: num(b.failed_days, 'أيام الإيداع الفاشل', 365),
+      agents_idle_alert: b.idle_alert ? '1' : '0',
+    };
+    for (const [k, v] of Object.entries(vals)) await setSetting(db, 0, k, v);
+    await audit(db, req, 'agents_alert_settings', { entityType: 'settings', details: vals });
+    res.json({ ok: true, settings: await cfg() });
+  }));
+
+  function perfRange(q) {
+    const r = range(q, 30);
+    if (AG.daysBetween(r.from, r.to) > 366) throw bad('أقصى مدة للتقرير سنة واحدة');
+    return r;
+  }
+  router.get('/agents/performance', need('view_agents'), wrap(async (req, res) => {
+    const { from, to } = perfRange(req.query);
+    res.json(await AG.performance(db, from, to));
+  }));
+
+  router.get('/agents/performance/export.xlsx', need('export_agents'), wrap(async (req, res) => {
+    const { from, to } = perfRange(req.query);
+    const r = await AG.performance(db, from, to);
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'أبو حذيفة — إدارة المناديب';
+    const ws = wb.addWorksheet('أداء المناديب', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
+    ws.mergeCells('A1:N1');
+    ws.getCell('A1').value = `تقرير أداء المناديب من ${from} إلى ${to} (المبالغ بـ${AG.CURRENCY}) — المقارنة مع ${r.previous.from} إلى ${r.previous.to}`;
+    ws.getCell('A1').font = { bold: true, size: 12 };
+    const cols = [['المندوب', 26], ['الملف الوظيفي', 24], ['أيام النشاط', 10], ['التحصيل', 14], ['عدد', 7], ['متوسط يومي', 13], ['الفترة السابقة', 14], ['التغير ٪', 10],
+      ['الإيداع', 14], ['نسبة الإيداع ٪', 12], ['السحب البنكي', 13], ['المصروفات', 12], ['تسليم صادر', 12], ['الرصيد الحالي', 14]];
+    ws.getRow(2).values = cols.map((c) => c[0]);
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[1]; });
+    const head = ws.getRow(2);
+    head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF082D59' } };
+    head.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    for (const x of r.rows) {
+      ws.addRow([x.name, x.employee ? `${x.employee.full_name} (${x.employee.employee_number})` : '', x.active_days, x.collection.amount, x.collection.count, x.avg_daily_collection,
+        x.prev_collection, x.collection_change, x.deposit.amount, x.deposit_ratio, x.bank_withdrawal.amount, x.expense.amount, x.delivery_out.amount, x.balance]);
+    }
+    const t = ws.addRow(['الإجمالي', '', '', r.totals.collection, '', '', r.totals.prev_collection, r.totals.collection_change, r.totals.deposit, '', r.totals.bank_withdrawal, r.totals.expense, '', '']);
+    t.font = { bold: true };
+    for (const i of [4, 6, 7, 9, 11, 12, 13, 14]) ws.getColumn(i).numFmt = '#,##0.00';
+    await audit(db, req, 'agents_export', { entityType: 'agents', details: { report: 'performance', from, to, rows: r.rows.length } });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="agents-performance-${from}-${to}.xlsx"`);
+    res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+  }));
+
+  // بطاقة المندوب في ملف الموظف (الموارد البشرية)
+  router.get('/agents/by-employee/:eid', need('view_agents'), wrap(async (req, res) => {
+    const eid = int(req.params.eid, { min: 1, required: true, name: 'الموظف' });
+    res.json({ agent: await AG.byEmployee(db, eid) });
   }));
 }
 
