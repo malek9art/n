@@ -209,7 +209,7 @@ async function fillAccountForm(p, tag) {
         await p.keyboard.press('Escape');
 
         log('desktop: مساحتا العمل منفصلتان');
-        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 4, 'الاستبيانات + العملاء + الموارد البشرية + العهد والأصول');
+        assert.equal(await p.$$eval('.ws-tab', (e) => e.length), 5, 'الاستبيانات + العملاء + الموارد البشرية + العهد والأصول + المناديب');
         assert.equal(await p.isVisible('.survey-select'), true);
         await p.click('.ws-tab[data-ws="customers"]');
         await p.waitForURL(/#\/customers/);
