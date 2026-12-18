@@ -4,8 +4,10 @@
   var el = UI.el, icon = UI.icon, clear = UI.clear, D = AccountDef;
   var main = document.getElementById('main');
   var staffMode = /[?&]staff=1\b/.test(location.search);
+  var editMatch = staffMode && /[?&]edit=(\d+)\b/.exec(location.search);
+  var editId = editMatch ? Number(editMatch[1]) : null;
 
-  var state = { data: {}, docs: {}, errors: {}, info: null, staff: null, nodes: {}, sectionNodes: {} };
+  var state = { data: {}, docs: {}, extras: [], errors: {}, info: null, staff: null, edit: null, nodes: {}, sectionNodes: {} };
 
   if (window.APP_CONFIG && APP_CONFIG.demo) {
     document.body.insertBefore(el('div', { class: 'demo-banner', text: 'نسخة تجريبية — لا تُدخل بيانات حقيقية' }), document.body.firstChild);
@@ -26,7 +28,19 @@
       var me = res[1];
       if (me && me.user && me.user.permissions.indexOf('manage_customers') !== -1) {
         state.staff = me;
-        document.body.insertBefore(el('div', { class: 'staff-banner', text: 'إدخال طلب بواسطة الموظف: ' + me.user.full_name + ' — يُسجَّل الطلب باسمك في سجل العمليات' }), document.body.firstChild);
+        document.body.insertBefore(el('div', { class: 'staff-banner', text: (editId ? 'تعديل بيانات عميل بواسطة الموظف: ' : 'إدخال طلب بواسطة الموظف: ') + me.user.full_name + ' — يُسجَّل الإجراء باسمك في سجل العمليات' }), document.body.firstChild);
+      }
+      if (editId) {
+        if (!state.staff) { render(stateScreen('lock', 'غير مصرّح', 'تعديل سجلات العملاء متاح للموظفين المخوّلين فقط. سجّل الدخول إلى لوحة التحكم ثم أعد المحاولة.')); return; }
+        return UI.api('/api/admin/customers/' + editId + '/data').then(function (d) {
+          state.edit = d;
+          state.data = JSON.parse(JSON.stringify(d.data || {}));
+          // الفروع: الفعّالة + فرع السجل الحالي حتى لو أُوقف
+          var have = {}; state.info.branches.forEach(function (b) { have[b.id] = 1; });
+          (d.branches || []).forEach(function (b) { if (!have[b.id]) state.info.branches.push(b); });
+          document.title = 'تعديل بيانات العميل — ' + d.reference;
+          renderForm();
+        });
       }
       if (!state.info.open && !state.staff) {
         render(stateScreen('lock', 'استقبال الطلبات متوقف مؤقتاً', 'نعتذر، لا يمكن تقديم طلبات فتح الحساب عبر الإنترنت حالياً. يمكنك زيارة أقرب فرع لخدمتك.'));
@@ -42,6 +56,16 @@
   function renderForm() {
     state.nodes = {}; state.sectionNodes = {}; state.syncers = [];
     var wrap = el('div');
+    if (state.edit) {
+      wrap.appendChild(el('section', { class: 'af-intro af-intro-edit' }, [
+        el('div', null, [
+          el('span', { class: 'eyebrow' }, [icon('edit', 16), 'تعديل سجل عميل']),
+          el('h1', { text: 'تعديل بيانات العميل' }),
+          el('p', { class: 'lead' }, ['السجل ', el('bdi', { class: 'ref-inline', text: state.edit.reference }), ' — ' + (state.edit.full_name || '')]),
+          el('p', { class: 'af-edit-note', text: 'صحّح الحقول المطلوبة ثم احفظ. يُسجَّل كل تغيير (القيمة السابقة والجديدة) في سجل الإجراءات. المستندات والصور تُدار وتُحرَّر من صفحة السجل نفسه.' }),
+        ]),
+      ]));
+    } else
     wrap.appendChild(el('section', { class: 'af-intro' }, [
       el('div', null, [
         el('span', { class: 'eyebrow' }, [icon('sparkles', 16), state.staff ? 'إدخال طلب في الفرع' : 'خدمة إلكترونية']),
@@ -53,7 +77,7 @@
         el('ul', null, [
           el('li', { text: 'وثيقة هوية سارية (بطاقة شخصية، جواز سفر، أو إقامة).' }),
           el('li', { text: 'رقم جوال فعّال ورقم واتساب لاستلام تحديثات الطلب.' }),
-          el('li', { text: 'جهاز بكاميرا: ستلتقط صورة سيلفي وأنت تحمل وثيقة الهوية.' }),
+          el('li', { text: state.staff ? 'صورة العميل وهو يحمل وثيقة الهوية (من الكاميرا أو ملف على الجهاز).' : 'جهاز بكاميرا: ستلتقط صورة سيلفي وأنت تحمل وثيقة الهوية.' }),
           el('li', { text: 'للحساب التجاري: بيانات وصورة السجل التجاري.' }),
         ]),
         el('div', { class: 'privacy' }, [icon('shield', 16), el('span', { text: 'تُستخدم بياناتك لفتح الحساب والتحقق من الهوية وفق المتطلبات التنظيمية فقط، وتُحفظ بشكل آمن ولا يطّلع عليها إلا الموظفون المخوّلون. لا تُحفظ أي نسخة من بياناتك على هذا الجهاز.' })]),
@@ -73,10 +97,14 @@
       state.sectionNodes[s.key] = { node: sec, num: num, def: s };
       form.appendChild(sec);
     });
+    if (state.staff && !state.edit) form.appendChild(renderExtras());
     var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
-    var btn = el('button', { class: 'btn btn-accent btn-lg', type: 'submit' }, [icon('check', 20), state.staff ? 'حفظ الطلب' : 'إرسال الطلب']);
+    var btn = el('button', { class: 'btn btn-accent btn-lg', type: 'submit' }, [icon('check', 20), state.edit ? 'حفظ التعديلات' : state.staff ? 'حفظ الطلب' : 'إرسال الطلب']);
     form.appendChild(el('div', { class: 'card af-submit' }, [
-      el('div', { class: 'summary' }, [el('strong', { text: 'راجع بياناتك قبل الإرسال' }), el('div', { text: 'بعد الإرسال ستحصل على رقم مرجعي لمتابعة طلبك.' }), err]),
+      el('div', { class: 'summary' }, state.edit
+        ? [el('strong', { text: 'راجع التعديلات قبل الحفظ' }), el('div', { text: 'لن تتغير حالة الطلب أو مستنداته.' }), err]
+        : [el('strong', { text: 'راجع بياناتك قبل الإرسال' }), el('div', { text: 'بعد الإرسال ستحصل على رقم مرجعي لمتابعة طلبك.' }), err]),
+      state.edit ? el('a', { class: 'btn btn-ghost btn-lg', href: '/#/customers?open=' + state.edit.id }, 'إلغاء') : null,
       btn,
     ]));
     form.addEventListener('submit', function (e) { e.preventDefault(); submit(btn, err); });
@@ -90,6 +118,8 @@
 
   function renderField(f) {
     var id = fieldId(f);
+    if (state.edit && (D.isFileField(f) || f.type === 'consent')) return el('div', { hidden: true }); // لا تُعدَّل هنا
+    var initial = state.data[f.key];
     var full = ['textarea', 'multi', 'consent', 'file', 'camera', 'radio'].indexOf(f.type) !== -1 || f.key === 'full_name' || (f.label.length > 45);
     var wrap = el('div', { class: 'af-field' + (full ? ' full' : ''), dataset: { key: f.key } });
     var labelText = [f.label, f.required && f.type !== 'consent' ? el('span', { class: 'req', 'aria-hidden': 'true', text: '*' }) : null];
@@ -109,6 +139,7 @@
           if (f.past) control.setAttribute('max', today);
           if (f.future) control.setAttribute('min', today);
         }
+        if (initial != null) control.value = String(initial);
         control.addEventListener('input', function () { state.data[f.key] = control.value; clearError(f.key); runSyncers(); });
         control.addEventListener('change', function () { set(control.value); });
         control.addEventListener('blur', function () { if (control.value) validateOne(f); });
@@ -117,12 +148,14 @@
       }
       case 'textarea':
         control = el('textarea', { class: 'textarea', id: id, name: f.key, maxlength: f.max || 300, rows: 3, 'aria-describedby': describedBy });
+        if (initial != null) control.value = String(initial);
         control.addEventListener('input', function () { state.data[f.key] = control.value; clearError(f.key); });
         break;
       case 'select': case 'branch': {
         var opts = f.type === 'branch' ? state.info.branches.map(function (b) { return { value: String(b.id), label: b.name }; }) : f.options;
         control = el('select', { class: 'select', id: id, name: f.key, 'aria-describedby': describedBy, required: !!f.required },
           [el('option', { value: '', text: 'اختر…' })].concat(opts.map(function (o) { return el('option', { value: o.value, text: o.label }); })));
+        if (initial != null) control.value = String(initial);
         control.addEventListener('change', function () { set(control.value === '' ? null : (f.type === 'branch' ? Number(control.value) : control.value)); });
         if (f.type === 'branch' && !opts.length) wrap.hidden = true;
         break;
@@ -133,6 +166,7 @@
         f.options.forEach(function (o, i) {
           var oid = id + '_' + i;
           var inp = el('input', { type: multi ? 'checkbox' : 'radio', id: oid, name: f.key, value: o.value });
+          if (multi ? Array.isArray(initial) && initial.indexOf(o.value) !== -1 : initial === o.value) inp.checked = true;
           inp.addEventListener('change', function () {
             if (multi) {
               var cur = (state.data[f.key] || []).filter(function (x) { return x !== o.value; });
@@ -162,7 +196,8 @@
     var divLabel = ['radio', 'multi', 'file', 'camera'].indexOf(f.type) !== -1;
     if (labelText) wrap.appendChild(el(divLabel ? 'div' : 'label', { class: 'label', id: id + '_lbl', for: divLabel ? null : id }, labelText));
     wrap.appendChild(control);
-    if (f.help) wrap.appendChild(el('span', { class: 'hint', text: f.help }));
+    var help = f.type === 'camera' && state.staff ? 'في الفرع: يمكن رفع صورة العميل مع وثيقته من ملف على الجهاز، أو التقاطها مباشرة بالكاميرا.' : f.help;
+    if (help) wrap.appendChild(el('span', { class: 'hint', text: help }));
     wrap.appendChild(error);
     state.nodes[f.key] = { wrap: wrap, error: error, def: f, control: control };
     return wrap;
@@ -171,7 +206,8 @@
   /** حقل «نفس رقم الجوال»: مفعّل افتراضياً، ويُخفي حقل الإدخال وينسخ رقم الجوال. */
   function sameAs(f, input) {
     var src = f.same_as;
-    var cb = el('input', { type: 'checkbox', id: 'same_' + f.key, checked: true });
+    var cur = state.data[f.key];
+    var cb = el('input', { type: 'checkbox', id: 'same_' + f.key, checked: !cur || cur === state.data[src] });
     var box = el('div', { class: 'same-as' }, [
       el('label', { class: 'check-inline', for: 'same_' + f.key }, [cb, el('span', { text: 'نفس رقم الجوال' })]),
       input,
@@ -203,16 +239,43 @@
       if (d) {
         box.appendChild(el('div', { class: 'cam-done' }, [
           el('img', { class: 'cam-shot', src: d.data, alt: 'صورة السيلفي مع الهوية' }),
-          el('div', { class: 'meta' }, [el('strong', null, [icon('check', 16), ' تم التقاط الصورة']), el('span', { text: fmtSize(d.size) + ' · ' + new Date(d.captured_at).toLocaleTimeString('ar') })]),
-          el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: open }, [icon('refresh', 16), 'إعادة الالتقاط']),
+          el('div', { class: 'meta' }, [el('strong', null, [icon('check', 16), d.uploaded ? ' تم إرفاق الصورة' : ' تم التقاط الصورة']), el('span', { text: fmtSize(d.size) + ' · ' + new Date(d.captured_at).toLocaleTimeString('ar') })]),
+          el('div', { class: 'cam-btns' }, [
+            el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: open }, [icon('refresh', 16), 'إعادة الالتقاط']),
+            state.staff ? uploadBtn('استبدال بملف') : null,
+          ]),
         ]));
         return;
       }
       box.appendChild(el('div', { class: 'cam-empty' }, [
         el('div', { class: 'cam-illus', 'aria-hidden': 'true' }, [el('span', { class: 'face' }), el('span', { class: 'card-id' })]),
-        el('div', { class: 'meta' }, [el('strong', { text: 'صورة مباشرة من الكاميرا' }), el('span', { text: 'وجهك ووثيقة الهوية ظاهران معاً، بإضاءة جيدة ودون نظارات شمسية.' })]),
-        el('button', { class: 'btn btn-primary btn-sm cam-open', type: 'button', onclick: open }, [icon('camera', 16), 'فتح الكاميرا']),
+        el('div', { class: 'meta' }, state.staff
+          ? [el('strong', { text: 'صورة العميل مع وثيقة الهوية' }), el('span', { text: 'ارفع صورة محفوظة على الجهاز (مثلاً من الماسح أو كاميرا الفرع)، أو التقطها مباشرة.' })]
+          : [el('strong', { text: 'صورة مباشرة من الكاميرا' }), el('span', { text: 'وجهك ووثيقة الهوية ظاهران معاً، بإضاءة جيدة ودون نظارات شمسية.' })]),
+        el('div', { class: 'cam-btns' }, [
+          state.staff ? uploadBtn('رفع صورة من الجهاز', 'btn-primary') : null,
+          el('button', { class: 'btn btn-sm cam-open ' + (state.staff ? 'btn-secondary' : 'btn-primary'), type: 'button', onclick: open }, [icon('camera', 16), 'فتح الكاميرا']),
+        ]),
       ]));
+    }
+    // للموظف في الفرع فقط: إرفاق صورة السيلفي من ملف بدل فتح الكاميرا (تُحوَّل إلى JPEG)
+    var picker = null;
+    function uploadBtn(text, cls) {
+      if (!picker) {
+        picker = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': f.label });
+        picker.addEventListener('change', function () {
+          var file = picker.files && picker.files[0];
+          picker.value = '';
+          if (!file) return;
+          if (!/^image\//.test(file.type)) { fail('اختر صورة (JPG أو PNG).'); return; }
+          clearError(f.key); stop(); clear(box);
+          box.appendChild(el('div', { class: 'cam-loading' }, [el('div', { class: 'spinner' }), el('span', { text: 'جارٍ تجهيز الصورة…' })]));
+          prepareFile(file).then(function (d) { d.captured_at = Date.now(); d.uploaded = true; state.docs[f.key] = d; idle(); })
+            .catch(function (e) { fail(e.message); });
+        });
+      }
+      var b = el('button', { class: 'btn btn-sm ' + (cls || 'btn-secondary'), type: 'button', onclick: function () { picker.click(); } }, [icon('upload', 16), text]);
+      return el('span', { class: 'cam-upl' }, [picker, b]);
     }
     function fail(msg) {
       idle();
@@ -358,7 +421,7 @@
   function showError(key, msg) { var n = state.nodes[key]; if (!n) return; n.error.textContent = msg; n.wrap.classList.add('has-error'); }
   function ctx() {
     var files = {}; Object.keys(state.docs).forEach(function (k) { files[k] = true; });
-    return { branchIds: state.info.branches.length ? state.info.branches.map(function (b) { return b.id; }) : null, files: files, staff: !!state.staff };
+    return { branchIds: state.info.branches.length ? state.info.branches.map(function (b) { return b.id; }) : null, files: files, staff: !!state.staff, edit: !!state.edit };
   }
   function validateOne(f) {
     var r = D.validateField(f, state.data[f.key], ctx());
@@ -387,6 +450,7 @@
       clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode('يرجى استكمال الحقول المحددة (' + Object.keys(res.errors).length + ').')); err.hidden = false;
       return;
     }
+    if (state.edit) { saveEdit(res.data, btn, err); return; }
     var documents = {}, total = 0;
     D.visibleFileFields(res.data).forEach(function (f) { var d = state.docs[f.key]; if (d) { documents[f.key] = { name: d.name, data: d.data }; total += d.size; } });
     if (total > D.MAX_TOTAL_BYTES) {
@@ -399,8 +463,11 @@
       ? UI.api('/api/admin/customers', { method: 'POST', body: body, csrf: state.staff.csrf })
       : UI.api('/api/accounts/submit', { method: 'POST', body: body });
     req.then(function (r) {
-      state.data = {}; state.docs = {};
-      done(r.reference);
+      var extras = state.staff ? state.extras.slice() : [];
+      state.data = {}; state.docs = {}; state.extras = [];
+      if (!extras.length) { done(r.reference); return; }
+      UI.setBusy(btn, true, 'جارٍ رفع المستندات الإضافية…');
+      return uploadExtras(r.id, extras).then(function (failed) { done(r.reference, { id: r.id, failed: failed, total: extras.length }); });
     }).catch(function (e) {
       UI.setBusy(btn, false);
       if (e.data && e.data.fields) showErrors(e.data.fields);
@@ -408,16 +475,95 @@
     });
   }
 
-  function done(reference) {
+  /** حفظ تعديلات سجل قائم */
+  function saveEdit(data, btn, err) {
+    UI.setBusy(btn, true, 'جارٍ الحفظ…');
+    UI.api('/api/admin/customers/' + state.edit.id + '/data', { method: 'PUT', body: { data: data }, csrf: state.staff.csrf }).then(function (r) {
+      render(el('section', { class: 'state-card card' }, [
+        el('div', { class: 'success-mark' }, icon('check', 42)),
+        el('h1', { text: r.changed ? 'تم حفظ التعديلات' : 'لا توجد تغييرات' }),
+        el('div', { class: 'ref-big', text: state.edit.reference }),
+        el('p', { text: r.changed ? 'تم تحديث ' + r.changed + ' حقل، وسُجّل التغيير في سجل إجراءات العميل.' : 'البيانات مطابقة للسجل الحالي، لم يُحفظ شيء.' }),
+        el('div', { class: 'af-done-actions' }, [
+          el('a', { class: 'btn btn-primary', href: '/#/customers?open=' + state.edit.id }, 'العودة إلى سجل العميل'),
+        ]),
+      ]));
+    }).catch(function (e) {
+      UI.setBusy(btn, false);
+      if (e.data && e.data.fields) showErrors(e.data.fields);
+      clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode(e.message)); err.hidden = false;
+    });
+  }
+
+  // ───────────── مستندات إضافية (للموظف): عدة ملفات دفعة واحدة ─────────────
+  function renderExtras() {
+    var sec = el('section', { class: 'card af-section af-extras' });
+    sec.appendChild(el('header', null, [el('span', { class: 'num' }, icon('file', 16)), el('h2', { text: 'مستندات إضافية (اختياري)' })]));
+    sec.appendChild(el('p', { class: 'note', text: 'أرفق أي مستندات أخرى للعميل دفعة واحدة (عقد، إثبات عنوان، صفحات إضافية من الجواز…). تُرفع بعد حفظ الطلب، كل ملف حتى 2.5 ميجابايت.' }));
+    var input = el('input', { type: 'file', multiple: true, hidden: true, accept: 'image/*,application/pdf', 'aria-label': 'مستندات إضافية' });
+    var list = el('ul', { class: 'extras-list' });
+    var msg = el('div', { class: 'q-error', role: 'alert' });
+    var pick = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { input.click(); } }, [icon('plus', 16), 'إضافة ملفات']);
+    function draw() {
+      clear(list);
+      state.extras.forEach(function (d, i) {
+        var lbl = el('input', { class: 'input input-sm', maxlength: 120, value: d.label, 'aria-label': 'وصف المستند ' + (i + 1) });
+        lbl.addEventListener('input', function () { d.label = lbl.value; });
+        list.appendChild(el('li', null, [
+          d.mime === 'application/pdf' ? el('span', { class: 'thumb' }, icon('file', 20)) : el('img', { class: 'thumb', src: d.data, alt: '' }),
+          el('div', { class: 'meta' }, [lbl, el('span', { class: 'hint', text: d.name + ' · ' + fmtSize(d.size) })]),
+          el('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', 'aria-label': 'إزالة ' + d.name, onclick: function () { state.extras.splice(i, 1); draw(); } }, icon('x', 16)),
+        ]));
+      });
+      pick.lastChild.textContent = state.extras.length ? 'إضافة ملفات أخرى' : 'إضافة ملفات';
+    }
+    input.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      input.value = '';
+      if (!files.length) return;
+      msg.textContent = '';
+      if (state.extras.length + files.length > 15) { msg.textContent = 'الحد 15 مستنداً إضافياً في المرة الواحدة.'; files = files.slice(0, Math.max(0, 15 - state.extras.length)); }
+      UI.setBusy(pick, true, 'جارٍ التجهيز…');
+      var errs = [];
+      files.reduce(function (p, file) {
+        return p.then(function () {
+          return prepareFile(file).then(function (d) { d.label = file.name.replace(/\.[^.]+$/, '').slice(0, 120); state.extras.push(d); draw(); })
+            .catch(function (e) { errs.push(file.name + ': ' + e.message); });
+        });
+      }, Promise.resolve()).then(function () {
+        UI.setBusy(pick, false); draw();
+        if (errs.length) msg.textContent = errs.join(' — ');
+      });
+    });
+    sec.appendChild(el('div', { class: 'extras-box' }, [input, list, el('div', null, [pick]), msg]));
+    draw();
+    return sec;
+  }
+  /** يرفع الملفات واحداً تلو الآخر (لتفادي حد حجم الطلب) ويعيد أسماء ما فشل. */
+  function uploadExtras(id, extras) {
+    var failed = [];
+    return extras.reduce(function (p, d) {
+      return p.then(function () {
+        return UI.api('/api/admin/customers/' + id + '/documents', { method: 'POST', csrf: state.staff.csrf,
+          body: { kind: 'other', label: (d.label || '').trim() || 'مستند إضافي', document: { name: d.name, data: d.data } } })
+          .catch(function () { failed.push(d.label || d.name); });
+      });
+    }, Promise.resolve()).then(function () { return failed; });
+  }
+
+  function done(reference, extra) {
     render(el('section', { class: 'state-card card' }, [
       el('div', { class: 'success-mark' }, icon('check', 42)),
       el('h1', { text: 'تم استلام طلبك بنجاح' }),
       el('p', { text: 'رقم الطلب المرجعي:' }),
       el('div', { class: 'ref-big', text: reference }),
+      extra ? el('p', { class: extra.failed.length ? 'af-warn' : null, text: extra.failed.length
+        ? 'تعذّر رفع ' + extra.failed.length + ' من ' + extra.total + ' مستندات إضافية (' + extra.failed.join('، ') + '). أضفها من صفحة سجل العميل.'
+        : 'تم رفع ' + extra.total + ' مستندات إضافية.' }) : null,
       el('p', { text: state.staff ? 'تم حفظ الطلب في سجلات العملاء بلوحة التحكم.' : 'احتفظ بهذا الرقم. سنرسل لك تحديثات حالة الطلب على واتساب، وسيتواصل معك فريقنا لاستكمال إجراءات فتح الحساب، وقد يُطلب منك إحضار أصل وثيقة الهوية إلى الفرع.' }),
       el('div', { style: 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap' }, [
         el('button', { class: 'btn btn-secondary', type: 'button', onclick: renderForm }, [icon('plus', 18), 'تقديم طلب جديد']),
-        state.staff ? el('a', { class: 'btn btn-primary', href: '/#/customers' }, 'العودة إلى سجلات العملاء') : null,
+        state.staff ? el('a', { class: 'btn btn-primary', href: extra ? '/#/customers?open=' + extra.id : '/#/customers' }, extra ? 'فتح سجل العميل' : 'العودة إلى سجلات العملاء') : null,
       ]),
     ]));
   }

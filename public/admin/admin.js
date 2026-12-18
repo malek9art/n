@@ -1703,6 +1703,13 @@
   }
 
   PAGES.customers = function (page, params) {
+    // فتح سجل بعينه مباشرة (#/customers?open=ID) — مثلاً بعد حفظ تعديل البيانات
+    if (params && /^\d+$/.test(params.open || '')) {
+      var openId = Number(params.open);
+      params = Object.assign({}, params); delete params.open;
+      try { history.replaceState(null, '', '#/customers'); } catch (e) { /* ignore */ }
+      setTimeout(function () { openCustomer(openId, function () { load(); }); }, 0);
+    }
     var f = Object.assign({ status: 'open', page: 1 }, params);
     var first = true;
     var listCard = el('div', { class: 'card' });
@@ -1905,6 +1912,35 @@
 
   function docUrl(cid, did, download) { return '/api/admin/customers/' + cid + '/documents/' + did + (download ? '?download=1' : ''); }
 
+  /** تجهيز ملف للرفع: الصور تُصغَّر وتُحوَّل إلى JPEG، وملفات PDF تُرسل كما هي (حتى 2.5 ميجابايت). */
+  function prepareUpload(file) {
+    function read(blob) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(String(r.result)); }; r.onerror = function () { rej(new Error('تعذّرت قراءة الملف')); }; r.readAsDataURL(blob); }); }
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      if (file.size > 2.5 * 1024 * 1024) return Promise.reject(new Error('حجم ملف PDF يتجاوز 2.5 ميجابايت'));
+      return read(file).then(function (data) { return { name: file.name, data: data }; });
+    }
+    if (!/^image\//.test(file.type)) return Promise.reject(new Error('الأنواع المسموحة: صور أو PDF'));
+    return read(file).then(function (src) {
+      return new Promise(function (resolve, reject) {
+        var img = new Image();
+        img.onload = function () {
+          var out, size, tries = [[2000, 0.85], [1800, 0.8], [1600, 0.75], [1400, 0.7]];
+          for (var t = 0; t < tries.length; t++) {
+            var k = Math.min(1, tries[t][0] / Math.max(img.naturalWidth, img.naturalHeight));
+            var c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+            var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', tries[t][1]);
+            size = Math.round((out.length - out.indexOf(',') - 1) * 3 / 4);
+            if (size < 1200 * 1024) break;
+          }
+          resolve({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', data: out });
+        };
+        img.onerror = function () { reject(new Error('تعذّرت قراءة الصورة')); };
+        img.src = src;
+      });
+    });
+  }
+
   function openCustomer(id, onChange) {
     var backdrop = el('div', { class: 'drawer-backdrop' });
     var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'سجل العميل' }, loading());
@@ -1928,6 +1964,7 @@
           badge(CSTATUS, d.status),
         ])]),
         d.can_manage && AccountDef.waNumber(d.whatsapp || d.phone) ? el('button', { class: 'btn btn-ghost btn-icon btn-sm wa-btn', title: 'رسالة واتساب للعميل', 'aria-label': 'رسالة واتساب للعميل', onclick: function () { waDialog(d, d.status, d.review_note); } }, icon('whatsapp', 18)) : null,
+        d.can_manage ? el('a', { class: 'btn btn-secondary btn-sm', href: '/open-account?staff=1&edit=' + d.id, title: 'تعديل بيانات العميل وتصحيحها' }, [icon('edit', 16), 'تعديل']) : null,
         el('a', { class: 'btn btn-secondary btn-sm', href: '/admin/report.html?customer=' + d.id + '&download=1', target: '_blank', rel: 'noopener', title: 'تنزيل ملف العميل PDF' }, [icon('download', 16), 'PDF']),
         el('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'إغلاق', onclick: close }, icon('x', 18)),
       ]));
@@ -1957,11 +1994,11 @@
         el('div', { class: 'qa' }, [el('div', { class: 'q', text: 'مصدر الطلب' }), el('div', { class: 'a', text: d.source === 'staff' ? 'أُدخل بواسطة موظف' : 'نموذج إلكتروني' })])]));
 
       var hist = el('section', { class: 'card answer-section' }, [el('h4', null, [icon('clock', 18), 'سجل الإجراءات'])]);
-      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', whatsapp_sent: 'رسالة واتساب للعميل' };
+      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', document_edited: 'تحرير صورة مستند', data_edited: 'تعديل البيانات', whatsapp_sent: 'رسالة واتساب للعميل' };
       d.events.forEach(function (e) {
         var what = EV[e.action] || e.action;
         if (e.action === 'status_changed') what += ': ' + (e.from_label || '—') + ' ← ' + e.to_label;
-        hist.appendChild(el('div', { class: 'timeline-item' }, [el('div', null, [el('strong', { text: what }), e.note ? el('div', { class: 'muted', text: e.note }) : null]),
+        hist.appendChild(el('div', { class: 'timeline-item' }, [el('div', null, [el('strong', { text: what }), e.note ? el('div', { class: 'muted' + (e.action === 'data_edited' ? ' pre-line' : ''), text: e.note }) : null]),
           el('small', { class: 'subtle', text: fmtDate(e.created_at, true) + (e.admin_name ? ' · ' + e.admin_name : '') })]));
       });
       body.appendChild(hist);
@@ -2008,33 +2045,57 @@
       if (!d.documents.length) grid.appendChild(el('p', { class: 'subtle', text: 'لا توجد مستندات مرفقة.' }));
       d.documents.forEach(function (doc) {
         var isImg = /^image\//.test(doc.mime);
-        grid.appendChild(el('a', { class: 'doc', href: docUrl(d.id, doc.id), target: '_blank', rel: 'noopener', title: 'فتح المستند' }, [
-          isImg ? el('img', { src: docUrl(d.id, doc.id), alt: doc.label || '', loading: 'lazy' }) : el('span', { class: 'doc-icon' }, [icon('file', 28), 'PDF']),
-          el('strong', { text: doc.label || doc.kind }),
-          el('small', { text: Math.max(1, Math.round(doc.size / 1024)) + ' KB · ' + fmtDate(doc.created_at) + (doc.uploaded_by_name ? ' · ' + doc.uploaded_by_name : '') }),
+        var name = doc.label || doc.kind;
+        grid.appendChild(el('div', { class: 'doc-card' }, [
+          el('a', { class: 'doc', href: docUrl(d.id, doc.id), target: '_blank', rel: 'noopener', title: 'فتح المستند' }, [
+            isImg ? el('img', { src: docUrl(d.id, doc.id), alt: name, loading: 'lazy' }) : el('span', { class: 'doc-icon' }, [icon('file', 28), 'PDF']),
+            el('strong', { text: name }),
+            el('small', { text: Math.max(1, Math.round(doc.size / 1024)) + ' KB · ' + fmtDate(doc.created_at) + (doc.uploaded_by_name ? ' · ' + doc.uploaded_by_name : '') }),
+          ]),
+          d.can_manage && isImg && window.ImageEditor ? el('button', { class: 'btn btn-ghost btn-sm doc-edit', type: 'button', 'aria-label': 'تحرير صورة ' + name, onclick: function () { editDoc(d, doc, name); } }, [icon('edit', 15), 'تحرير']) : null,
         ]));
       });
       box.appendChild(grid);
       if (d.can_manage) {
-        var file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf', hidden: true });
-        var label = el('input', { class: 'input input-sm', placeholder: 'وصف المستند (مثال: عقد فتح الحساب الموقّع)', maxlength: 120, style: 'flex:1;min-width:200px' });
-        var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { file.click(); } }, [icon('upload', 16), 'إرفاق مستند']);
+        var file = el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, hidden: true, 'aria-label': 'اختيار مستندات' });
+        var label = el('input', { class: 'input input-sm', placeholder: 'وصف المستند (اختياري — يُستخدم اسم الملف إن تُرك فارغاً)', maxlength: 120, style: 'flex:1;min-width:200px', 'aria-label': 'وصف المستند' });
+        var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { file.click(); } }, [icon('upload', 16), 'إرفاق مستندات']);
+        var progress = el('div', { class: 'hint', role: 'status' });
         file.addEventListener('change', function () {
-          var fl = file.files && file.files[0];
-          if (!fl) return;
-          if (fl.size > 2.5 * 1024 * 1024) { UI.toast('حجم الملف يتجاوز 2.5 ميجابايت.', 'error'); file.value = ''; return; }
+          var files = Array.prototype.slice.call(file.files || []);
+          file.value = '';
+          if (!files.length) return;
+          if (files.length > 15) { UI.toast('الحد 15 ملفاً في المرة الواحدة.', 'error'); return; }
           UI.setBusy(btn, true, 'جارٍ الرفع…');
-          var rd = new FileReader();
-          rd.onload = function () {
-            api('/customers/' + d.id + '/documents', { method: 'POST', body: { kind: 'other', label: label.value || fl.name, document: { name: fl.name, data: String(rd.result) } } })
-              .then(function () { UI.toast('تم إرفاق المستند.', 'success'); changed(); load(); })
-              .catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(btn, false); file.value = ''; });
-          };
-          rd.readAsDataURL(fl);
+          var ok = 0, failed = [], base = label.value.trim();
+          files.reduce(function (p, fl, i) {
+            return p.then(function () {
+              progress.textContent = 'جارٍ رفع ' + (i + 1) + ' من ' + files.length + ': ' + fl.name;
+              return prepareUpload(fl).then(function (doc) {
+                var lbl = base ? (files.length > 1 ? base + ' (' + (i + 1) + ')' : base) : fl.name.replace(/\.[^.]+$/, '');
+                return api('/customers/' + d.id + '/documents', { method: 'POST', body: { kind: 'other', label: lbl.slice(0, 120), document: doc } });
+              }).then(function () { ok++; }).catch(function (e) { failed.push(fl.name + ' — ' + e.message); });
+            });
+          }, Promise.resolve()).then(function () {
+            progress.textContent = '';
+            if (ok) { UI.toast('تم إرفاق ' + ok + (ok === 1 ? ' مستند.' : ' مستندات.'), 'success'); changed(); }
+            if (failed.length) UI.toast('تعذّر رفع: ' + failed.join('؛ '), 'error');
+            if (ok) load(); else UI.setBusy(btn, false);
+          });
         });
         box.appendChild(el('div', { style: 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap' }, [label, btn, file]));
+        box.appendChild(progress);
+        box.appendChild(el('p', { class: 'hint', text: 'يمكن اختيار عدة ملفات معاً (صور أو PDF). تُصغَّر الصور تلقائياً قبل الرفع.' }));
       }
       return box;
+    }
+    function editDoc(d, doc, name) {
+      ImageEditor.open({ src: docUrl(d.id, doc.id), title: name + ' — ' + d.full_name, onSave: function (r) {
+        return api('/customers/' + d.id + '/documents/' + doc.id + '/edited', { method: 'POST', body: { document: { name: 'edited.jpg', data: r.data }, operations: r.ops } });
+      } }).then(function (r) {
+        if (!r) return;
+        UI.toast('حُفظت النسخة المعدّلة، والأصل محفوظ كما هو.', 'success'); changed(); load();
+      });
     }
     load();
   }
