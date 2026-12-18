@@ -619,3 +619,26 @@ CREATE TABLE IF NOT EXISTS survey_followup_items (
   answered_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_followup_items ON survey_followup_items(followup_id, sort_order);
+
+-- ═════ إدارة المناديب (المرحلة الأولى: قراءة فقط) ═════
+-- في الإنتاج: ag_* «عروض قراءة» (VIEWS) داخل مخطط hudhaifa_hr فوق جداول نظام المناديب القائم (مخطط public)
+-- تُنشأ بترحيل منفصل، وتعرض أعمدة آمنة فقط (لا رمز PIN ولا رقم بطاقة كامل). لا كتابة على نظام المناديب إطلاقاً.
+-- محلياً وفي الاختبارات: جداول بنفس الأسماء والأعمدة تُملأ ببيانات تجريبية.
+CREATE TABLE IF NOT EXISTS ag_users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, is_active BOOLEAN, last_login TEXT, account_number TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_companies (id TEXT PRIMARY KEY, name TEXT, account_number TEXT);
+CREATE TABLE IF NOT EXISTS ag_bank_accounts (id TEXT PRIMARY KEY, name TEXT, account_number TEXT, internal_account_number TEXT, company_id TEXT, financial_ceiling REAL, reset_time TEXT, card_holder TEXT, card_last4 TEXT);
+CREATE TABLE IF NOT EXISTS ag_debtors (id TEXT PRIMARY KEY, name TEXT, debt_amount REAL, region TEXT, phone TEXT, whatsapp TEXT, assigned_agents TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_transactions (id TEXT PRIMARY KEY, type TEXT, amount REAL, date TEXT, time TEXT, agent_id TEXT, company_id TEXT, bank_account_id TEXT, customer_id TEXT, customer_name TEXT,
+  from_agent_id TEXT, to_agent_id TEXT, expense_type TEXT, details TEXT, is_reversed BOOLEAN, reverses_id TEXT, approval_status TEXT, executed_by TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_ledger (id TEXT PRIMARY KEY, voucher_number TEXT, date TEXT, account_id TEXT, debit REAL, credit REAL, description TEXT, reference_id TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_balances (account_id TEXT PRIMARY KEY, balance REAL, last_updated TEXT);
+CREATE TABLE IF NOT EXISTS ag_failed_deposits (id TEXT PRIMARY KEY, date TEXT, time TEXT, bank_account_id TEXT, account_number TEXT, amount REAL, agent_id TEXT, status TEXT, refund_amount REAL,
+  rejection_reason TEXT, branch_name TEXT, region TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_transfer_requests (id TEXT PRIMARY KEY, from_user_id TEXT, to_user_id TEXT, amount REAL, reason TEXT, status TEXT, rejection_reason TEXT, created_at TEXT);
+-- ربط حساب المندوب (في نظام المناديب) بملفه الوظيفي في الموارد البشرية — جدول حقيقي في كل البيئات
+CREATE TABLE IF NOT EXISTS agent_links (
+  agent_id     TEXT PRIMARY KEY,
+  employee_id  INTEGER NOT NULL UNIQUE REFERENCES employees(id) ON DELETE CASCADE,
+  linked_by    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  linked_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);

@@ -41,7 +41,7 @@ test('نطاقات الصلاحية: سجلات العملاء فقط / الاس
     assert.equal((await cs.get('/api/admin/surveys')).status, 403);
     const list = (await owner.get('/api/admin/admins')).body.items;
     assert.deepEqual(list.find((u) => u.username === 'cs1').scopes, ['customers']);
-    assert.deepEqual(list.find((u) => u.username === 'owner').scopes, ['surveys', 'customers', 'hr', 'payroll', 'assets'], 'المالك يملك كل النطاقات دائماً');
+    assert.deepEqual(list.find((u) => u.username === 'owner').scopes, ['surveys', 'customers', 'hr', 'payroll', 'assets', 'agents'], 'المالك يملك كل النطاقات دائماً');
     // توسيع النطاق يسري فوراً في الجلسة القائمة (الصلاحيات تُقرأ من قاعدة البيانات مع كل طلب)
     assert.equal((await owner.patch('/api/admin/admins/' + r.body.id, { scopes: 'surveys,customers' })).status, 200);
     assert.equal((await cs.get('/api/admin/surveys')).status, 200);
@@ -49,7 +49,7 @@ test('نطاقات الصلاحية: سجلات العملاء فقط / الاس
     assert.ok(me.permissions.includes('view_logs'));
     // نطاق المالك لا يُقيَّد (يبقى النطاقان)
     assert.equal((await owner.patch('/api/admin/admins/1', { scopes: ['customers'] })).status, 200);
-    assert.deepEqual((await owner.get('/api/admin/me')).body.user.scopes, ['surveys', 'customers', 'hr', 'payroll', 'assets']);
+    assert.deepEqual((await owner.get('/api/admin/me')).body.user.scopes, ['surveys', 'customers', 'hr', 'payroll', 'assets', 'agents']);
   });
 });
 

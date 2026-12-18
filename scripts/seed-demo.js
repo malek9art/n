@@ -64,7 +64,8 @@ for (let i = 0; i < 46; i++) {
 const DEMO_PASSWORD = 'Demo-Pass-2026';
 for (const [u, n, role, scopes] of [['owner', 'مالك النظام (تجريبي)', 'owner', 'surveys,customers'], ['manager', 'مدير الموارد البشرية (تجريبي)', 'manager', 'surveys,customers,hr,payroll'],
   ['analyst', 'محلل البيانات (تجريبي)', 'analyst', 'surveys'], ['clerk', 'موظف خدمة العملاء (تجريبي)', 'manager', 'customers'],
-  ['hrofficer', 'موظف شؤون الموظفين (تجريبي)', 'manager', 'hr'], ['custodian', 'أمين العهد (تجريبي)', 'manager', 'assets']]) {
+  ['hrofficer', 'موظف شؤون الموظفين (تجريبي)', 'manager', 'hr'], ['custodian', 'أمين العهد (تجريبي)', 'manager', 'assets'],
+  ['dispatcher', 'مشرف المناديب (تجريبي)', 'manager', 'agents']]) {
   (await db.prepare('INSERT INTO admin_users (username, full_name, password_hash, role, scopes) VALUES (?, ?, ?, ?, ?)').run(u, n, hashPassword(DEMO_PASSWORD), role, scopes));
 }
 
@@ -343,6 +344,9 @@ if (withCustomers) {
   }
 }
 
+// إدارة المناديب: نسخة تجريبية من بيانات نظام المناديب (الإنتاج يقرأها من النظام الحقيقي)
+(await require('../server/lib/agents').seedDemo(db));
+
 // بعض الإجابات تمت مراجعتها
 (await db.prepare("UPDATE survey_responses SET review_status = 'reviewed' WHERE id IN (SELECT id FROM survey_responses ORDER BY id LIMIT 6)").run());
 (await db.prepare("UPDATE survey_responses SET review_status = 'follow_up', review_note = 'متابعة ملاحظة ضغط العمل مع مدير الفرع' WHERE id IN (SELECT id FROM survey_responses ORDER BY id DESC LIMIT 3)").run());
@@ -353,7 +357,7 @@ for (const e of employees) if (remaining.length < 3 && !(await db.prepare('SELEC
 console.log(`✓ قاعدة البيانات التجريبية: ${resolvedDb}`);
 console.log(`  ${employees.length} موظف، ${deptIds.length} أقسام/فروع، ${count} إجابة.`);
 if (withCustomers) console.log(`  ${(await db.prepare('SELECT COUNT(*) c FROM customer_applications').get()).c} سجل عميل تجريبي.`);
-console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)  /  custodian (العهد والأصول)`);
+console.log(`  حسابات لوحة التحكم (كلمة المرور: ${DEMO_PASSWORD}):  owner  /  manager  /  analyst  /  clerk (سجلات العملاء فقط)  /  hrofficer (الموارد البشرية دون الرواتب)  /  custodian (العهد والأصول)  /  dispatcher (إدارة المناديب)`);
   console.log(`  بوابة الموظف (/employee): EMP1001 / ${DEMO_PASSWORD}   —   EMP1002 / TEMP2026 (كلمة مرور مؤقتة)`);
 console.log(`  شاشة الحضور: /attendance-screen#k=${DEMO_KIOSK_KEY}`);
 console.log('  موظفون لم يشاركوا بعد (لتجربة الاستبيان):');

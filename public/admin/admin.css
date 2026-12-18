@@ -707,3 +707,24 @@ body.ie-open { overflow: hidden; }
   .ie-sub { display: none; }
   .ie-head { padding: 8px 10px; gap: 8px; }
 }
+
+/* ───────── إدارة المناديب ───────── */
+.ag-amt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ag-amt.is-neg { color: var(--danger); }
+.ag-note { display: flex; align-items: center; gap: 8px; margin: -4px 0 14px; font-size: 13px; color: var(--text-3); }
+.ag-emp { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ag-emp .icon { color: var(--turq); }
+.table tr.is-muted td { opacity: .55; }
+.ag-opening td { background: var(--surface-2); font-weight: 600; }
+.ag-profile { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 14px; flex-wrap: wrap; }
+.ag-profile-bal { margin-inline-start: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 13px; }
+.ag-profile-bal strong { font-size: 20px; }
+.ag-meter { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+.ag-meter .meter { flex: 1; margin: 0; }
+.ag-meter.is-warning .meter span { background: var(--warning); }
+.ag-meter.is-danger .meter span { background: var(--danger); }
+.ag-tabbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.ag-tabbar .status-tabs { margin: 0; }
+.ag-tabbar .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+@media (max-width: 640px) { .ag-profile-bal { margin-inline-start: 0; align-items: flex-start; } }
+.ag-grid { margin-bottom: 14px; }
