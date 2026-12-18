@@ -27,12 +27,13 @@ const { registerAdminAttendanceRoutes } = require('./hr-attendance');
 const { registerAdminPayrollRoutes } = require('./hr-payroll');
 const { registerAdminAssetRoutes } = require('./assets');
 const { registerAdminFollowupRoutes } = require('./followups');
+const { registerAdminAgentRoutes } = require('./agents');
 
 const COOKIE = 'hs_admin';
 const ROLE_LABEL = { owner: 'مالك النظام', manager: 'مدير', analyst: 'محلل' };
 // الصلاحيات حسب الدور، ثم تُقيَّد بنطاق المستخدم: الاستبيانات و/أو سجلات العملاء.
-const SCOPES = ['surveys', 'customers', 'hr', 'payroll', 'assets'];
-const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب', assets: 'العهد والأصول' };
+const SCOPES = ['surveys', 'customers', 'hr', 'payroll', 'assets', 'agents'];
+const SCOPE_LABEL = { surveys: 'الاستبيانات والتحليلات', customers: 'سجلات العملاء', hr: 'الموارد البشرية', payroll: 'الرواتب', assets: 'العهد والأصول', agents: 'إدارة المناديب' };
 const SURVEY_PERMS = ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'insights', 'insights_external'];
 // سجل الموظفين والأقسام ورموز الاستبيان: صفحة في مساحة الموارد البشرية، ومتاحة لنطاق الاستبيانات أو الموارد البشرية
 const STAFF_PERMS = ['manage_employees'];
@@ -42,12 +43,14 @@ const HR_PERMS = ['view_hr', 'manage_hr', 'manage_portal'];
 const PAYROLL_PERMS = ['view_salaries', 'manage_salaries'];
 // العهد والأصول الثابتة: نطاق مستقل
 const ASSET_PERMS = ['view_assets', 'manage_assets'];
-const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, ...ASSET_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
+// إدارة المناديب (قراءة من نظام المناديب + ربط المندوب بملفه الوظيفي): نطاق مستقل
+const AGENT_PERMS = ['view_agents', 'manage_agents', 'export_agents'];
+const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, ...ASSET_PERMS, ...AGENT_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
   manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers',
-    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries', 'view_assets', 'manage_assets'],
-  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr', 'view_assets'],
+    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries', 'view_assets', 'manage_assets', 'view_agents', 'manage_agents', 'export_agents'],
+  analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr', 'view_assets', 'view_agents'],
 };
 const DEFAULT_SCOPES = 'surveys,customers';
 function parseScopes(v, role) {
@@ -66,6 +69,7 @@ function permsOf(role, scopes) {
       : HR_PERMS.includes(p) ? sc.includes('hr')
         : PAYROLL_PERMS.includes(p) ? sc.includes('payroll') && sc.includes('hr')
           : ASSET_PERMS.includes(p) ? sc.includes('assets')
+          : AGENT_PERMS.includes(p) ? sc.includes('agents')
           : sc.includes('surveys') && sc.includes('customers'))); // general permissions (logs) for users with surveys + customers
 }
 /** can({role, scopes}, perm) */
@@ -1017,6 +1021,7 @@ function createAdminRouter({ db, config }) {
   registerAdminPayrollRoutes(router, { db, need, wrap, HttpError, bad, str, int });
   registerAdminAssetRoutes(router, { db, config, need, can, wrap, HttpError, bad, str, int, bool });
   registerAdminFollowupRoutes(router, { db, config, can, wrap, HttpError, bad, str });
+  registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int });
 
   // رمز QR لروابط المشاركة (يُولَّد على الخادم، بلا خدمات خارجية)
   router.get('/qr.svg', wrap(async (req, res) => {

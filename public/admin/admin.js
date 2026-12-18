@@ -202,6 +202,7 @@
     { id: 'customers', label: 'سجلات العملاء', short: 'العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
     { id: 'hr', label: 'الموارد البشرية', short: 'الموارد', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
     { id: 'assets', label: 'العهد والأصول', short: 'العهد', sub: 'الأصول الثابتة وعهد الموظفين', icon: 'store', home: 'assets-home', perm: 'view_assets' },
+    { id: 'agents', label: 'إدارة المناديب', short: 'المناديب', sub: 'التحصيل والإيداع وعهد المناديب', icon: 'smartphone', home: 'agents-home', perm: 'view_agents' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
@@ -240,6 +241,14 @@
     { id: 'assets-home', label: 'لوحة العهد والأصول', icon: 'home', perm: 'view_assets', ws: 'assets' },
     { id: 'assets', label: 'سجل الأصول الثابتة', icon: 'database', perm: 'view_assets', ws: 'assets' },
     { id: 'custody', label: 'العهد لدى الموظفين', icon: 'key', perm: 'view_assets', ws: 'assets' },
+    { group: 'المناديب', ws: 'agents' },
+    { id: 'agents-home', label: 'لوحة المناديب', icon: 'home', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-list', label: 'المناديب والربط', icon: 'users', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-tx', label: 'سجل العمليات', icon: 'list', perm: 'view_agents', ws: 'agents' },
+    { group: 'المتابعة', ws: 'agents' },
+    { id: 'agents-banks', label: 'البنوك والسقوف', icon: 'wallet', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-debtors', label: 'المديونون', icon: 'database', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-issues', label: 'الإيداعات الفاشلة والتحويلات', icon: 'alert', perm: 'view_agents', ws: 'agents' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
@@ -1543,7 +1552,7 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
-    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة']];
+    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة'], ['agents', 'إدارة المناديب']];
     var boxes = {};
     var scope = el('div', { class: 'scope-boxes' }, SCOPE_OPTS.map(function (o) {
       var cb = el('input', { type: 'checkbox', value: o[0] });
@@ -2245,6 +2254,7 @@
   if (window.AdminAttendance) window.AdminAttendance(KIT);
   if (window.AdminPayroll) window.AdminPayroll(KIT);
   if (window.AdminAssets) window.AdminAssets(KIT);
+  if (window.AdminAgents) window.AdminAgents(KIT);
 
   if (window.PwaInstall) PwaInstall.init({ app: 'لوحة التحكم', key: 'admin' });
   // ───────────── boot ─────────────
