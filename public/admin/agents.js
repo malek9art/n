@@ -61,6 +61,21 @@
       if (t.type === 'expense') return t.expense_type || t.details || '';
       return [t.bank_name || t.company_name, t.customer_name].filter(Boolean).join(' · ');
     }
+
+    var SEV = { danger: 'alert-danger', warning: 'alert-warning', info: 'alert-info' };
+    function alertGo(a) {
+      if (a.kind === 'ceiling') return function () { K.go('agents-banks'); };
+      if (a.kind === 'failed_old') return function () { K.go('agents-issues'); };
+      if (a.kind === 'transfer_pending') return function () { K.go('agents-issues', { tab: 'transfers' }); };
+      if (a.kind === 'approvals') return function () { K.go('agents-tx', { status: 'pending' }); };
+      if (a.agent_id) return function () { K.go('agents-list', { id: a.agent_id }); };
+      return null;
+    }
+    function alertRow(a) {
+      var go = alertGo(a);
+      return el('div', { class: 'alert ' + (SEV[a.severity] || 'alert-info') + (go ? ' is-clickable' : ''), style: 'margin-top:8px', role: go ? 'button' : null, tabindex: go ? '0' : null,
+        onclick: go, onkeydown: go ? function (ev) { if (ev.key === 'Enter') go(); } : null }, [icon(a.severity === 'info' ? 'info' : 'alert', 18), el('span', { text: a.text })]);
+    }
     function empChip(u) {
       if (!u.employee) return stBadge('badge-warning', 'غير مربوط');
       return el('span', { class: 'ag-emp' }, [icon('user', 14), el('span', { text: u.employee.full_name }), el('span', { class: 'subtle num', text: '#' + u.employee.employee_number })]);
@@ -87,6 +102,15 @@
         if (k.approvals_pending.count) kp.push(K.kpi('بانتظار الاعتماد', 'clock', String(k.approvals_pending.count), null, money(k.approvals_pending.amount) + ' ' + CUR, null, null, { tone: 'warning', onClick: function () { K.go('agents-tx', { status: 'pending' }); } }));
         if (k.unlinked && can('manage_agents')) kp.push(K.kpi('مناديب غير مربوطين بملف وظيفي', 'link', String(k.unlinked), null, 'اربطهم من «المناديب والربط»', null, null, { tone: 'warning', onClick: function () { K.go('agents-list'); } }));
         page.appendChild(el('div', { class: 'kpis' }, kp));
+        var alertBox = el('div');
+        page.appendChild(alertBox);
+        api('/agents/alerts?date=' + o.date).then(function (a) {
+          var top = a.items.filter(function (x) { return x.severity !== 'info'; }).slice(0, 5);
+          if (!top.length) return;
+          alertBox.appendChild(K.panel('تنبيهات تحتاج متابعة (' + (a.counts.danger + a.counts.warning) + ')', null, el('div', null, top.map(alertRow)),
+            { action: el('button', { class: 'btn btn-ghost btn-sm', onclick: function () { K.go('agents-alerts', { date: o.date }); } }, [icon('bell', 15), 'كل التنبيهات']) }));
+          alertBox.lastChild.classList.add('ag-grid');
+        }).catch(function () {});
 
         var grid = el('div', { class: 'grid grid-2 ag-grid' });
         // التحصيل اليومي (سلسلة واحدة) — التلميح يعرض الإيداع والمصروف لنفس اليوم
@@ -198,7 +222,9 @@
       }, function (d, load) {
         var u = d.user, st = d.statement;
         var back = el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { K.go('agents-list'); } }, [icon('users', 16), 'كل المناديب']);
-        var acts = [back];
+        var acts = [back, el('button', { class: 'btn btn-secondary btn-sm', onclick: function () {
+          window.open('/agent-statement.html?id=' + encodeURIComponent(u.id) + '&from=' + st.from + '&to=' + st.to, '_blank', 'noopener');
+        } }, [icon('printer', 16), 'كشف PDF / طباعة'])];
         if (can('manage_agents') && u.role === 'agent') acts.unshift(el('button', { class: 'btn btn-primary btn-sm', onclick: function () { linkDialog(u, load); } }, [icon('link', 16), u.employee ? 'تغيير الربط' : 'ربط بملف وظيفي']));
         page.appendChild(K.pageHead(u.display_name || u.username, u.role_label + ' · ' + (u.is_active ? 'نشط' : 'موقوف') + ' · آخر دخول ' + dtm(u.last_login), acts));
         var empLine = el('div', { class: 'card ag-profile' }, [
@@ -303,6 +329,85 @@
         page.appendChild(el('div', { class: 'card' }, [table(['التاريخ', 'النوع', 'المبلغ', 'المندوب', 'الجهة', 'التفاصيل', 'الحالة'], tbody, { main: 4 }), pager]));
         fetchPage();
       }).catch(function (e) { clear(page); page.appendChild(K.errorBox(e, function () { PAGES['agents-tx'](page, params); })); });
+    };
+
+    // ═════════════ التنبيهات وحدودها ═════════════
+    PAGES['agents-alerts'] = function (page, params) {
+      var date = params.date || '';
+      loadInto(page, function () { return api('/agents/alerts' + (date ? '?date=' + date : '')); }, function (a, load) {
+        var dIn = input(a.date, { type: 'date', 'aria-label': 'اليوم' });
+        dIn.onchange = function () { if (dIn.value) { date = dIn.value; load(); } };
+        page.appendChild(K.pageHead('تنبيهات المناديب', 'تُحسب يومياً من بيانات نظام المناديب وفق الحدود أدناه. انقر على التنبيه للانتقال إلى تفاصيله.', [dIn]));
+        page.appendChild(el('div', { class: 'kpis' }, [
+          K.kpi('عاجلة', 'alert', String(a.counts.danger), null, null, null, null, { tone: a.counts.danger ? 'danger' : null }),
+          K.kpi('تحذيرات', 'alert', String(a.counts.warning), null, null, null, null, { tone: a.counts.warning ? 'warning' : null }),
+          K.kpi('للعلم', 'info', String(a.counts.info)),
+        ]));
+        var grid = el('div', { class: 'grid grid-2 ag-grid ag-alerts-grid' });
+        grid.appendChild(K.panel('التنبيهات (' + a.items.length + ')', a.date, a.items.length ? el('div', null, a.items.map(alertRow)) : K.emptyState('لا توجد تنبيهات', 'كل المؤشرات ضمن الحدود المحددة.', 'check')));
+        var c = a.settings;
+        var cash = input(c.cash_limit, { type: 'number', min: '0', step: '1000', inputmode: 'numeric' });
+        var pct = input(c.ceiling_pct, { type: 'number', min: '0', max: '100', step: '1', inputmode: 'numeric' });
+        var days = input(c.failed_days, { type: 'number', min: '0', max: '365', step: '1', inputmode: 'numeric' });
+        var idle = el('input', { type: 'checkbox', id: 'ag-idle', checked: c.idle_alert });
+        var editable = can('manage_agents');
+        [cash, pct, days, idle].forEach(function (x) { if (!editable) x.disabled = true; });
+        function field(label, inp, hint) { return el('div', { class: 'field full' }, [el('label', { class: 'label', text: label }), inp, hint ? el('span', { class: 'hint', text: hint }) : null]); }
+        var save = editable ? el('button', { class: 'btn btn-primary btn-sm', onclick: function () {
+          UI.setBusy(save, true);
+          api('/agents/alert-settings', { method: 'PUT', body: { cash_limit: cash.value, ceiling_pct: pct.value, failed_days: days.value, idle_alert: idle.checked } })
+            .then(function () { UI.toast('تم حفظ الحدود.', 'success'); load(); })
+            .catch(function (e) { UI.setBusy(save, false); UI.toast(e.message, 'error'); });
+        } }, [icon('check', 16), 'حفظ الحدود']) : null;
+        grid.appendChild(K.panel('حدود التنبيهات', editable ? 'تنطبق على كل مستخدمي القسم.' : 'التعديل لمشرف المناديب فقط.', el('div', { class: 'form-grid' }, [
+          field('حد العهدة النقدية لدى المندوب (' + CUR + ')', cash, 'يُنبَّه عند تجاوز رصيد المندوب هذا المبلغ. 0 يوقف التنبيه.'),
+          field('نسبة استهلاك السقف البنكي اليومي ٪', pct, 'يُنبَّه عند بلوغ الحساب البنكي هذه النسبة من سقفه.'),
+          field('الإيداع الفاشل مفتوح لأكثر من (يوم)', days),
+          el('label', { class: 'check full', for: 'ag-idle' }, [idle, el('span', { text: 'نبّهني عن المندوب النشط الذي لم يسجّل أي عملية في اليوم' })]),
+          save ? el('div', { class: 'full' }, save) : null,
+        ])));
+        page.appendChild(grid);
+      });
+    };
+
+    // ═════════════ تقرير الأداء ═════════════
+    PAGES['agents-perf'] = function (page, params) {
+      var from = params.from || '', to = params.to || '';
+      loadInto(page, function () { var q = [from ? 'from=' + from : '', to ? 'to=' + to : ''].filter(Boolean).join('&'); return api('/agents/performance' + (q ? '?' + q : '')); }, function (r, load) {
+        var acts = [];
+        if (can('export_agents')) acts.push(el('a', { class: 'btn btn-secondary btn-sm', href: '/api/admin/agents/performance/export.xlsx?from=' + r.from + '&to=' + r.to }, [icon('download', 16), 'تصدير Excel']));
+        page.appendChild(K.pageHead('تقرير أداء المناديب', 'التحصيل والإيداع والمصروفات لكل مندوب في الفترة، مقارنةً بالفترة السابقة المماثلة (' + r.previous.from + ' — ' + r.previous.to + ').', acts));
+        var fIn = input(r.from, { type: 'date', 'aria-label': 'من' }), tIn = input(r.to, { type: 'date', 'aria-label': 'إلى' });
+        function preset(label, days) {
+          return el('button', { class: 'btn btn-ghost btn-sm', onclick: function () { var t = new Date(r.to + 'T00:00:00Z'); to = r.to; t.setUTCDate(t.getUTCDate() - (days - 1)); from = t.toISOString().slice(0, 10); load(); } }, label);
+        }
+        page.appendChild(el('div', { class: 'card filters' }, [el('span', { class: 'label', text: 'الفترة' }), fIn, el('span', { text: '—' }), tIn,
+          el('button', { class: 'btn btn-secondary btn-sm', onclick: function () { from = fIn.value; to = tIn.value; load(); } }, [icon('filter', 15), 'عرض']),
+          preset('7 أيام', 7), preset('30 يوماً', 30), preset('90 يوماً', 90)]));
+        var t = r.totals;
+        page.appendChild(el('div', { class: 'kpis' }, [
+          K.kpi('إجمالي التحصيل', 'download', money(t.collection), CUR, 'خلال ' + r.days + ' يوماً', null, null, { tone: 'success', trend: { pct: t.collection_change, label: 'عن الفترة السابقة' } }),
+          K.kpi('إجمالي الإيداع', 'upload', money(t.deposit), CUR, t.collection ? 'نسبة الإيداع إلى التحصيل ' + nf.format(Math.round(t.deposit / t.collection * 1000) / 10) + '٪' : null, null, null, { tone: 'turq' }),
+          K.kpi('السحب البنكي', 'wallet', money(t.bank_withdrawal), CUR),
+          K.kpi('المصروفات', 'file', money(t.expense), CUR, t.collection ? nf.format(Math.round(t.expense / t.collection * 1000) / 10) + '٪ من التحصيل' : null),
+        ]));
+        function chg(v) {
+          if (v == null) return el('span', { class: 'subtle', text: '—' });
+          return el('span', { class: 'num ag-chg ' + (v > 0 ? 'is-up' : v < 0 ? 'is-down' : ''), dir: 'ltr', text: (v > 0 ? '+' : '') + nf.format(v) + '%' });
+        }
+        var rows = r.rows.map(function (x) {
+          return el('tr', { class: 'row-link' + (x.is_active ? '' : ' is-muted'), onclick: function () { K.go('agents-list', { id: x.id, from: r.from, to: r.to }); } }, [
+            el('td', null, [el('strong', { text: x.name }), x.employee ? el('div', { class: 'subtle', text: x.employee.full_name }) : null]),
+            el('td', { class: 'num', text: String(x.active_days) }),
+            el('td', null, [amt(x.collection.amount), el('div', { class: 'subtle num', text: x.collection.count + ' عملية' })]),
+            el('td', null, amt(x.avg_daily_collection)), el('td', null, chg(x.collection_change)),
+            el('td', null, amt(x.deposit.amount)), el('td', { class: 'num', text: x.deposit_ratio == null ? '—' : nf.format(x.deposit_ratio) + '٪' }),
+            el('td', null, amt(x.expense.amount)), el('td', null, signed(x.balance)),
+          ]);
+        });
+        page.appendChild(K.panel('المناديب مرتّبين حسب التحصيل', 'انقر على المندوب لعرض كشف حسابه لنفس الفترة.',
+          rows.length ? table(['المندوب', 'أيام النشاط', 'التحصيل', 'متوسط يومي', 'التغير', 'الإيداع', 'نسبة الإيداع', 'المصروفات', 'الرصيد الحالي'], rows, { main: 0 }) : K.emptyState('لا يوجد مناديب', null, 'users')));
+      });
     };
 
     // ═════════════ البنوك والشركات ═════════════

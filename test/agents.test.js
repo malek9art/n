@@ -106,6 +106,65 @@ test('إدارة المناديب', async (t) => {
     assert.equal((await srv.db.prepare('SELECT COUNT(*) AS n FROM agent_links').get()).n, 0);
   });
 
+  await t.test('المرحلة الثانية: التنبيهات وحدودها', async () => {
+    const a = (await disp.get('/api/admin/agents/alerts')).body;
+    assert.equal(a.settings.cash_limit, 50000);
+    // كل المناديب في البيانات التجريبية فوق 50 ألف تقريباً → تنبيهات عهدة
+    const cashAlerts = a.items.filter((x) => x.kind === 'cash_limit');
+    const over = (await disp.get('/api/admin/agents/users')).body.items.filter((u) => u.role === 'agent' && u.balance > 50000);
+    assert.equal(cashAlerts.length, over.length);
+    assert.ok(a.items.some((x) => x.kind === 'approvals'));
+    const rank = { danger: 0, warning: 1, info: 2 };
+    for (let i = 1; i < a.items.length; i++) assert.ok(rank[a.items[i - 1].severity] <= rank[a.items[i].severity], 'مرتبة حسب الخطورة');
+    // المحلل لا يعدّل، والقيم غير الصحيحة مرفوضة
+    assert.equal((await analyst.put('/api/admin/agents/alert-settings', { cash_limit: 1 })).status, 403);
+    assert.equal((await disp.put('/api/admin/agents/alert-settings', { cash_limit: 1000, ceiling_pct: 150, failed_days: 3 })).status, 400);
+    const r = await disp.put('/api/admin/agents/alert-settings', { cash_limit: 10000000, ceiling_pct: 0, failed_days: 0, idle_alert: false });
+    assert.equal(r.status, 200, r.text);
+    const b = (await disp.get('/api/admin/agents/alerts')).body;
+    assert.equal(b.items.filter((x) => x.kind === 'cash_limit').length, 0, 'حد مرتفع: لا تنبيهات عهدة');
+    assert.equal(b.items.filter((x) => x.kind === 'ceiling').length, 6, 'نسبة 0٪: كل الحسابات ذات السقف');
+    assert.equal(b.items.filter((x) => x.kind === 'failed_old').length, 3, 'كل الإيداعات الفاشلة المفتوحة');
+    assert.ok(!b.items.some((x) => x.kind === 'idle'));
+    assert.ok(await srv.db.prepare("SELECT 1 FROM admin_activity_logs WHERE action = 'agents_alert_settings'").get());
+  });
+
+  await t.test('المرحلة الثانية: تقرير الأداء والمقارنة والتصدير', async () => {
+    const meta = (await disp.get('/api/admin/agents/meta')).body;
+    const to = meta.today;
+    const from = new Date(Date.parse(to) - 13 * 86400000).toISOString().slice(0, 10);
+    const r = await disp.get(`/api/admin/agents/performance?from=${from}&to=${to}`);
+    assert.equal(r.status, 200, r.text);
+    const p = r.body;
+    assert.equal(p.days, 14);
+    assert.equal(p.previous.to, new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10));
+    assert.equal(p.rows.length, 6);
+    for (let i = 1; i < p.rows.length; i++) assert.ok(p.rows[i - 1].collection.amount >= p.rows[i].collection.amount);
+    const col = await srv.db.prepare(`SELECT COALESCE(SUM(amount), 0) AS s FROM ag_transactions t WHERE type = 'collection' AND date >= ? AND date <= ?
+      AND (approval_status IS NULL OR approval_status = 'approved') AND NOT is_reversed AND reverses_id IS NULL`).get(from, to);
+    assert.equal(p.totals.collection, Math.round(col.s * 100) / 100);
+    const x = p.rows[0];
+    if (x.prev_collection > 0) assert.equal(x.collection_change, Math.round(((x.collection.amount - x.prev_collection) / x.prev_collection) * 1000) / 10);
+    assert.equal((await disp.get('/api/admin/agents/performance?from=2020-01-01&to=2026-01-01')).status, 400, 'أكثر من سنة');
+    const xl = await disp.get(`/api/admin/agents/performance/export.xlsx?from=${from}&to=${to}`, { raw: true });
+    assert.equal(xl.status, 200);
+    assert.equal((await analyst.get('/api/admin/agents/performance')).status, 403);
+  });
+
+  await t.test('المرحلة الثانية: بطاقة المندوب في ملف الموظف', async () => {
+    const emp = (await disp.get('/api/admin/agents/link-options')).body.items[0];
+    assert.equal((await disp.get(`/api/admin/agents/by-employee/${emp.id}`)).body.agent, null);
+    await disp.put(`/api/admin/agents/users/${agentId}/link`, { employee_id: emp.id });
+    const c = (await disp.get(`/api/admin/agents/by-employee/${emp.id}`)).body.agent;
+    assert.equal(c.user.id, agentId);
+    assert.ok(c.recent.length > 0 && c.recent.length <= 8);
+    assert.ok(c.totals.collection.amount > 0);
+    // موظف الموارد البشرية بلا نطاق المناديب لا يرى البطاقة
+    const hr = await adminLogin(srv.base, 'hrofficer');
+    assert.equal((await hr.get(`/api/admin/agents/by-employee/${emp.id}`)).status, 403);
+    await disp.put(`/api/admin/agents/users/${agentId}/link`, { employee_id: null });
+  });
+
   await t.test('لا مسار يكتب على بيانات نظام المناديب', async () => {
     const before = (await srv.db.prepare('SELECT COUNT(*) AS n FROM ag_transactions').get()).n;
     for (const [m, p] of [['post', '/api/admin/agents/transactions'], ['del', `/api/admin/agents/users/${agentId}`], ['patch', `/api/admin/agents/users/${agentId}`]]) {

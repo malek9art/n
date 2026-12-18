@@ -728,3 +728,16 @@ body.ie-open { overflow: hidden; }
 .ag-tabbar .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; }
 @media (max-width: 640px) { .ag-profile-bal { margin-inline-start: 0; align-items: flex-start; } }
 .ag-grid { margin-bottom: 14px; }
+.alert.is-clickable { cursor: pointer; }
+.alert.is-clickable:hover { filter: brightness(.97); }
+.ag-chg.is-up { color: var(--success); }
+.ag-chg.is-down { color: var(--danger); }
+.ag-alerts-grid { align-items: start; }
+.hr-agent .panel-head p { font-size: 12.5px; }
+.hr-agent-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.hr-agent-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--surface-2); border-radius: 12px; }
+.hr-agent-grid strong { font-size: 16px; }
+.hr-agent-grid strong.is-neg { color: var(--danger); }
+.hr-agent-recent { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.hr-agent-recent li { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+@media (max-width: 640px) { .hr-agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

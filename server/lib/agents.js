@@ -241,6 +241,110 @@ async function issues(db) {
   };
 }
 
+// ───────── المرحلة الثانية: التنبيهات وتقرير الأداء ─────────
+function alertSettings(g) {
+  const n = (v, d) => { const x = Number(v); return Number.isFinite(x) && x >= 0 ? x : d; };
+  return { cash_limit: n(g.agents_cash_limit, 50000), ceiling_pct: n(g.agents_ceiling_pct, 85), failed_days: n(g.agents_failed_days, 3), idle_alert: g.agents_idle_alert !== '0' };
+}
+
+/** تنبيهات اليوم المحسوبة من بيانات نظام المناديب وفق الحدود المحددة في الإعدادات */
+async function alerts(db, date, cfg) {
+  const [list, bk, failed, transfers, pending, active] = await Promise.all([
+    users(db),
+    banks(db, date),
+    db.prepare("SELECT * FROM ag_failed_deposits WHERE status NOT IN ('refunded','rejected') AND date <= ? ORDER BY date").all(addDays(date, -cfg.failed_days)),
+    db.prepare("SELECT * FROM ag_transfer_requests WHERE status = 'pending' ORDER BY created_at").all(),
+    db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount FROM ag_transactions WHERE approval_status = 'pending'").get(),
+    db.prepare('SELECT DISTINCT agent_id FROM ag_transactions WHERE date = ? AND agent_id IS NOT NULL').all(date),
+  ]);
+  const names = Object.fromEntries(list.map((u) => [u.id, u.display_name || u.username]));
+  const out = [];
+  const agents = list.filter((u) => u.role === 'agent');
+  for (const a of agents) {
+    if (a.balance > cfg.cash_limit && cfg.cash_limit > 0) {
+      out.push({ kind: 'cash_limit', severity: a.balance >= cfg.cash_limit * 2 ? 'danger' : 'warning', agent_id: a.id,
+        text: `${names[a.id]}: بعهدته ${r2(a.balance).toLocaleString('en-US')} ${CURRENCY} — تجاوز الحد (${cfg.cash_limit.toLocaleString('en-US')})`, amount: a.balance });
+    }
+    if (a.balance < 0) out.push({ kind: 'negative', severity: 'warning', agent_id: a.id, text: `${names[a.id]}: رصيد سالب (${r2(a.balance).toLocaleString('en-US')} ${CURRENCY}) — راجع كشف حسابه`, amount: a.balance });
+  }
+  for (const b of bk.banks) {
+    if (b.pct != null && b.pct >= cfg.ceiling_pct) {
+      out.push({ kind: 'ceiling', severity: b.pct >= 100 ? 'danger' : 'warning', bank_id: b.id,
+        text: `${b.name}: استُهلك ${b.pct}٪ من السقف اليومي (المتبقي ${b.remaining.toLocaleString('en-US')} ${CURRENCY})`, amount: b.used });
+    }
+  }
+  for (const f of failed) {
+    const age = Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(f.date + 'T00:00:00Z')) / 86400000);
+    out.push({ kind: 'failed_old', severity: 'danger', agent_id: f.agent_id,
+      text: `إيداع فاشل مفتوح منذ ${age} يوماً: ${r2(f.amount).toLocaleString('en-US')} ${CURRENCY}${names[f.agent_id] ? ' — ' + names[f.agent_id] : ''}`, amount: r2(f.amount) });
+  }
+  for (const t of transfers) {
+    out.push({ kind: 'transfer_pending', severity: 'info', agent_id: t.from_user_id,
+      text: `طلب تحويل معلّق: ${names[t.from_user_id] || '—'} ← ${names[t.to_user_id] || '—'} (${r2(t.amount).toLocaleString('en-US')} ${CURRENCY})`, amount: r2(t.amount) });
+  }
+  if (Number(pending.n)) out.push({ kind: 'approvals', severity: 'info', text: `${pending.n} عملية بانتظار الاعتماد بقيمة ${r2(pending.amount).toLocaleString('en-US')} ${CURRENCY}`, amount: r2(pending.amount) });
+  if (cfg.idle_alert) {
+    const act = new Set(active.map((r) => r.agent_id));
+    const idle = agents.filter((a) => a.is_active && !act.has(a.id));
+    if (idle.length) out.push({ kind: 'idle', severity: 'info', agent_ids: idle.map((a) => a.id), text: `بلا أي عملية في ${date}: ${idle.map((a) => names[a.id]).join('، ')}` });
+  }
+  const rank = { danger: 0, warning: 1, info: 2 };
+  out.sort((x, y) => rank[x.severity] - rank[y.severity]);
+  return { date, settings: cfg, items: out, counts: { danger: out.filter((a) => a.severity === 'danger').length, warning: out.filter((a) => a.severity === 'warning').length, info: out.filter((a) => a.severity === 'info').length } };
+}
+
+function daysBetween(from, to) { return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000) + 1; }
+
+/** تقرير أداء المناديب لفترة، مع مقارنة التحصيل بالفترة السابقة المماثلة في الطول */
+async function performance(db, from, to) {
+  const len = daysBetween(from, to);
+  const pTo = addDays(from, -1), pFrom = addDays(pTo, -(len - 1));
+  const q = (a, b) => db.prepare(`SELECT t.agent_id, t.type, COUNT(*) AS n, COALESCE(SUM(t.amount), 0) AS amount, COUNT(DISTINCT t.date) AS days
+    FROM ag_transactions t WHERE t.date >= ? AND t.date <= ? AND ${LIVE} AND t.agent_id IS NOT NULL GROUP BY t.agent_id, t.type`).all(a, b);
+  const [list, cur, prev, daysRows, recv] = await Promise.all([
+    users(db), q(from, to), q(pFrom, pTo),
+    db.prepare(`SELECT t.agent_id, COUNT(DISTINCT t.date) AS days FROM ag_transactions t WHERE t.date >= ? AND t.date <= ? AND ${LIVE} AND t.agent_id IS NOT NULL GROUP BY t.agent_id`).all(from, to),
+    // التسليم بين المناديب: المستلم to_agent_id
+    db.prepare(`SELECT t.to_agent_id AS agent_id, COUNT(*) AS n, COALESCE(SUM(t.amount), 0) AS amount FROM ag_transactions t
+      WHERE t.type = 'delivery' AND t.date >= ? AND t.date <= ? AND ${LIVE} AND t.to_agent_id IS NOT NULL GROUP BY t.to_agent_id`).all(from, to),
+  ]);
+  const map = (rows) => { const m = {}; for (const r of rows) (m[r.agent_id] = m[r.agent_id] || {})[r.type] = { count: Number(r.n), amount: r2(r.amount) }; return m; };
+  const c = map(cur), p = map(prev);
+  const dmap = Object.fromEntries(daysRows.map((r) => [r.agent_id, Number(r.days)]));
+  const rmap = Object.fromEntries(recv.map((r) => [r.agent_id, { count: Number(r.n), amount: r2(r.amount) }]));
+  const g = (m, id, t) => (m[id] && m[id][t]) || { count: 0, amount: 0 };
+  const rows = list.filter((u) => u.role === 'agent').map((u) => {
+    const col = g(c, u.id, 'collection'), dep = g(c, u.id, 'deposit'), wd = g(c, u.id, 'bank_withdrawal'), exp = g(c, u.id, 'expense'),
+      dlv = g(c, u.id, 'delivery'), ext = g(c, u.id, 'external_handover'), pcol = g(p, u.id, 'collection');
+    const days = dmap[u.id] || 0;
+    return {
+      id: u.id, name: u.display_name || u.username, is_active: u.is_active, employee: u.employee, balance: u.balance,
+      collection: col, deposit: dep, bank_withdrawal: wd, expense: exp, delivery_out: dlv, delivery_in: rmap[u.id] || { count: 0, amount: 0 }, external_handover: ext,
+      active_days: days, avg_daily_collection: days ? r2(col.amount / days) : 0,
+      deposit_ratio: col.amount > 0 ? Math.round((dep.amount / col.amount) * 1000) / 10 : null,
+      prev_collection: pcol.amount, collection_change: pcol.amount > 0 ? Math.round(((col.amount - pcol.amount) / pcol.amount) * 1000) / 10 : null,
+    };
+  }).sort((a, b) => b.collection.amount - a.collection.amount);
+  const sum = (k) => r2(rows.reduce((s, r) => s + r[k].amount, 0));
+  const totals = { collection: sum('collection'), deposit: sum('deposit'), expense: sum('expense'), bank_withdrawal: sum('bank_withdrawal'), prev_collection: r2(rows.reduce((s, r) => s + r.prev_collection, 0)) };
+  totals.collection_change = totals.prev_collection > 0 ? Math.round(((totals.collection - totals.prev_collection) / totals.prev_collection) * 1000) / 10 : null;
+  return { from, to, days: len, previous: { from: pFrom, to: pTo }, rows, totals, currency: CURRENCY };
+}
+
+/** حساب المندوب المربوط بموظف (لملف الموظف في الموارد البشرية) */
+async function byEmployee(db, employeeId) {
+  const l = await db.prepare('SELECT agent_id FROM agent_links WHERE employee_id = ?').get(employeeId);
+  if (!l) return null;
+  const u = (await users(db)).find((x) => x.id === l.agent_id);
+  if (!u) return null;
+  const to = today(), from = addDays(to, -29);
+  const [totals, recent] = await Promise.all([
+    totalsByType(db, from, to, u.id),
+    db.prepare(`SELECT t.id, t.type, t.amount, t.date, t.time FROM ag_transactions t WHERE (t.agent_id = ? OR t.to_agent_id = ?) AND ${LIVE} ORDER BY t.date DESC, t.time DESC LIMIT 8`).all(u.id, u.id),
+  ]);
+  return { user: u, from, to, totals, recent: recent.map((t) => ({ ...t, amount: r2(t.amount), type_label: TYPE_LABEL[t.type] || t.type })), currency: CURRENCY };
+}
+
 // ───────── بيانات تجريبية (محلياً فقط — الإنتاج يقرأ من نظام المناديب الحقيقي) ─────────
 async function seedDemo(db, { days = 45 } = {}) {
   if ((await db.prepare('SELECT COUNT(*) AS n FROM ag_users').get()).n > 0) return;
@@ -352,5 +456,5 @@ async function seedDemo(db, { days = 45 } = {}) {
 
 module.exports = {
   TYPE_LABEL, TYPE_DIRECTION, ROLE_LABEL, APPROVAL_LABEL, FAILED_STATUS, TRANSFER_STATUS, CURRENCY,
-  today, addDays, isDate, r2, users, nameMaps, transactions, txFilter, decorate, totalsByType, banks, overview, statement, agentDetail, debtors, issues, seedDemo,
+  today, addDays, isDate, r2, users, nameMaps, transactions, txFilter, decorate, totalsByType, banks, overview, statement, agentDetail, debtors, issues, seedDemo, alertSettings, alerts, performance, byEmployee, daysBetween,
 };
