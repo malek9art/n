@@ -212,3 +212,30 @@ a.emp-row:hover strong { color: var(--turq-600); }
 .emp-fu-q .label { display: flex; gap: 8px; align-items: flex-start; line-height: 1.7; }
 .emp-fu-n { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--navy-900); color: #fff; font-size: 12.5px; margin-top: 2px; }
 .emp-fu-q + .emp-fu-q { margin-top: 14px; }
+
+/* ───────── بوابة المندوب ───────── */
+.emp-tabs.emp-tabs-6 { grid-template-columns: repeat(6, 1fr); }
+.emp-tabs.emp-tabs-6 .emp-tab { font-size: 11px; }
+@media (min-width: 900px) { .emp-tabs.emp-tabs-6 { width: 640px; } }
+.ag-hero { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.ag-hero > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.ag-hero strong { font-size: 32px; line-height: 1.15; color: var(--primary); }
+.ag-today { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.ag-chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 5px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+.ag-chip b { color: var(--text); }
+.ag-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ag-action { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; font: inherit; text-align: start; color: var(--text); cursor: pointer; transition: border-color .15s, transform .15s; }
+.ag-action:hover:not(:disabled) { border-color: var(--turq); transform: translateY(-1px); }
+.ag-action:focus-visible { outline: none; box-shadow: var(--ring); }
+.ag-action:disabled { opacity: .55; cursor: not-allowed; }
+.ag-action strong { font-size: 14.5px; }
+.ag-action .subtle { font-size: 12px; line-height: 1.6; }
+.ag-pos { color: var(--success); }
+.ag-neg { color: var(--danger) !important; }
+.ag-line b { white-space: nowrap; font-size: 15px; }
+.ag-warn { color: var(--warning); background: var(--warning-bg); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.7; }
+.ag-notif.unread strong::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--turq); margin-inline-end: 6px; vertical-align: middle; }
+.ag-notif-body { white-space: pre-wrap; font-size: 13.5px; line-height: 1.7; color: var(--text-2); }
+@media (max-width: 720px) { .ag-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .ag-hero strong { font-size: 28px; } .emp-tabs.emp-tabs-6 .emp-tab { font-size: 10.5px; } }
+.ag-more { align-self: center; margin-top: 8px; }

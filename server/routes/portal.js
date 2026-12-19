@@ -16,6 +16,7 @@ const { registerPortalRequestRoutes } = require('./hr-requests');
 const { registerPortalAttendanceRoutes } = require('./hr-attendance');
 const { registerPortalCustodyRoutes } = require('./assets');
 const { registerPortalFollowupRoutes, openFollowups } = require('./followups');
+const { registerPortalAgentRoutes, isAgent } = require('./agent-portal');
 
 const COOKIE = 'hs_portal';
 const SESSION_DAYS = 30;
@@ -62,6 +63,7 @@ function createPortalRouter({ db, config }) {
     csrf, must_change: !!e.must_change,
     employee: { id: e.id, employee_number: e.employee_number, full_name: e.full_name, job_title: e.job_title, department_name: e.department_name },
     unread: (await db.prepare('SELECT COUNT(*) c FROM employee_notifications WHERE employee_id = ? AND read_at IS NULL').get(e.id)).c,
+    agent: await isAgent(db, e.id),
   });
 
   async function requireEmployee(req, res, next) {
@@ -188,6 +190,7 @@ function createPortalRouter({ db, config }) {
   registerPortalAttendanceRoutes(router, { db, config, ready, wrap, fail });
   registerPortalCustodyRoutes(router, { db, ready, wrap, fail });
   registerPortalFollowupRoutes(router, { db, ready, wrap, fail });
+  registerPortalAgentRoutes(router, { db, ready, wrap, fail });
 
   // ───────────── push ─────────────
   router.get('/push/key', wrap(async (req, res) => {

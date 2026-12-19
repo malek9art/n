@@ -1,4 +1,4 @@
-/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، الدوام وتسجيل الحضور برمز QR، الإشعارات (داخل التطبيق + الجوال)، الطلبات، المستندات، البيانات. العقد لا يُعرض هنا. */
+/* بوابة الموظف: الدخول، تغيير كلمة المرور، الرئيسية، بوابة المندوب (employee-agent.js)، الدوام وتسجيل الحضور برمز QR، الإشعارات (داخل التطبيق + الجوال)، الطلبات، المستندات، البيانات. العقد لا يُعرض هنا. */
 (function () {
   'use strict';
   var el = UI.el, icon = UI.icon, clear = UI.clear;
@@ -65,7 +65,10 @@
     topActions.appendChild(el('span', { class: 'emp-who' }, [el('strong', { text: state.me.employee.full_name }), el('span', { class: 'num', text: state.me.employee.employee_number })]));
     topActions.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-icon', title: 'تسجيل الخروج', 'aria-label': 'تسجيل الخروج', onclick: logout }, icon('logout', 18)));
     var cur = section0(); cur = TAB_OF[cur] || cur;
-    TABS.forEach(function (t) {
+    var tabs = TABS.slice();
+    if (state.me.agent) tabs.splice(3, 0, { id: 'agent', label: 'المندوب', icon: 'wallet' }); // المندوب المربوط بحسابه في نظام المناديب
+    tabsBar.classList.toggle('emp-tabs-6', tabs.length > 5);
+    tabs.forEach(function (t) {
       var a = el('a', { href: '#/' + t.id, class: 'emp-tab' + (cur === t.id ? ' active' : ''), 'aria-current': cur === t.id ? 'page' : null }, [icon(t.icon, 20), el('span', { text: t.label })]);
       if (t.id === 'notifications' && state.me.unread) a.appendChild(el('span', { class: 'emp-dot num', text: state.me.unread > 99 ? '99+' : String(state.me.unread) }));
       tabsBar.appendChild(a);
@@ -955,7 +958,7 @@
     }).catch(function (e) { if (e.status !== 401 && e.status !== 403) render(errorView(e, function () { pageFollowup(id); })); });
   }
 
-  var ROUTES = { '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, custody: pageCustody, followups: pageFollowups, profile: pageProfile, password: function () { renderChangePassword(false); } };
+  var ROUTES = { agent: function (p) { if (window.EmpAgent && state.me.agent) window.EmpAgent.page(p); else pageHome(); }, '': pageHome, attendance: pageAttendance, scan: pageScan, notifications: pageNotifications, requests: pageRequests, documents: pageDocuments, custody: pageCustody, followups: pageFollowups, profile: pageProfile, password: function () { renderChangePassword(false); } };
   function route() {
     if (!state.me) return;
     if (state.me.must_change) return renderChangePassword(true);
@@ -964,6 +967,9 @@
     (ROUTES[parts[0]] || pageHome)(parts.slice(1));
   }
   window.addEventListener('hashchange', route);
+  // واجهة لملحق بوابة المندوب (employee-agent.js)
+  window.EmpPortal = { api: api, render: render, loading: loading, errorView: errorView, section: section, emptyNote: emptyNote, fmtDate: fmtDate, fmtWhen: fmtWhen,
+    state: state, route: function () { route(); }, refreshMe: function () { return api('/me').then(function (me) { state.me.agent = me.agent; renderChrome(); return me; }); } };
 
   function boot() {
     return api('/session').then(function (me) {
