@@ -641,5 +641,324 @@
         draw();
       });
     };
+    // ═════════════ المرحلة الخامسة: البيانات الأساسية ═════════════
+    function mdNote(r) {
+      if (r.can_edit) return el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'التعديل مفعّل بهوية «' + (r.operator.name || '—') + '» في نظام المناديب' + (r.mode === 'demo' ? ' (وضع تجريبي)' : '') + '. كل تعديل يُسجَّل في سجل التدقيق هنا وهناك.' })]);
+      if (!can('manage_agents')) return readOnlyNote();
+      var why = r.mode === 'off' ? 'إدارة البيانات الأساسية غير مفعّلة بعد على قاعدة البيانات.'
+        : !r.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».'
+          : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
+      return el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]);
+    }
+    /** قائمة اختيار متعدد بمربعات (القيود والتعيين) */
+    function checks(items, selected, name) {
+      var sel = {}; (selected || []).forEach(function (x) { sel[x] = true; });
+      var q = input('', { type: 'search', placeholder: 'بحث', 'aria-label': 'بحث في ' + name });
+      var box = el('div', { class: 'ag-checks', role: 'group', 'aria-label': name }, items.map(function (it) {
+        var cb = el('input', { type: 'checkbox', value: it[0], checked: !!sel[it[0]] });
+        return el('label', { class: 'check ag-check', 'data-q': String(it[1]).toLowerCase() }, [cb, el('span', { text: it[1] })]);
+      }));
+      var count = el('span', { class: 'hint' });
+      function upd() { var n = box.querySelectorAll('input:checked').length; count.textContent = n ? n + ' محدد' : 'لا شيء محدد — بلا تقييد'; }
+      box.addEventListener('change', upd); upd();
+      q.addEventListener('input', function () {
+        var f = q.value.trim().toLowerCase();
+        Array.prototype.forEach.call(box.children, function (l) { l.hidden = !!f && l.getAttribute('data-q').indexOf(f) === -1; });
+      });
+      var wrap = el('div', { class: 'ag-checks-wrap' }, [items.length > 8 ? q : null, box, count]);
+      wrap.value = function () { return Array.prototype.map.call(box.querySelectorAll('input:checked'), function (c) { return c.value; }); };
+      return wrap;
+    }
+    /** حوار نموذج: fields [{label, input, hint, half}], send() → وعد */
+    function formDialog(title, fields, label, send, done, opts) {
+      var errBox = el('p', { class: 'full text-danger ag-op-err', role: 'alert' });
+      var body = el('div', { class: 'form-grid' }, fields.filter(Boolean).map(function (f) {
+        return f.nodeType ? f : el('div', { class: 'field' + (f.half ? '' : ' full') }, [el('label', { class: 'label', text: f.label }), f.input, f.hint ? el('span', { class: 'hint', text: f.hint }) : null]);
+      }).concat([errBox]));
+      UI.modal({ title: title, body: body, wide: !!(opts && opts.wide), actions: [{ label: 'إلغاء', value: null }, { label: label, class: (opts && opts.danger) ? 'btn-danger' : 'btn-primary', onClick: function () {
+        errBox.textContent = '';
+        var p; try { p = send(); } catch (e) { errBox.textContent = e.message; return false; }
+        return p.then(function (r) { done(r); return true; }).catch(function (e) { errBox.textContent = e.message; return false; });
+      } }] });
+    }
+    function delBtn(kind, row, label, done) {
+      return el('button', { class: 'btn btn-ghost btn-sm', title: 'حذف', 'aria-label': 'حذف ' + label, onclick: function () {
+        UI.confirm('حذف «' + label + '»', 'يُسمح بالحذف فقط إذا لم تكن عليه أي حركة مالية. لا يمكن التراجع.', 'حذف', true).then(function (ok) {
+          if (!ok) return;
+          api('/agents/md/' + kind + '/' + encodeURIComponent(row.id), { method: 'DELETE' })
+            .then(function () { UI.toast('تم الحذف.', 'success'); done(); }).catch(function (e) { UI.toast(e.message, 'error'); });
+        });
+      } }, icon('trash', 15));
+    }
+    function editBtn(onclick, label) { return el('button', { class: 'btn btn-ghost btn-sm', title: 'تعديل', 'aria-label': 'تعديل ' + label, onclick: onclick }, icon('edit', 15)); }
+    function sendJson(url, method, body) { return api(url, { method: method, body: body }); }
+    function uuid() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+      var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    }
+
+    PAGES['agents-master'] = function (page, params) {
+      loadInto(page, '/agents/md', function (r, load) {
+        var tab = ['agents', 'banks', 'companies', 'debtors', 'expenses'].indexOf(params.tab) !== -1 ? params.tab : 'agents';
+        function reload() { params.tab = tab; metaCache = null; load(); }
+        var addBtn = el('button', { class: 'btn btn-primary btn-sm', id: 'md-add', hidden: !r.can_edit }, [icon('plus', 16), el('span')]);
+        page.appendChild(K.pageHead('البيانات الأساسية', 'حسابات المناديب والبنوك والشركات والمدينين وأنواع المصروفات في نظام المناديب. التعديل يكتب مباشرة في النظام، وبيانات بطاقات البنوك لا تُعرض ولا تُعدّل هنا.', [addBtn]));
+        page.appendChild(mdNote(r));
+        var tabs = el('div', { class: 'status-tabs', role: 'tablist' });
+        var q = input('', { type: 'search', placeholder: 'بحث بالاسم أو الرقم', 'aria-label': 'بحث' });
+        var holder = el('div');
+        page.appendChild(el('div', { class: 'ag-tabbar' }, [tabs, el('div', { class: 'search' }, [icon('search', 16), q])]));
+        page.appendChild(holder);
+        var compOpts = r.companies.map(function (c) { return [c.id, c.name]; });
+        var bankOpts = r.banks.map(function (b) { return [b.id, b.name + (b.account_number ? ' — ' + b.account_number : '')]; });
+        var agentOpts = r.agents.filter(function (a) { return a.is_active; }).map(function (a) { return [a.id, a.name]; });
+        var LABELS = { agents: ['المناديب', r.agents.length, 'مندوب جديد'], banks: ['البنوك', r.banks.length, 'حساب بنكي'], companies: ['الشركات', r.companies.length, 'شركة'],
+          debtors: ['المديونون', r.debtors.length, 'عميل مدين'], expenses: ['أنواع المصروفات', r.expenses.length, 'نوع مصروف'] };
+        function match(s) { var f = q.value.trim().toLowerCase(); return !f || String(s).toLowerCase().indexOf(f) !== -1; }
+
+        function agentForm(a) {
+          var name = input(a ? a.name : '', { maxlength: 80, required: true });
+          var fields = [{ label: 'اسم المندوب', input: name }];
+          var user, open, emp, active;
+          if (!a) {
+            user = input('', { type: 'email', dir: 'ltr', maxlength: 120, placeholder: 'اختياري' });
+            open = input('', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', dir: 'ltr', placeholder: '0' });
+            emp = select([['', '— لاحقاً —']].concat(r.employees.filter(function (e) { return e.is_active; }).map(function (e) { return [String(e.id), e.full_name + ' (#' + e.employee_number + ')']; })), '');
+            fields.push({ label: 'اسم الدخول (بريد)', input: user, hint: 'للسجل فقط — المندوب يعمل من بوابة الموظف ولا يدخل التطبيق القديم. يُولَّد تلقائياً إن تُرك فارغاً.', half: true },
+              { label: 'الرصيد الافتتاحي (' + CUR + ')', input: open, hint: 'عهدة نقدية يبدأ بها (قيد مقابل رأس المال الافتتاحي).', half: true },
+              { label: 'الملف الوظيفي', input: emp, hint: 'يظهر له تبويب «المندوب» في بوابة الموظف بعد الربط.' });
+          } else {
+            active = el('input', { type: 'checkbox', checked: a.is_active, id: 'md-active' });
+            fields.push(el('label', { class: 'check full', for: 'md-active' }, [active, el('span', { text: 'الحساب نشط (الإيقاف يمنعه من تسجيل أي عملية)' })]));
+          }
+          var lc = checks(compOpts, a && a.allowed_companies, 'الشركات المسموحة');
+          var lb = checks(bankOpts, a && a.allowed_banks, 'البنوك المسموحة');
+          var lu = checks(agentOpts.filter(function (o) { return !a || o[0] !== a.id; }), a && a.allowed_users, 'الزملاء المسموحون');
+          fields.push({ label: 'الشركات المسموحة', input: lc, half: true }, { label: 'البنوك المسموحة', input: lb, half: true },
+            { label: 'الزملاء المسموح التسليم لهم', input: lu, hint: 'القوائم الفارغة تعني بلا تقييد، كما في التطبيق القديم.' });
+          formDialog(a ? 'تعديل حساب المندوب' : 'حساب مندوب جديد', fields, a ? 'حفظ' : 'إنشاء الحساب', function () {
+            var body = { display_name: name.value.trim(), allowed_companies: lc.value(), allowed_banks: lb.value(), allowed_users: lu.value() };
+            if (!a) { body.username = user.value.trim() || null; body.opening_balance = open.value === '' ? 0 : Number(open.value); body.employee_id = emp.value ? Number(emp.value) : null; } else body.is_active = active.checked;
+            return a ? sendJson('/agents/md/agents/' + encodeURIComponent(a.id), 'PUT', body) : sendJson('/agents/md/agents', 'POST', body);
+          }, function (res) {
+            UI.toast(a ? 'تم حفظ التعديلات.' : 'تم إنشاء الحساب ' + (res.result.account_number || '') + '.', 'success'); reload();
+          }, { wide: true });
+        }
+        function bankForm(b) {
+          var name = input(b ? b.name : '', { maxlength: 100 });
+          var num = input(b ? b.account_number : '', { dir: 'ltr', maxlength: 60 });
+          var comp = select([['', '— بدون شركة —']].concat(compOpts), b ? b.company_id || '' : '');
+          var ceil = input(b ? b.ceiling : '', { type: 'number', min: '1', step: '0.01', inputmode: 'decimal', dir: 'ltr' });
+          var reset = input(b ? b.reset_time : '00:00', { type: 'time', dir: 'ltr' });
+          formDialog(b ? 'تعديل الحساب البنكي' : 'حساب بنكي جديد', [
+            { label: 'اسم الحساب', input: name }, { label: 'رقم الحساب / الآيبان', input: num, half: true }, { label: 'الشركة', input: comp, half: true, hint: 'الإيداع والسحب يُقيَّدان على هذه الشركة.' },
+            { label: 'السقف اليومي (' + CUR + ')', input: ceil, half: true }, { label: 'وقت تصفير السقف', input: reset, half: true },
+            el('p', { class: 'full hint' }, [icon('lock', 13), ' بيانات البطاقة (الرقم والرمز السري) لا تُعرض ولا تُعدّل من هنا وتبقى كما هي.']),
+          ], 'حفظ', function () {
+            var body = { name: name.value.trim(), account_number: num.value.trim() || null, company_id: comp.value || null, financial_ceiling: ceil.value === '' ? null : Number(ceil.value), reset_time: reset.value || '00:00' };
+            return b ? sendJson('/agents/md/banks/' + encodeURIComponent(b.id), 'PUT', body) : sendJson('/agents/md/banks', 'POST', body);
+          }, function () { UI.toast('تم الحفظ.', 'success'); reload(); });
+        }
+        function companyForm(c) {
+          var name = input(c ? c.name : '', { maxlength: 100 });
+          formDialog(c ? 'تعديل الشركة' : 'شركة جديدة', [{ label: 'اسم الشركة', input: name, hint: c ? null : 'يُولَّد رقم الحساب تلقائياً (COM…).' }], 'حفظ', function () {
+            return c ? sendJson('/agents/md/companies/' + encodeURIComponent(c.id), 'PUT', { name: name.value.trim() }) : sendJson('/agents/md/companies', 'POST', { name: name.value.trim() });
+          }, function () { UI.toast('تم الحفظ.', 'success'); reload(); });
+        }
+        function debtorForm(d) {
+          var name = input(d ? d.name : '', { maxlength: 120 });
+          var debt = input(d ? d.debt_amount : '', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', dir: 'ltr' });
+          var region = input(d ? d.region : '', { maxlength: 60 });
+          var phone = input(d ? d.phone : '', { type: 'tel', dir: 'ltr', maxlength: 30 });
+          var wa = input(d ? d.whatsapp : '', { type: 'tel', dir: 'ltr', maxlength: 30 });
+          var ag = checks(agentOpts, d && d.assigned_agents, 'المناديب المكلّفون');
+          formDialog(d ? 'تعديل العميل المدين' : 'عميل مدين جديد', [
+            { label: 'الاسم', input: name }, { label: 'مبلغ الدين (' + CUR + ')', input: debt, half: true, hint: d ? 'تعديل المبلغ لا يُنشئ قيداً (كما في التطبيق القديم)، ويُشعر المناديب مرة واحدة يومياً.' : null },
+            { label: 'المنطقة', input: region, half: true }, { label: 'الجوال', input: phone, half: true }, { label: 'واتساب', input: wa, half: true },
+            { label: 'المناديب المكلّفون بالتحصيل', input: ag, hint: 'يصل إشعار لكل مندوب يُضاف حديثاً.' },
+          ], 'حفظ', function () {
+            var body = { name: name.value.trim(), debt_amount: debt.value === '' ? 0 : Number(debt.value), region: region.value.trim() || null, phone: phone.value.trim() || null, whatsapp: wa.value.trim() || null, assigned_agents: ag.value() };
+            return d ? sendJson('/agents/md/debtors/' + encodeURIComponent(d.id), 'PUT', body) : sendJson('/agents/md/debtors', 'POST', body);
+          }, function (res) { UI.toast('تم الحفظ' + (res.result && res.result.notified ? ' وأُشعر ' + res.result.notified + ' مندوب' : '') + '.', 'success'); reload(); }, { wide: true });
+        }
+        function expenseForm() {
+          var name = input('', { maxlength: 60 });
+          formDialog('نوع مصروف جديد', [{ label: 'اسم نوع المصروف', input: name, hint: 'يُنشأ له حساب في الدليل (EXP_…) يمكن استخدامه في القيود.' }], 'إضافة', function () {
+            return sendJson('/agents/md/expenses', 'POST', { name: name.value.trim() });
+          }, function () { UI.toast('تمت الإضافة.', 'success'); reload(); });
+        }
+        var FORMS = { agents: agentForm, banks: bankForm, companies: companyForm, debtors: debtorForm, expenses: expenseForm };
+        addBtn.onclick = function () { FORMS[tab](null); };
+
+        function acts(cells, row, kind, label, form) {
+          if (!r.can_edit) return cells;
+          return cells.concat([el('td', null, el('div', { class: 'ag-actions' }, [editBtn(function () { form(row); }, label), kind ? delBtn(kind, row, label, reload) : null]))]);
+        }
+        function draw() {
+          clear(tabs); clear(holder);
+          Object.keys(LABELS).forEach(function (k) {
+            tabs.appendChild(el('button', { class: 'tab' + (tab === k ? ' active' : ''), role: 'tab', 'aria-selected': tab === k ? 'true' : 'false', 'data-tab': k, onclick: function () { tab = k; draw(); } },
+              [LABELS[k][0], el('span', { class: 'count', text: String(LABELS[k][1]) })]));
+          });
+          addBtn.lastChild.textContent = LABELS[tab][2];
+          var h, rows;
+          if (tab === 'agents') {
+            h = ['المندوب', 'رقم الحساب', 'الملف الوظيفي', 'العهدة', 'القيود', 'الحالة'];
+            rows = r.agents.filter(function (a) { return match([a.name, a.account_number, a.username].join(' ')); }).map(function (a) {
+              var lim = [a.allowed_companies.length ? a.allowed_companies.length + ' شركة' : '', a.allowed_banks.length ? a.allowed_banks.length + ' بنك' : '', a.allowed_users.length ? a.allowed_users.length + ' زميل' : ''].filter(Boolean).join(' · ');
+              return el('tr', null, acts([el('td', null, [el('strong', { text: a.name }), el('div', { class: 'subtle', dir: 'ltr', text: a.username || '' })]),
+                el('td', { class: 'num', dir: 'ltr', text: a.account_number || '—' }), el('td', null, a.employee ? empChip({ employee: a.employee }) : el('span', { class: 'subtle', text: 'غير مربوط' })),
+                el('td', null, signed(a.balance)), el('td', { text: lim || 'بلا تقييد' }), el('td', null, stBadge(a.is_active ? 'badge-success' : 'badge-danger', a.is_active ? 'نشط' : 'موقوف'))], a, null, a.name, agentForm));
+            });
+          } else if (tab === 'banks') {
+            h = ['الحساب', 'الشركة', 'السقف اليومي', 'التصفير', 'الرصيد'];
+            rows = r.banks.filter(function (b) { return match([b.name, b.account_number, b.company_name].join(' ')); }).map(function (b) {
+              return el('tr', null, acts([el('td', null, [el('strong', { text: b.name }), el('div', { class: 'subtle', dir: 'ltr', text: [b.account_number, b.card_last4 ? '•••• ' + b.card_last4 : ''].filter(Boolean).join('  ') })]),
+                el('td', { text: b.company_name || '—' }), el('td', null, amt(b.ceiling)), el('td', { class: 'num', dir: 'ltr', text: b.reset_time }), el('td', null, signed(b.balance))], b, 'banks', b.name, bankForm));
+            });
+          } else if (tab === 'companies') {
+            h = ['الشركة', 'رقم الحساب', 'الحسابات البنكية', 'الرصيد'];
+            rows = r.companies.filter(function (c) { return match([c.name, c.account_number].join(' ')); }).map(function (c) {
+              return el('tr', null, acts([el('td', null, el('strong', { text: c.name })), el('td', { class: 'num', dir: 'ltr', text: c.account_number || '—' }),
+                el('td', { class: 'num', text: String(c.banks) }), el('td', null, signed(c.balance))], c, 'companies', c.name, companyForm));
+            });
+          } else if (tab === 'debtors') {
+            h = ['المدين', 'المنطقة', 'الجوال', 'المديونية', 'المناديب'];
+            rows = r.debtors.filter(function (d) { return match([d.name, d.region, d.phone].join(' ')); }).map(function (d) {
+              return el('tr', null, acts([el('td', null, el('strong', { text: d.name })), el('td', { text: d.region || '—' }), el('td', { class: 'num', dir: 'ltr', text: d.phone || '—' }),
+                el('td', null, signed(d.debt_amount)), el('td', { text: d.agent_names.join('، ') || '—' })], d, 'debtors', d.name, debtorForm));
+            });
+          } else {
+            h = ['نوع المصروف', 'رمز الحساب', 'الرصيد'];
+            rows = r.expenses.filter(function (x) { return match([x.name, x.code].join(' ')); }).map(function (x) {
+              var cells = [el('td', null, el('strong', { text: x.name })), el('td', { class: 'num', dir: 'ltr', text: x.account_id }), el('td', null, signed(x.balance))];
+              if (r.can_edit) cells.push(el('td', null, el('div', { class: 'ag-actions' }, [delBtn('expenses', x, x.name, reload)])));
+              return el('tr', null, cells);
+            });
+          }
+          if (r.can_edit) h = h.concat(['']);
+          holder.appendChild(el('div', { class: 'card' }, rows.length ? table(h, rows, { main: 0 }) : K.emptyState(q.value ? 'لا نتائج' : 'لا توجد بيانات بعد', null, q.value ? 'search' : 'database')));
+        }
+        q.addEventListener('input', UI.debounce(draw, 200));
+        draw();
+      });
+    };
+
+    // ═════════════ القيود اليدوية والإقفال اليومي ═════════════
+    PAGES['agents-journal'] = function (page) {
+      loadInto(page, '/agents/journal', function (r, load) {
+        var arch = can('export_agents') ? el('button', { class: 'btn btn-secondary btn-sm', onclick: archiveDialog }, [icon('download', 16), 'أرشيف فترة (Excel)']) : null;
+        page.appendChild(K.pageHead('القيود والإقفال اليومي', 'ترحيل قيود محاسبية يدوية متوازنة على حسابات نظام المناديب، والإقفال اليومي (لقطة للأرصدة لا تحذف شيئاً). بعد الإقفال لا يُقبل قيد يدوي بتاريخ ذلك اليوم أو قبله.', [arch]));
+        var why = r.mode === 'off' ? 'غير مفعّل بعد على قاعدة البيانات.' : !r.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».' : !r.ready ? 'حساب الإدارة المربوط بك غير نشط.' : '';
+        page.appendChild(r.can_post ? el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'الترحيل بهوية «' + r.operator.name + '»' + (r.mode === 'demo' ? ' (وضع تجريبي)' : '') + (r.can_close ? '' : ' — الإقفال اليومي متاح لحساب «مدير النظام» فقط.') })])
+          : el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]));
+        var accById = {}; r.accounts.forEach(function (a) { accById[a.account_id] = a; });
+
+        // ── نموذج القيد ──
+        var key = uuid();
+        var dateIn = input(r.today, { type: 'date', max: r.today, min: r.last_closed ? next(r.last_closed) : null, 'aria-label': 'تاريخ القيد', id: 'jr-date' });
+        var desc = input('', { maxlength: 300, placeholder: 'بيان القيد (مثال: تسوية عهدة)', 'aria-label': 'البيان', id: 'jr-desc' });
+        var linesBox = el('div', { class: 'jr-lines' });
+        var indicator = el('div', { class: 'jr-balance', role: 'status' });
+        var err = el('p', { class: 'text-danger ag-op-err', role: 'alert' });
+        function next(d) { return new Date(Date.parse(d + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10); }
+        function accSelect() {
+          var s = el('select', { class: 'select jr-acc', 'aria-label': 'الحساب' }, [el('option', { value: '', text: '— اختر الحساب —' })]);
+          var groups = {};
+          r.accounts.forEach(function (a) {
+            if (!groups[a.group]) { groups[a.group] = el('optgroup', { label: a.group_label }); s.appendChild(groups[a.group]); }
+            groups[a.group].appendChild(el('option', { value: a.account_id, text: a.name + ' (' + money(a.balance) + ')' }));
+          });
+          return s;
+        }
+        function addLine() {
+          var dr = input('', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', dir: 'ltr', placeholder: 'مدين', class: 'input jr-dr', 'aria-label': 'مدين' });
+          var cr = input('', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', dir: 'ltr', placeholder: 'دائن', class: 'input jr-cr', 'aria-label': 'دائن' });
+          var row = el('div', { class: 'jr-line' }, [accSelect(), dr, cr, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': 'حذف السطر', onclick: function () { if (linesBox.children.length > 2) { row.remove(); bal(); } } }, icon('x', 15))]);
+          dr.addEventListener('input', function () { if (dr.value) cr.value = ''; bal(); });
+          cr.addEventListener('input', function () { if (cr.value) dr.value = ''; bal(); });
+          linesBox.appendChild(row);
+        }
+        function lines() {
+          return Array.prototype.map.call(linesBox.children, function (row) {
+            return { account_id: row.querySelector('.jr-acc').value, debit: Number(row.querySelector('.jr-dr').value) || 0, credit: Number(row.querySelector('.jr-cr').value) || 0 };
+          }).filter(function (l) { return l.account_id; });
+        }
+        function bal() {
+          var d = 0, c = 0; lines().forEach(function (l) { d += l.debit; c += l.credit; });
+          var diff = Math.round((d - c) * 100) / 100;
+          indicator.className = 'jr-balance ' + (d > 0 && !diff ? 'is-ok' : 'is-bad');
+          indicator.textContent = d > 0 && !diff ? 'القيد متوازن — ' + money(d) + ' ' + CUR : 'المدين ' + money(d) + ' · الدائن ' + money(c) + (diff ? ' · الفرق ' + money(Math.abs(diff)) : '');
+        }
+        addLine(); addLine(); bal();
+        var postBtn = el('button', { class: 'btn btn-primary', id: 'jr-post', disabled: !r.can_post, onclick: function () {
+          err.textContent = '';
+          var ls = lines();
+          var body = { key: key, date: dateIn.value || r.today, description: desc.value.trim() || null, lines: ls };
+          var preview = ls.map(function (l) { return (accById[l.account_id] ? accById[l.account_id].name : l.account_id) + ': ' + (l.debit ? 'مدين ' + money(l.debit) : 'دائن ' + money(l.credit)); });
+          if (ls.length < 2) { err.textContent = 'القيد يجب أن يحتوي سطرين على الأقل'; return; }
+          UI.confirm('ترحيل القيد بتاريخ ' + body.date, el('div', { class: 'jr-preview' }, preview.map(function (t) { return el('p', { text: t }); })
+            .concat([el('p', { class: 'hint', text: 'لا يمكن حذف القيد بعد ترحيله؛ يُعكس فقط من سجل العمليات.' })])), 'ترحيل').then(function (ok) {
+            if (!ok) return;
+            UI.setBusy(postBtn, true);
+            api('/agents/journal', { method: 'POST', body: body }).then(function (res) {
+              UI.toast(res.result.duplicate ? 'هذا القيد مُرحَّل مسبقاً.' : 'تم ترحيل القيد (سند ' + res.result.voucher + ').', 'success'); load();
+            }).catch(function (e) { err.textContent = e.message; UI.setBusy(postBtn, false); });
+          });
+        } }, [icon('check', 16), 'ترحيل القيد']);
+        page.appendChild(K.panel('قيد محاسبي جديد', 'أضف سطرين أو أكثر؛ يجب أن يتساوى مجموع المدين مع مجموع الدائن. المدين يزيد رصيد الحساب (عليكم) والدائن ينقصه (لكم).', el('div', { class: 'jr-form' }, [
+          el('div', { class: 'form-grid' }, [el('div', { class: 'field' }, [el('label', { class: 'label', for: 'jr-date', text: 'التاريخ' }), dateIn]), el('div', { class: 'field' }, [el('label', { class: 'label', for: 'jr-desc', text: 'البيان' }), desc])]),
+          el('div', { class: 'jr-head', 'aria-hidden': 'true' }, [el('span', { text: 'الحساب' }), el('span', { text: 'مدين' }), el('span', { text: 'دائن' }), el('span')]),
+          linesBox,
+          el('div', { class: 'jr-foot' }, [el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { addLine(); } }, [icon('plus', 15), 'سطر']), indicator]),
+          err, el('div', { class: 'jr-submit' }, postBtn),
+        ])));
+
+        // ── آخر القيود ──
+        var jrows = r.journals.map(function (j) {
+          return el('tr', null, [el('td', { class: 'num', text: j.date }), el('td', { class: 'num', dir: 'ltr', text: j.voucher || '—' }),
+            el('td', null, [el('div', { text: j.details || '' }), el('div', { class: 'subtle' }, j.lines.map(function (l) { return el('div', { class: 'jr-l' }, [el('span', { text: l.name }), ' ', amt(l.debit || l.credit, l.debit ? 'is-pos' : 'is-neg'), el('span', { class: 'subtle', text: l.debit ? ' مدين' : ' دائن' })]); }))]),
+            el('td', null, amt(j.amount)), el('td', { text: j.executed_by_name || '—' }), el('td', null, j.is_reversed ? stBadge('badge-danger', 'معكوس') : stBadge('badge-success', 'مُرحَّل'))]);
+        });
+        page.appendChild(K.panel('آخر القيود اليدوية', 'عكس القيد يتم من «سجل العمليات» بقيد معاكس.', jrows.length ? table(['التاريخ', 'السند', 'البيان والسطور', 'المبلغ', 'بواسطة', 'الحالة'], jrows, { main: 2 }) : K.emptyState('لا توجد قيود يدوية بعد', null, 'list')));
+
+        // ── الإقفال اليومي ──
+        var closeBtn = r.can_close ? el('button', { class: 'btn btn-secondary btn-sm', id: 'jr-close', onclick: closeDialog }, [icon('lock', 15), 'إقفال يوم']) : null;
+        var crows = r.closings.map(function (c) {
+          return el('tr', null, [el('td', { class: 'num', text: c.date }), el('td', { class: 'num', text: dtm(c.created_at) }), el('td', { class: 'num', text: String(c.accounts) }),
+            el('td', null, signed(c.agents_cash)), el('td', null, signed(c.companies)), el('td', null, signed(c.debtors))]);
+        });
+        page.appendChild(K.panel('الإقفال اليومي', r.last_closed ? 'آخر يوم مُقفل: ' + r.last_closed : 'لم يُقفل أي يوم بعد.', el('div', null, [
+          closeBtn ? el('div', { class: 'ag-actions jr-close-bar' }, closeBtn) : null,
+          crows.length ? table(['اليوم', 'وقت الإقفال', 'الحسابات', 'نقد لدى المناديب', 'أرصدة الشركات', 'المديونيات'], crows, { main: 0 }) : K.emptyState('لا يوجد سجل إقفال', null, 'lock'),
+        ])));
+
+        function closeDialog() {
+          var d = new Date(Date.parse(r.today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+          var dIn = input(d, { type: 'date', max: r.today, dir: 'ltr' });
+          var conf = input('', { dir: 'ltr', placeholder: 'YYYY-MM-DD', 'aria-label': 'تأكيد التاريخ', id: 'jr-confirm' });
+          formDialog('إقفال يوم', [
+            { label: 'اليوم المراد إقفاله', input: dIn, half: true }, { label: 'اكتب التاريخ نفسه للتأكيد', input: conf, half: true },
+            el('p', { class: 'full hint', text: 'يحفظ لقطة لكل الأرصدة في نهاية اليوم كما في التطبيق القديم، ولا يحذف أي عملية. لا يمكن إلغاء الإقفال، ولن يُقبل بعده قيد يدوي بتاريخ ذلك اليوم أو قبله.' }),
+          ], 'إقفال', function () {
+            if (!dIn.value || conf.value.trim() !== dIn.value) throw new Error('اكتب تاريخ اليوم المراد إقفاله للتأكيد');
+            return api('/agents/close', { method: 'POST', body: { date: dIn.value, confirm: conf.value.trim() } });
+          }, function () { UI.toast('تم إقفال اليوم.', 'success'); load(); }, { danger: true });
+        }
+        function archiveDialog() {
+          var to = input(r.today, { type: 'date', dir: 'ltr' });
+          var from = input(new Date(Date.parse(r.today + 'T00:00:00Z') - 29 * 86400000).toISOString().slice(0, 10), { type: 'date', dir: 'ltr' });
+          formDialog('أرشيف فترة', [{ label: 'من', input: from, half: true }, { label: 'إلى', input: to, half: true },
+            el('p', { class: 'full hint', text: 'ملف Excel بثلاث أوراق: العمليات، القيود، والأرصدة الحالية. الحد الأقصى سنة.' })], 'تنزيل', function () {
+            if (!from.value || !to.value || from.value > to.value) return Promise.reject(new Error('الفترة غير صحيحة'));
+            window.location.href = '/api/admin/agents/archive.xlsx?from=' + from.value + '&to=' + to.value;
+            return Promise.resolve({});
+          }, function () {});
+        }
+      });
+    };
+
   };
 })();

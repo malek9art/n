@@ -798,6 +798,84 @@ async function fillAccountForm(p, tag) {
       }
     }
 
+    // ───────── البيانات الأساسية والقيود والإقفال (المرحلة الخامسة) ─────────
+    {
+      log('owner: ربط بحساب «مدير النظام» في نظام المناديب');
+      const own = await srv.db.prepare("SELECT id FROM admin_users WHERE username = 'owner'").get();
+      const adm = await srv.db.prepare("SELECT id FROM ag_users WHERE role = 'admin' AND is_active = TRUE LIMIT 1").get();
+      await srv.db.prepare('DELETE FROM agent_operators WHERE admin_id = ? OR ag_user_id = ?').run(own.id, adm.id);
+      await srv.db.prepare('INSERT INTO agent_operators (admin_id, ag_user_id) VALUES (?, ?)').run(own.id, adm.id);
+      for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+        const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        const p = await ctx.newPage();
+        watch(p, 'agents-md-' + label);
+        await p.goto(srv.base + '/');
+        await p.waitForSelector('#username');
+        await p.fill('#username', 'owner');
+        await p.fill('#password', 'Demo-Pass-2026');
+        await p.click('button[type=submit]');
+        await p.waitForSelector('#page .kpis');
+        await p.goto(srv.base + '/#/agents-master');
+        await p.waitForSelector('#page .ag-note-op');
+        await p.waitForSelector('#page tbody tr');
+        await shot(p, 'agents-master-' + label);
+        if (label === 'mobile') { await ctx.close(); continue; }
+
+        log('master: إنشاء حساب مندوب جديد');
+        await p.click('#md-add');
+        await p.waitForSelector('.modal >> text=حساب مندوب جديد');
+        await p.fill('.modal .field:has-text("اسم المندوب") input', 'مندوب واجهة');
+        await p.fill('.modal .field:has-text("الرصيد الافتتاحي") input', '150');
+        await p.locator('.modal .ag-check').first().click();
+        await shot(p, 'agents-master-agent-form');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('#page tbody tr >> text=مندوب واجهة');
+
+        log('master: البنوك بلا بيانات البطاقة');
+        await p.click('#page [data-tab=banks]');
+        await p.waitForSelector('#page tbody tr');
+        await p.locator('#page tbody tr').first().locator('[aria-label^="تعديل"]').click();
+        await p.waitForSelector('.modal >> text=تعديل الحساب البنكي');
+        assert.equal(await p.locator('.modal input').evaluateAll((els) => els.filter((e) => /card|pin/i.test(e.name + e.id)).length), 0, 'لا حقول بطاقة');
+        await shot(p, 'agents-master-bank-form');
+        await p.click('.modal-foot .btn-secondary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+
+        log('journal: ترحيل قيد متوازن');
+        await p.goto(srv.base + '/#/agents-journal');
+        await p.waitForSelector('#jr-post');
+        const accs = await p.locator('.jr-line >> nth=0 >> .jr-acc option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+        await p.locator('.jr-line >> nth=0 >> .jr-acc').selectOption(accs.find((a) => a === 'GENERAL_FUND') || accs[0]);
+        await p.locator('.jr-line >> nth=0 >> .jr-dr').fill('40');
+        await p.locator('.jr-line >> nth=1 >> .jr-acc').selectOption(accs.find((a) => a.startsWith('AGT_')));
+        await p.locator('.jr-line >> nth=1 >> .jr-cr').fill('30');
+        await p.waitForSelector('.jr-balance.is-bad');
+        await p.locator('.jr-line >> nth=1 >> .jr-cr').fill('40');
+        await p.waitForSelector('.jr-balance.is-ok');
+        await p.fill('#jr-desc', 'تسوية من فحص الواجهة');
+        await shot(p, 'agents-journal-form');
+        await p.click('#jr-post');
+        await p.waitForSelector('.modal >> text=ترحيل القيد');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('#page tbody tr >> text=تسوية من فحص الواجهة');
+
+        log('journal: الإقفال اليومي بتأكيد التاريخ');
+        await p.click('#jr-close');
+        await p.waitForSelector('#jr-confirm');
+        await p.click('.modal-foot .btn-danger');
+        await p.waitForSelector('.modal .ag-op-err >> text=/تأكيد|التاريخ/');
+        const day = await p.locator('.modal input[type=date]').inputValue();
+        await p.fill('#jr-confirm', day);
+        await shot(p, 'agents-close-dialog');
+        await p.click('.modal-foot .btn-danger');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('#page >> text=آخر يوم مُقفل: ' + day);
+        await shot(p, 'agents-journal-' + label);
+        await ctx.close();
+      }
+    }
+
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
   } catch (e) {
