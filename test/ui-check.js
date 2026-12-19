@@ -737,6 +737,67 @@ async function fillAccountForm(p, tag) {
       await dc.close();
     }
 
+    // ───────── بوابة المندوب (المرحلة الرابعة) ─────────
+    {
+      log('agent portal: ربط موظف بمندوب لديه طلب عهدة وارد');
+      const req = await srv.db.prepare("SELECT r.id, r.to_user_id FROM ag_transfer_requests r JOIN ag_users u ON u.id = r.to_user_id WHERE r.status = 'pending' AND u.is_active = TRUE LIMIT 1").get();
+      const emp = await srv.db.prepare("SELECT id FROM employees WHERE employee_number = 'EMP1001'").get();
+      await srv.db.prepare('DELETE FROM agent_links WHERE employee_id = ?').run(emp.id);
+      await srv.db.prepare('INSERT INTO agent_links (agent_id, employee_id) VALUES (?, ?)').run(req.to_user_id, emp.id);
+      const balOf = async () => (await srv.db.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get('AGT_' + req.to_user_id)).balance;
+      for (const [label, viewport] of [['mobile', { width: 390, height: 844 }], ['desktop', { width: 1366, height: 900 }]]) {
+        const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        const p = await ctx.newPage();
+        watch(p, 'agent-portal-' + label);
+        await p.goto(srv.base + '/employee');
+        await p.waitForSelector('#empNum');
+        await p.fill('#empNum', 'EMP1001');
+        await p.fill('#empPw', 'Demo-Pass-2026');
+        await p.click('button[type=submit]');
+        await p.waitForSelector('.emp-tabs:not([hidden]) .emp-tab[href="#/agent"]');
+        await p.click('.emp-tab[href="#/agent"]');
+        await p.waitForSelector('.ag-hero');
+        await p.waitForSelector('.ag-notif, .emp-empty');
+        assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'بوابة المندوب بلا تمرير أفقي');
+        await shot(p, 'agent-portal-' + label);
+        if (label !== 'mobile') { await ctx.close(); continue; }
+
+        log('agent portal: تسجيل تحصيل لصالح شركة');
+        const before = await balOf();
+        await p.click('.ag-action[data-action="collection"]');
+        await p.waitForSelector('.modal #agf-kind');
+        await p.selectOption('#agf-kind', 'company');
+        await p.selectOption('#agf-company_id', { index: 1 });
+        await p.fill('#agf-customer_name', 'عميل تجريبي');
+        await p.fill('#agf-amount', '1500');
+        await shot(p, 'agent-portal-collection');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('.ag-line >> text=تحصيل من عميل: عميل تجريبي — لصالح الشركة');
+        assert.equal(Math.round((await balOf()) * 100), Math.round((before + 1500) * 100), 'أُضيف التحصيل للعهدة');
+
+        log('agent portal: إيداع يتجاوز السقف يطلب تأكيداً');
+        await p.click('.ag-action[data-action="deposit"]');
+        await p.waitForSelector('.modal #agf-bank_account_id');
+        await p.selectOption('#agf-bank_account_id', { index: 1 });
+        await p.fill('#agf-amount', '999999');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal .ag-warn:not([hidden])');
+        await shot(p, 'agent-portal-ceiling');
+        await p.click('.modal-foot .btn-ghost');
+        await p.waitForSelector('.modal', { state: 'detached' });
+
+        log('agent portal: قبول طلب عهدة وارد');
+        await p.click('.emp-card >> text=طلبات عهدة بانتظار ردك >> xpath=ancestor::section >> .btn-primary');
+        await p.waitForSelector('.modal >> text=قبول طلب العهدة');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('.ag-hero');
+        assert.equal((await srv.db.prepare('SELECT status FROM ag_transfer_requests WHERE id = ?').get(req.id)).status, 'approved');
+        await ctx.close();
+      }
+    }
+
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
   } catch (e) {

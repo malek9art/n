@@ -635,6 +635,9 @@ CREATE TABLE IF NOT EXISTS ag_balances (account_id TEXT PRIMARY KEY, balance REA
 CREATE TABLE IF NOT EXISTS ag_failed_deposits (id TEXT PRIMARY KEY, date TEXT, time TEXT, bank_account_id TEXT, account_number TEXT, amount REAL, agent_id TEXT, status TEXT, refund_amount REAL,
   rejection_reason TEXT, branch_name TEXT, region TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS ag_transfer_requests (id TEXT PRIMARY KEY, from_user_id TEXT, to_user_id TEXT, amount REAL, reason TEXT, status TEXT, rejection_reason TEXT, created_at TEXT);
+-- المرحلة الرابعة: قيود المندوب (عرض في الإنتاج) + إشعارات تجريبية (محلياً فقط؛ الإنتاج يقرأ إشعارات النظام القديم عبر دالة)
+CREATE TABLE IF NOT EXISTS ag_user_limits (id TEXT PRIMARY KEY, allowed_companies TEXT, allowed_banks TEXT, allowed_users TEXT);
+CREATE TABLE IF NOT EXISTS ag_demo_notifications (id TEXT PRIMARY KEY, title TEXT, body TEXT, type TEXT, target TEXT, read_by TEXT, metadata TEXT, created_at TEXT);
 -- ربط حساب المندوب (في نظام المناديب) بملفه الوظيفي في الموارد البشرية — جدول حقيقي في كل البيئات
 CREATE TABLE IF NOT EXISTS agent_links (
   agent_id     TEXT PRIMARY KEY,

@@ -1,0 +1,306 @@
+/* بوابة المندوب داخل بوابة الموظف (#/agent): العهدة الحالية، ملخص اليوم، تسجيل العمليات (تحصيل، إيداع، سحب، مصروف،
+   تسليم لزميل، تسليم خارجي، طلب عهدة، بلاغ إيداع فاشل)، الرد على طلبات العهدة الواردة، كشف الحساب، وإشعارات نظام المناديب.
+   كل عملية تُنفَّذ في الخادم بهوية المندوب نفسه في نظام المناديب وبنفس قيوده. */
+(function () {
+  'use strict';
+  var P = window.EmpPortal; if (!P) return;
+  var el = UI.el, icon = UI.icon;
+  var moneyFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+  function money(n) { return moneyFmt.format(Number(n) || 0) + ' ر.س'; }
+  function signed(n) { n = Number(n) || 0; return (n < 0 ? '−' : '') + money(Math.abs(n)); }
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  var TR_STATUS = { pending: 'بانتظار الرد', approved: 'مقبول', accepted: 'مقبول', rejected: 'مرفوض', cancelled: 'ملغى' };
+  var TR_BADGE = { pending: 'badge-warning', approved: 'badge-success', accepted: 'badge-success', rejected: 'badge-danger' };
+  var FD_STATUS = { pending: 'معلّق', claimed: 'قيد المطالبة', bank_processing: 'إجراءات البنك', partial_refund: 'استرداد جزئي', refunded: 'تم الاسترداد', rejected: 'مرفوض' };
+  var FD_BADGE = { pending: 'badge-warning', refunded: 'badge-success', rejected: 'badge-danger' };
+  var data = null;
+
+  // ───────── نموذج عام داخل نافذة ─────────
+  // fields: [{ name, label, type: text|number|select|date|time|textarea, options:[{value,label}], required, hint, value, dir, show(values) }]
+  function formDialog(title, intro, fields, submit) {
+    var key = uuid(); // مفتاح واحد لكل نافذة: إعادة الإرسال لا تُسجّل العملية مرتين
+    var inputs = {}; var wraps = {};
+    var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
+    var note = el('div', { class: 'ag-warn', role: 'status', hidden: true });
+    var body = el('form', { class: 'emp-form', novalidate: true, onsubmit: function (e) { e.preventDefault(); } }, [intro ? el('p', { class: 'subtle', text: intro }) : null]);
+    fields.forEach(function (f) {
+      var id = 'agf-' + f.name; var input;
+      if (f.type === 'select') {
+        input = el('select', { class: 'select', id: id, name: f.name }, [el('option', { value: '', text: f.placeholder || '— اختر —' })].concat((f.options || []).map(function (o) {
+          return el('option', { value: o.value, text: o.label });
+        })));
+      } else if (f.type === 'textarea') {
+        input = el('textarea', { class: 'textarea', id: id, name: f.name, rows: 2, maxlength: 300 });
+      } else {
+        input = el('input', { class: 'input', id: id, name: f.name, type: f.type === 'number' ? 'text' : f.type || 'text', inputmode: f.type === 'number' ? 'decimal' : null,
+          dir: f.dir || (f.type === 'number' || f.type === 'date' || f.type === 'time' ? 'ltr' : null), maxlength: f.max || 120, autocomplete: 'off' });
+      }
+      if (f.value != null) input.value = f.value;
+      inputs[f.name] = input;
+      var hint = f.hint ? el('span', { class: 'hint', text: typeof f.hint === 'function' ? '' : f.hint }) : null;
+      wraps[f.name] = el('div', { class: 'field' }, [el('label', { class: 'label', for: id }, [f.label, f.required ? el('span', { class: 'req', text: ' *' }) : null]), input, hint]);
+      wraps[f.name]._hint = hint;
+      body.appendChild(wraps[f.name]);
+    });
+    body.appendChild(note); body.appendChild(err);
+    function values() { var v = {}; Object.keys(inputs).forEach(function (k) { v[k] = inputs[k].value.trim(); }); return v; }
+    function refresh() {
+      var v = values();
+      fields.forEach(function (f) {
+        if (f.show) wraps[f.name].hidden = !f.show(v);
+        if (typeof f.hint === 'function' && wraps[f.name]._hint) wraps[f.name]._hint.textContent = f.hint(v) || '';
+      });
+      note.hidden = true; confirmed = false;
+    }
+    var confirmed = false;
+    Object.keys(inputs).forEach(function (k) { inputs[k].addEventListener('input', refresh); inputs[k].addEventListener('change', refresh); });
+    refresh();
+    return UI.modal({ title: title, body: body, actions: [
+      { label: 'حفظ', class: 'btn-primary', onClick: function (btn) {
+        err.hidden = true;
+        var v = values();
+        for (var i = 0; i < fields.length; i++) {
+          var f = fields[i];
+          if (f.show && !f.show(v)) { v[f.name] = ''; continue; }
+          if (f.required && !v[f.name]) { err.textContent = 'أكمل حقل «' + f.label + '».'; err.hidden = false; inputs[f.name].focus(); return false; }
+          if (f.type === 'number' && v[f.name]) {
+            var n = Number(v[f.name].replace(/,/g, '').replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); }));
+            if (!(n > 0)) { err.textContent = 'أدخل مبلغاً صحيحاً أكبر من صفر.'; err.hidden = false; inputs[f.name].focus(); return false; }
+            v[f.name] = Math.round(n * 100) / 100;
+          }
+        }
+        var w = submit.warn ? submit.warn(v) : null;
+        if (w && !confirmed) { note.textContent = w + ' اضغط «حفظ» مرة أخرى للتأكيد.'; note.hidden = false; confirmed = true; return false; }
+        UI.setBusy(btn, true, ' جارٍ الحفظ…');
+        return submit.send(v, key).then(function (r) { UI.setBusy(btn, false); return r || true; }, function (e) {
+          UI.setBusy(btn, false); err.textContent = e.message; err.hidden = false; return false;
+        });
+      } },
+      { label: 'إلغاء', class: 'btn-ghost', value: null },
+    ] });
+  }
+  function done(msg, r) {
+    if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
+    else UI.toast(msg, 'success');
+    var w = r && r.result && r.result.ceiling_warning;
+    if (w) UI.toast('تنبيه: تجاوزت إيداعات اليوم سقف هذا الحساب البنكي بمقدار ' + money(w.over_by) + '.', 'error');
+    page();
+  }
+  function post(path, body) { return P.api(path, { method: 'POST', body: body }); }
+  function txSend(type, build) { return function (v, key) { var b = build(v); b.type = type; b.key = key; return post('/agent/tx', b); }; }
+  function opts(list, label) { return list.map(function (x) { return { value: x.id, label: label(x) }; }); }
+
+  // ───────── العمليات ─────────
+  var ACTIONS = [
+    { id: 'collection', label: 'تحصيل', ic: 'download', sub: 'من عميل لصالح شركة أو من عميل مدين', run: function () {
+      var comps = data.companies; var debs = data.debtors;
+      var kinds = [];
+      if (comps.length) kinds.push({ value: 'company', label: 'لصالح شركة' });
+      if (debs.length) kinds.push({ value: 'debtor', label: 'من عميل مدين مسند إليّ' });
+      if (!kinds.length) return UI.toast('لا توجد شركات أو عملاء مدينون متاحون لك.', 'error');
+      var debtOf = function (id) { var d = debs.filter(function (x) { return x.id === id; })[0]; return d ? d.debt : null; };
+      formDialog('تسجيل تحصيل', 'يُضاف المبلغ إلى عهدتك.', [
+        { name: 'kind', label: 'نوع التحصيل', type: 'select', options: kinds, value: kinds[0].value, required: true },
+        { name: 'company_id', label: 'الشركة', type: 'select', options: opts(comps, function (c) { return c.name; }), required: true, show: function (v) { return v.kind === 'company'; } },
+        { name: 'customer_name', label: 'اسم العميل', show: function (v) { return v.kind === 'company'; } },
+        { name: 'debtor_id', label: 'العميل المدين', type: 'select', options: opts(debs, function (d) { return d.name + ' — المتبقي ' + money(d.debt); }), required: true, show: function (v) { return v.kind === 'debtor'; } },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'details', label: 'ملاحظات', type: 'textarea' },
+      ], {
+        warn: function (v) { var d = v.kind === 'debtor' ? debtOf(v.debtor_id) : null; return d != null && v.amount > d ? 'المبلغ (' + money(v.amount) + ') أكبر من دين العميل (' + money(d) + ').' : null; },
+        send: txSend('collection', function (v) { return v.kind === 'company' ? { company_id: v.company_id, customer_name: v.customer_name, amount: v.amount, details: v.details } : { debtor_id: v.debtor_id, amount: v.amount, details: v.details }; }),
+      }).then(function (r) { if (r) done('سُجّل التحصيل.', r); });
+    } },
+    { id: 'deposit', label: 'إيداع بنكي', ic: 'building', sub: 'إيداع نقد من عهدتك في حساب بنكي', run: function () {
+      var banks = data.banks.filter(function (b) { return b.has_company; });
+      if (!banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
+      var bankOf = function (id) { return banks.filter(function (b) { return b.id === id; })[0]; };
+      formDialog('تسجيل إيداع بنكي', 'يُخصم المبلغ من عهدتك.', [
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true,
+          hint: function (v) { var b = bankOf(v.bank_account_id); return b && b.ceiling > 0 ? 'سقف اليوم ' + money(b.ceiling) + ' · المُودَع اليوم ' + money(b.used_today) + ' · المتبقي ' + money(Math.max(0, b.ceiling - b.used_today)) : ''; } },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'details', label: 'ملاحظات', type: 'textarea' },
+      ], {
+        warn: function (v) { var b = bankOf(v.bank_account_id); return b && b.ceiling > 0 && b.used_today + v.amount > b.ceiling ? 'هذا الإيداع يتجاوز السقف اليومي للحساب بمقدار ' + money(b.used_today + v.amount - b.ceiling) + '.' : null; },
+        send: txSend('deposit', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }),
+      }).then(function (r) { if (r) done('سُجّل الإيداع.', r); });
+    } },
+    { id: 'bank_withdrawal', label: 'سحب بنكي', ic: 'upload', sub: 'نقد استلمته من البنك يُضاف لعهدتك', run: function () {
+      var banks = data.banks.filter(function (b) { return b.has_company; });
+      if (!banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
+      formDialog('تسجيل سحب بنكي', 'يُضاف المبلغ إلى عهدتك.', [
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'details', label: 'ملاحظات', type: 'textarea' },
+      ], { send: txSend('bank_withdrawal', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }) })
+        .then(function (r) { if (r) done('سُجّل السحب.', r); });
+    } },
+    { id: 'expense', label: 'مصروف', ic: 'wallet', sub: 'مصروف دفعته من عهدتك', run: function () {
+      var types = Object.keys(data.expense_types).map(function (k) { return { value: k, label: data.expense_types[k] }; }).concat([{ value: 'OTHER', label: 'أخرى (اكتب النوع)' }]);
+      formDialog('تسجيل مصروف', 'يُخصم المبلغ من عهدتك.', [
+        { name: 'expense_type', label: 'نوع المصروف', type: 'select', options: types, required: true },
+        { name: 'other', label: 'اكتب نوع المصروف', required: true, max: 40, show: function (v) { return v.expense_type === 'OTHER'; } },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'details', label: 'التفاصيل', type: 'textarea' },
+      ], { send: txSend('expense', function (v) { return { expense_type: v.expense_type === 'OTHER' ? v.other : v.expense_type, amount: v.amount, details: v.details }; }) })
+        .then(function (r) { if (r) done('سُجّل المصروف.', r); });
+    } },
+    { id: 'delivery', label: 'تسليم لزميل', ic: 'users', sub: 'تسليم عهدة مباشرة لمستخدم آخر', run: function () {
+      if (!data.users.length) return UI.toast('لا يوجد مستخدمون متاحون للتسليم.', 'error');
+      formDialog('تسليم عهدة لزميل', 'يُخصم المبلغ من عهدتك ويُضاف لعهدة المستلم فوراً، ويصله إشعار.', [
+        { name: 'to_user_id', label: 'المستلم', type: 'select', options: opts(data.users, function (u) { return u.name; }), required: true },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'details', label: 'ملاحظات', type: 'textarea' },
+      ], { send: txSend('delivery', function (v) { return { to_user_id: v.to_user_id, amount: v.amount, details: v.details }; }) })
+        .then(function (r) { if (r) done('تم التسليم.', r); });
+    } },
+    { id: 'request', label: 'طلب عهدة', ic: 'inbox', sub: 'اطلب مبلغاً من زميل (يقبله أو يرفضه)', run: function () {
+      if (!data.users.length) return UI.toast('لا يوجد مستخدمون متاحون.', 'error');
+      formDialog('طلب عهدة من زميل', 'يصل الطلب إلى الزميل، وعند قبوله يُحوَّل المبلغ من عهدته إلى عهدتك.', [
+        { name: 'to_user_id', label: 'المطلوب منه', type: 'select', options: opts(data.users, function (u) { return u.name; }), required: true },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'reason', label: 'السبب', type: 'textarea' },
+      ], { send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
+        .then(function (r) { if (r) done('أُرسل الطلب.', null); });
+    } },
+    { id: 'external_handover', label: 'تسليم خارجي', ic: 'share', sub: 'تسليم عهدة لحساب تسوية العملاء أو الصندوق', run: function () {
+      formDialog('تسليم عهدة خارجي', 'يُخصم المبلغ من عهدتك ويُقيَّد على الجهة المختارة.', [
+        { name: 'destination', label: 'الجهة', type: 'select', options: [{ value: 'debtor_settlement', label: 'حساب تسوية العملاء' }, { value: 'general_fund', label: 'الصندوق الرئيسي' }], value: 'debtor_settlement', required: true },
+        { name: 'party', label: 'اسم الشخص/الجهة المستلمة', required: true },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+      ], { send: txSend('external_handover', function (v) { return { destination: v.destination, party: v.party, amount: v.amount }; }) })
+        .then(function (r) { if (r) done('سُجّل التسليم.', r); });
+    } },
+    { id: 'failed', label: 'إيداع فاشل', ic: 'alert', sub: 'بلّغ عن إيداع لم يصل للحساب', run: function () {
+      if (!data.banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
+      formDialog('بلاغ إيداع فاشل', 'يصل البلاغ إلى الإدارة لمتابعته مع البنك. لا يتغير رصيدك حتى يُسترد المبلغ.', [
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(data.banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true },
+        { name: 'amount', label: 'المبلغ', type: 'number', required: true },
+        { name: 'date', label: 'تاريخ الإيداع', type: 'date', value: data.date, required: true },
+        { name: 'time', label: 'الوقت', type: 'time' },
+        { name: 'branch_name', label: 'اسم الفرع/الجهاز', max: 80 },
+        { name: 'region', label: 'المنطقة', max: 80 },
+      ], { send: function (v) { return post('/agent/failed', v); } })
+        .then(function (r) { if (r) done('أُرسل البلاغ.', null); });
+    } },
+  ];
+
+  function respond(t, accept, btn) {
+    var go = function (reason) {
+      UI.setBusy(btn, true);
+      return post('/agent/requests/' + encodeURIComponent(t.id) + '/respond', { accept: accept, reason: reason || null })
+        .then(function () { UI.toast(accept ? 'قبلت الطلب وحُوّل المبلغ.' : 'رُفض الطلب.', 'success'); page(); })
+        .catch(function (e) { UI.setBusy(btn, false); UI.toast(e.message, 'error'); });
+    };
+    if (accept) {
+      UI.confirm('قبول طلب العهدة', 'سيُخصم ' + money(t.amount) + ' من عهدتك ويُضاف إلى عهدة ' + t.other + '.', 'قبول وتحويل').then(function (ok) { if (ok) go(); });
+    } else {
+      var reason = el('textarea', { class: 'textarea', rows: 2, maxlength: 300, 'aria-label': 'سبب الرفض' });
+      UI.modal({ title: 'رفض طلب العهدة', body: el('div', { class: 'emp-form' }, [el('p', { class: 'subtle', text: 'طلب ' + t.other + ' بمبلغ ' + money(t.amount) + '. السبب اختياري ويصل إليه.' }), reason]),
+        actions: [{ label: 'رفض الطلب', class: 'btn-danger', value: true }, { label: 'إلغاء', class: 'btn-ghost', value: false }] })
+        .then(function (ok) { if (ok) go(reason.value.trim()); });
+    }
+  }
+
+  // ───────── الصفحة ─────────
+  function page() {
+    P.loading();
+    P.api('/agent').then(function (r) {
+      data = r;
+      if (!r.linked || !r.active) {
+        P.render(el('div', { class: 'emp-stack' }, [
+          el('div', { class: 'emp-hello' }, [el('h1', { text: 'المندوب' })]),
+          el('div', { class: 'card card-pad emp-state' }, [el('span', { class: 'icon-badge' }, icon('lock', 20)),
+            el('p', { text: r.linked ? 'حساب المندوب المربوط بك موقوف في نظام المناديب. تواصل مع الإدارة.' : 'حسابك غير مربوط بحساب مندوب.' })]),
+        ]));
+        if (P.state.me.agent) P.refreshMe();
+        return;
+      }
+      var canWrite = r.mode !== 'off';
+      var incoming = r.transfers.filter(function (t) { return t.direction === 'in' && t.status === 'pending'; });
+      var wrap = el('div', { class: 'emp-stack' });
+      wrap.appendChild(el('div', { class: 'emp-hello' }, [el('h1', { text: 'المندوب' }),
+        el('p', { class: 'muted', text: r.agent.name + ' · كل عملية تُسجَّل باسمك مباشرة في نظام المناديب.' })]));
+      var neg = r.balance < 0;
+      wrap.appendChild(el('section', { class: 'card ag-hero' }, [
+        el('div', null, [el('span', { class: 'subtle', text: 'عهدتك الحالية' }), el('strong', { class: 'num' + (neg ? ' ag-neg' : ''), text: signed(r.balance) }),
+          el('span', { class: 'subtle', text: neg ? 'رصيد سالب: سلّمت أكثر مما في عهدتك.' : 'النقد الموجود في عهدتك حسب دفتر الأستاذ.' })]),
+        r.today.length ? el('div', { class: 'ag-today' }, [el('span', { class: 'subtle', text: 'اليوم ' + P.fmtDate(r.date) })].concat(r.today.map(function (t) {
+          return el('span', { class: 'ag-chip' }, [el('span', { text: t.label }), el('b', { class: 'num', text: money(t.total) }), el('span', { class: 'subtle num', text: '×' + t.count })]);
+        }))) : el('p', { class: 'subtle ag-today', text: 'لا عمليات مسجّلة لك اليوم.' }),
+      ]));
+      if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
+      if (incoming.length) {
+        wrap.appendChild(P.section('طلبات عهدة بانتظار ردك', 'inbox', el('div', { class: 'emp-list' }, incoming.map(function (t) {
+          var acc = el('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, true, e.currentTarget); } }, [icon('check', 15), el('span', { text: 'قبول' })]);
+          var rej = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, false, e.currentTarget); } }, [icon('x', 15), el('span', { text: 'رفض' })]);
+          return el('div', { class: 'emp-row' }, [
+            el('span', null, [el('strong', { text: t.other + ' يطلب ' + money(t.amount) }), el('span', { class: 'subtle', text: (t.reason ? 'السبب: ' + t.reason + ' · ' : '') + P.fmtWhen(t.created_at) })]),
+            el('span', { class: 'emp-row-actions' }, [acc, rej]),
+          ]);
+        }))));
+      }
+      wrap.appendChild(P.section('تسجيل عملية', 'plus', el('div', { class: 'ag-actions' }, ACTIONS.map(function (a) {
+        return el('button', { type: 'button', class: 'card ag-action', 'data-action': a.id, disabled: !canWrite, onclick: a.run }, [
+          el('span', { class: 'icon-badge turq' }, icon(a.ic, 18)), el('strong', { text: a.label }), el('span', { class: 'subtle', text: a.sub })]);
+      }))));
+      var lines = r.statement.map(function (l, i) {
+        var amt = l.debit - l.credit;
+        return el('div', { class: 'emp-row ag-line', hidden: i >= 10 }, [
+          el('span', null, [el('strong', { text: l.description || '—' }), el('span', { class: 'subtle num', text: P.fmtDate(l.date) + (l.voucher ? ' · ' + l.voucher : '') })]),
+          el('b', { class: 'num ' + (amt >= 0 ? 'ag-pos' : 'ag-neg'), dir: 'ltr', text: (amt >= 0 ? '+' : '−') + moneyFmt.format(Math.abs(amt)) }),
+        ]);
+      });
+      var more = lines.length > 10 ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm ag-more', onclick: function (e) {
+        lines.forEach(function (x) { x.hidden = false; }); e.currentTarget.remove();
+      } }, el('span', { text: 'عرض ' + (lines.length - 10) + ' حركة أخرى' })) : null;
+      wrap.appendChild(P.section('كشف الحساب (آخر الحركات)', 'list', lines.length ? el('div', { class: 'emp-list' }, lines.concat(more ? [more] : [])) : P.emptyNote('لا حركات بعد.')));
+      var others = r.transfers.filter(function (t) { return !(t.direction === 'in' && t.status === 'pending'); });
+      if (others.length) {
+        wrap.appendChild(P.section('طلبات العهدة', 'inbox', el('div', { class: 'emp-list' }, others.map(function (t) {
+          return el('div', { class: 'emp-row' }, [el('span', null, [
+            el('strong', { text: (t.direction === 'in' ? 'من ' : 'إلى ') + t.other + ' · ' + money(t.amount) }),
+            el('span', { class: 'subtle', text: (t.direction === 'in' ? 'طلب وارد' : 'طلبك') + (t.reason ? ' · ' + t.reason : '') + (t.rejection_reason ? ' · سبب الرفض: ' + t.rejection_reason : '') + ' · ' + P.fmtWhen(t.created_at) }),
+            el('span', { class: 'badge ' + (TR_BADGE[t.status] || ''), text: TR_STATUS[t.status] || t.status }),
+          ])]);
+        }))));
+      }
+      if (r.failed.length) {
+        wrap.appendChild(P.section('بلاغات الإيداع الفاشل', 'alert', el('div', { class: 'emp-list' }, r.failed.map(function (f) {
+          return el('div', { class: 'emp-row' }, [el('span', null, [
+            el('strong', { text: money(f.amount) + ' · ' + f.bank_name }),
+            el('span', { class: 'subtle', text: P.fmtDate(f.date) + (f.refund_amount ? ' · المسترد ' + money(f.refund_amount) : '') + (f.rejection_reason ? ' · ' + f.rejection_reason : '') }),
+            el('span', { class: 'badge ' + (FD_BADGE[f.status] || 'badge-info'), text: FD_STATUS[f.status] || f.status }),
+          ])]);
+        }))));
+      }
+      var notifBox = el('div', { class: 'emp-list' }, el('div', { class: 'spinner' }));
+      var markBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', hidden: true, onclick: function (e) {
+        var b = e.currentTarget; UI.setBusy(b, true);
+        post('/agent/notifications/read', {}).then(function () { loadNotifs(); }).catch(function (x) { UI.toast(x.message, 'error'); }).then(function () { UI.setBusy(b, false); });
+      } }, [icon('check', 14), el('span', { text: 'تعليم الكل كمقروء' })]);
+      wrap.appendChild(P.section('إشعارات نظام المناديب', 'bell', notifBox, canWrite ? markBtn : null));
+      function loadNotifs() {
+        P.api('/agent/notifications').then(function (n) {
+          UI.clear(notifBox);
+          markBtn.hidden = !n.items.some(function (x) { return !x.read; });
+          if (!n.items.length) { notifBox.appendChild(P.emptyNote('لا إشعارات.')); return; }
+          n.items.forEach(function (x) {
+            notifBox.appendChild(el('div', { class: 'emp-row ag-notif' + (x.read ? '' : ' unread') }, [el('span', null, [
+              el('strong', { text: x.title }), el('span', { class: 'ag-notif-body', text: x.body }), el('span', { class: 'subtle', text: P.fmtWhen(x.created_at) }),
+            ])]));
+          });
+        }).catch(function (e) { UI.clear(notifBox); notifBox.appendChild(P.emptyNote(e.message)); });
+      }
+      P.render(wrap);
+      loadNotifs();
+    }).catch(function (e) { if (e.status !== 401) P.render(P.errorView(e, page)); });
+  }
+
+  window.EmpAgent = { page: page };
+})();
