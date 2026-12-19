@@ -251,6 +251,7 @@
     { id: 'agents-banks', label: 'البنوك والسقوف', icon: 'wallet', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-debtors', label: 'المديونون', icon: 'database', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-issues', label: 'الإيداعات الفاشلة والتحويلات', icon: 'alert', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-operators', label: 'مشغّلو العمليات', icon: 'key', perm: 'manage_admins', ws: 'agents' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },

@@ -645,6 +645,13 @@ CREATE TABLE IF NOT EXISTS agent_links (
   linked_by    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
   linked_at    TEXT NOT NULL DEFAULT now_iso()
 );
+-- المرحلة الثالثة: ربط مستخدم لوحتنا بحساب إدارة (admin / admin_assistant) في نظام المناديب؛ العمليات تُنفّذ بهويته
+CREATE TABLE IF NOT EXISTS agent_operators (
+  admin_id    INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+  ag_user_id  TEXT NOT NULL UNIQUE,
+  linked_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  linked_at   TEXT NOT NULL DEFAULT now_iso()
+);
 
 -- ترقيات المخطط (آمنة للتكرار)
 ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT 'surveys,customers';

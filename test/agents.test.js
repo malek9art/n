@@ -1,5 +1,5 @@
 'use strict';
-/* إدارة المناديب (المرحلة الأولى): قراءة فقط من نسخة نظام المناديب + ربط المندوب بملفه الوظيفي. */
+/* إدارة المناديب: القراءة والربط (م١)، التنبيهات والأداء (م٢)، تنفيذ العمليات عبر حساب إدارة مربوط (م٣). */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, adminLogin } = require('./helpers');
@@ -163,6 +163,106 @@ test('إدارة المناديب', async (t) => {
     const hr = await adminLogin(srv.base, 'hrofficer');
     assert.equal((await hr.get(`/api/admin/agents/by-employee/${emp.id}`)).status, 403);
     await disp.put(`/api/admin/agents/users/${agentId}/link`, { employee_id: null });
+  });
+
+  await t.test('المرحلة الثالثة: ربط المشغّلين وصلاحية التنفيذ', async () => {
+    const st = (await disp.get('/api/admin/agents/ops/status')).body;
+    assert.equal(st.mode, 'demo');
+    assert.equal(st.operator, null);
+    const me = (await disp.get('/api/admin/me')).body;
+    assert.ok(me.user.permissions.includes('operate_agents'));
+    const pend = (await disp.get('/api/admin/agents/transactions?status=pending')).body.items[0];
+    // بلا ربط: التنفيذ مرفوض
+    const r0 = await disp.post(`/api/admin/agents/transactions/${pend.id}/approve`, {});
+    assert.equal(r0.status, 403);
+    assert.match(r0.body.error, /غير مربوط/);
+    // الربط للمالك فقط
+    assert.equal((await disp.get('/api/admin/agents/operators')).status, 403);
+    const ops = (await owner.get('/api/admin/agents/operators')).body;
+    const me2 = ops.admins.find((a) => a.username === 'dispatcher');
+    assert.equal(me2.can_operate, true);
+    assert.ok(ops.candidates.length >= 2 && ops.candidates.every((c) => ['admin', 'admin_assistant'].includes(c.role)));
+    const agent = (await disp.get('/api/admin/agents/users')).body.items.find((u) => u.role === 'agent');
+    assert.equal((await owner.put(`/api/admin/agents/operators/${me2.id}`, { ag_user_id: agent.id })).status, 400, 'حساب مندوب لا يصلح');
+    const adm = ops.candidates.find((c) => c.role === 'admin');
+    assert.equal((await owner.put(`/api/admin/agents/operators/${me2.id}`, { ag_user_id: adm.id })).status, 200);
+    const own = ops.admins.find((a) => a.username === 'owner');
+    assert.equal((await owner.put(`/api/admin/agents/operators/${own.id}`, { ag_user_id: adm.id })).status, 400, 'الحساب مربوط بمستخدم آخر');
+    assert.equal((await disp.get('/api/admin/agents/ops/status')).body.operator.ag_user_id, adm.id);
+    // المحلل لا يملك التنفيذ
+    assert.equal((await analyst.post(`/api/admin/agents/transactions/${pend.id}/approve`, {})).status, 403);
+  });
+
+  await t.test('المرحلة الثالثة: اعتماد/رفض/عكس مع توازن القيود', async () => {
+    const net = async () => Math.round((await srv.db.prepare('SELECT SUM(debit) - SUM(credit) AS n FROM ag_ledger').get()).n * 100) / 100;
+    const net0 = await net();
+    const pend = (await disp.get('/api/admin/agents/transactions?status=pending')).body.items[0];
+    const bal = async (a) => Number(((await srv.db.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get('AGT_' + a)) || {}).balance || 0);
+    const b0 = await bal(pend.agent_id);
+    const r = await disp.post(`/api/admin/agents/transactions/${pend.id}/approve`, {});
+    assert.equal(r.status, 200, r.text);
+    assert.equal(Math.round((await bal(pend.agent_id) - b0) * 100) / 100, pend.amount);
+    assert.equal((await disp.post(`/api/admin/agents/transactions/${pend.id}/approve`, {})).status, 400, 'لا اعتماد مرتين');
+    assert.equal((await disp.post(`/api/admin/agents/transactions/${pend.id}/reject`, { reason: 'x' })).status, 400);
+    // العكس يتطلب تأكيداً ويعيد الرصيد
+    assert.equal((await disp.post(`/api/admin/agents/transactions/${pend.id}/reverse`, {})).status, 400);
+    const rv = await disp.post(`/api/admin/agents/transactions/${pend.id}/reverse`, { confirm: true });
+    assert.equal(rv.status, 200, rv.text);
+    assert.equal(Math.round((await bal(pend.agent_id) - b0) * 100) / 100, 0);
+    assert.equal((await disp.post(`/api/admin/agents/transactions/${pend.id}/reverse`, { confirm: true })).status, 400, 'لا عكس مرتين');
+    assert.equal(await net(), net0, 'مجموع المدين = مجموع الدائن');
+    // الرفض يتطلب سبباً
+    await srv.db.prepare("INSERT INTO ag_transactions (id, type, amount, date, agent_id, details, approval_status, is_reversed, created_at) VALUES ('p3-tx', 'expense', 75, '2026-12-01', ?, 'وقود', 'pending', ?, '2026-12-01T10:00:00Z')").run(pend.agent_id, false);
+    assert.equal((await disp.post('/api/admin/agents/transactions/p3-tx/reject', {})).status, 400);
+    const rj = await disp.post('/api/admin/agents/transactions/p3-tx/reject', { reason: 'لا توجد فاتورة' });
+    assert.equal(rj.status, 200, rj.text);
+    const x = await srv.db.prepare("SELECT approval_status, details FROM ag_transactions WHERE id = 'p3-tx'").get();
+    assert.equal(x.approval_status, 'rejected');
+    assert.match(x.details, /سبب الرفض: لا توجد فاتورة/);
+    const acts = (await srv.db.prepare("SELECT action, details FROM admin_activity_logs WHERE action LIKE 'agent_tx_%'").all()).map((l) => l.action);
+    assert.deepEqual(acts.sort(), ['agent_tx_approved', 'agent_tx_rejected', 'agent_tx_reversed']);
+  });
+
+  await t.test('المرحلة الثالثة: طلبات العهدة والإيداعات الفاشلة', async () => {
+    const is = (await disp.get('/api/admin/agents/issues')).body;
+    const [q1, q2] = is.transfers.filter((x) => x.status === 'pending');
+    const bal = async (a) => Number(((await srv.db.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get('AGT_' + a)) || {}).balance || 0);
+    const [f0, t0] = [await bal(q1.from_user_id), await bal(q1.to_user_id)];
+    const a = await disp.post(`/api/admin/agents/transfers/${q1.id}/approve`, {});
+    assert.equal(a.status, 200, a.text);
+    assert.equal(Math.round((await bal(q1.from_user_id) - f0) * 100) / 100, q1.amount, 'الطالب يستلم');
+    assert.equal(Math.round((t0 - await bal(q1.to_user_id)) * 100) / 100, q1.amount, 'المطلوب منه يدفع');
+    const d = await srv.db.prepare('SELECT type, agent_id, to_agent_id FROM ag_transactions WHERE id = ?').get(a.body.result.transaction_id);
+    assert.deepEqual([d.type, d.agent_id, d.to_agent_id], ['delivery', q1.to_user_id, q1.from_user_id]);
+    assert.equal((await disp.post(`/api/admin/agents/transfers/${q1.id}/approve`, {})).status, 400);
+    assert.equal((await disp.post(`/api/admin/agents/transfers/${q2.id}/reject`, { reason: 'رصيد غير كافٍ' })).status, 200);
+    assert.equal((await srv.db.prepare('SELECT status FROM ag_transfer_requests WHERE id = ?').get(q2.id)).status, 'rejected');
+
+    const fd = is.failed.find((f) => f.status === 'pending');
+    const go = (status, extra = {}) => disp.post(`/api/admin/agents/failed/${fd.id}/status`, { status, ...extra });
+    assert.equal((await go('refunded', { refund: 10 })).status, 400, 'انتقال غير مسموح');
+    assert.equal((await go('claimed')).status, 200);
+    assert.equal((await go('bank_processing')).status, 200);
+    assert.equal((await go('partial_refund', { refund: fd.amount })).status, 400, 'الجزئي لا يساوي المتبقي');
+    assert.equal((await go('refunded', { refund: fd.amount + 1 })).status, 400, 'أكبر من المتبقي');
+    assert.equal((await go('rejected')).status, 400, 'سبب الرفض مطلوب');
+    const ag0 = await bal(fd.agent_id);
+    const p = await go('partial_refund', { refund: 500, bank_resp: 'تمت المعالجة جزئياً' });
+    assert.equal(p.status, 200, p.text);
+    assert.equal(Math.round((ag0 - await bal(fd.agent_id)) * 100) / 100, 500, 'إخلاء عهدة المندوب');
+    const led = await srv.db.prepare('SELECT account_id, debit, credit, description FROM ag_ledger WHERE reference_id = ? ORDER BY debit DESC').all(p.body.result.transaction_id);
+    assert.ok(led[0].account_id.startsWith('COMP_') && led[0].debit === 500);
+    assert.match(led[1].description, /إخلاء عهدة المندوب — مرجع: .{8} — المتبقي: /);
+    assert.equal((await go('claimed')).status, 200);
+    assert.equal((await go('bank_processing')).status, 200);
+    assert.equal((await go('refunded', { refund: fd.amount - 500 })).status, 200);
+    const fr = await srv.db.prepare('SELECT status, refund_amount FROM ag_failed_deposits WHERE id = ?').get(fd.id);
+    assert.deepEqual([fr.status, Number(fr.refund_amount)], ['refunded', fd.amount]);
+    assert.equal((await go('claimed')).status, 400, 'المسترد نهائي');
+    // فك ربط المشغّل يوقف التنفيذ
+    const ops = (await owner.get('/api/admin/agents/operators')).body;
+    await owner.put(`/api/admin/agents/operators/${ops.admins.find((x) => x.username === 'dispatcher').id}`, { ag_user_id: null });
+    assert.equal((await disp.post(`/api/admin/agents/transfers/${q1.id}/reject`, {})).status, 403);
   });
 
   await t.test('لا مسار يكتب على بيانات نظام المناديب', async () => {

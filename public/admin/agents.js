@@ -47,6 +47,61 @@
       }
       load();
     }
+    // ═════════════ المرحلة الثالثة: تنفيذ العمليات ═════════════
+    var opsCache = null;
+    function opsStatus(force) {
+      if (opsCache && !force) return Promise.resolve(opsCache);
+      return api('/agents/ops/status').then(function (s) {
+        s.can = can('operate_agents') && s.mode !== 'off' && !!(s.operator && s.operator.valid);
+        opsCache = s; return s;
+      });
+    }
+    function opsNote(st) {
+      if (st.can) return el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'التنفيذ مفعّل بهوية «' + (st.operator.name || '—') + '» في نظام المناديب' + (st.mode === 'demo' ? ' (وضع تجريبي)' : '') + '. تصل الإشعارات للمندوب كما لو نُفّذت من التطبيق.' })]);
+      if (!can('operate_agents')) return readOnlyNote();
+      var why = st.mode === 'off' ? 'تنفيذ العمليات غير مفعّل بعد على قاعدة البيانات.'
+        : !st.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».'
+          : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
+      return el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]);
+    }
+    function field(label, inp, hint) { return el('div', { class: 'field full' }, [el('label', { class: 'label', text: label }), inp, hint ? el('span', { class: 'hint', text: hint }) : null]); }
+    /** حوار تأكيد عملية: body عناصر إضافية، send() يعيد وعداً بالطلب */
+    function opDialog(title, lines, fields, label, danger, send, done) {
+      var errBox = el('p', { class: 'full text-danger ag-op-err', role: 'alert' });
+      var body = el('div', { class: 'form-grid' }, lines.map(function (l) { return el('p', { class: 'full ag-op-line' }, l); }).concat(fields || []).concat([errBox]));
+      UI.modal({
+        title: title, body: body,
+        actions: [{ label: 'إلغاء', value: null }, { label: label, class: danger ? 'btn-danger' : 'btn-primary', onClick: function () {
+          errBox.textContent = '';
+          return send().then(function (r) { UI.toast(title + ' — تم التنفيذ' + (r && r.result && r.result.voucher ? ' (سند ' + r.result.voucher + ')' : '') + '.', 'success'); done(); return true; })
+            .catch(function (e) { errBox.textContent = e.message; return false; });
+        } }],
+      });
+    }
+    function post(url, body) { return api(url, { method: 'POST', body: body || {} }); }
+    function txLine(t) { return [txBadge(t), ' ', amt(t.amount), ' ' + CUR + ' · ' + (t.agent_name || '—') + ' · ' + t.date + (t.details ? ' · ' + t.details : '')]; }
+    function txActions(t, done) {
+      var b = [];
+      var u = '/agents/transactions/' + encodeURIComponent(t.id);
+      if (t.approval_status === 'pending') {
+        b.push(el('button', { class: 'btn btn-primary btn-sm', onclick: function () {
+          opDialog('اعتماد العملية', [txLine(t), 'سيُرحَّل المبلغ إلى رصيد المندوب ويُشعَر بالاعتماد.'], null, 'اعتماد', false, function () { return post(u + '/approve'); }, done);
+        } }, [icon('check', 14), 'اعتماد']));
+        b.push(el('button', { class: 'btn btn-secondary btn-sm', onclick: function () {
+          var reason = el('textarea', { class: 'textarea', rows: 3, maxlength: 300, required: true });
+          opDialog('رفض العملية', [txLine(t)], [field('سبب الرفض (يصل للمندوب)', reason)], 'رفض', true, function () {
+            if (!reason.value.trim()) return Promise.reject(new Error('سبب الرفض مطلوب'));
+            return post(u + '/reject', { reason: reason.value.trim() });
+          }, done);
+        } }, [icon('x', 14), 'رفض']));
+      } else if (!t.is_reversed && !t.reverses_id && t.approval_status !== 'rejected') {
+        b.push(el('button', { class: 'btn btn-ghost btn-sm', title: 'عكس العملية بقيد معاكس', onclick: function () {
+          opDialog('عكس العملية', [txLine(t), 'سيُنشأ قيد معاكس بتاريخ اليوم يلغي أثر العملية على الأرصدة. لا يمكن التراجع عن العكس.'], null, 'عكس العملية', true,
+            function () { return post(u + '/reverse', { confirm: true }); }, done);
+        } }, [icon('refresh', 14), 'عكس']));
+      }
+      return el('div', { class: 'ag-actions' }, b);
+    }
     var TX_CLS = { collection: 'badge-success', deposit: 'badge-info', bank_withdrawal: 'badge-navy', expense: 'badge-warning', delivery: '', external_handover: 'badge-warning', journal_entry: '', failed_deposit_refund: 'badge-danger' };
     function txBadge(t) { return stBadge(TX_CLS[t.type] || '', t.type_label || t.type || 'قيد'); }
     function txStatus(t) {
@@ -280,12 +335,12 @@
     // ═════════════ سجل العمليات ═════════════
     PAGES['agents-tx'] = function (page, params) {
       var f = { from: params.from || '', to: params.to || '', type: params.type || '', agent: params.agent || '', company: params.company || '', bank: params.bank || '', status: params.status || '', q: params.q || '' };
-      var pg = 1, m = null;
+      var pg = 1, m = null, ops = null;
       function qs() { var o = Object.assign({}, f); return Object.keys(o).filter(function (k) { return o[k]; }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&'); }
       var tbody = el('tbody'), info = el('span', { class: 'subtle' }), pager = el('div', { class: 'pager' }), exp = null;
       function fetchPage() {
         clear(tbody); tbody.appendChild(el('tr', null, el('td', { colspan: '7' }, K.loading())));
-        api('/agents/transactions?' + qs() + '&page=' + pg).then(draw).catch(function (e) { clear(tbody); tbody.appendChild(el('tr', null, el('td', { colspan: '7' }, K.errorBox(e, fetchPage)))); });
+        Promise.all([api('/agents/transactions?' + qs() + '&page=' + pg), opsStatus()]).then(function (x) { ops = x[1]; draw(x[0]); }).catch(function (e) { clear(tbody); tbody.appendChild(el('tr', null, el('td', { colspan: '7' }, K.errorBox(e, fetchPage)))); });
         if (exp) exp.href = '/api/admin/agents/transactions/export.xlsx?' + qs();
       }
       function draw(r) {
@@ -295,6 +350,7 @@
           tbody.appendChild(el('tr', { class: t.is_reversed || t.reverses_id ? 'is-muted' : '' }, [
             el('td', { class: 'num', text: t.date + (t.time ? ' ' + String(t.time).slice(0, 5) : '') }), el('td', null, txBadge(t)), el('td', null, amt(t.amount)),
             el('td', { text: t.agent_name || '—' }), el('td', { text: txParty(t) || '—' }), el('td', { text: t.details || '' }), el('td', null, txStatus(t)),
+            ops && ops.can ? el('td', null, txActions(t, fetchPage)) : null,
           ]));
         });
         if (!r.items.length) tbody.appendChild(el('tr', null, el('td', { colspan: '7' }, K.emptyState('لا توجد عمليات', 'لا عمليات تطابق الفلاتر المحددة.', 'search'))));
@@ -306,8 +362,8 @@
         }
       }
       clear(page); page.appendChild(K.loading());
-      meta().then(function (mm) {
-        m = mm; clear(page);
+      Promise.all([meta(), opsStatus(true)]).then(function (x) {
+        m = x[0]; ops = x[1]; clear(page);
         var acts = [];
         if (can('export_agents')) { exp = el('a', { class: 'btn btn-secondary btn-sm', href: '#' }, [icon('download', 16), 'تصدير Excel']); acts.push(exp); }
         page.appendChild(K.pageHead('سجل عمليات المناديب', 'كل العمليات المسجّلة في نظام المناديب: تحصيل، إيداع، سحب، مصروف، تسليم بين المناديب وتسليم خارجي.', acts));
@@ -326,7 +382,10 @@
           sel('status', [['live', 'معتمدة'], ['pending', 'بانتظار الاعتماد'], ['rejected', 'مرفوضة'], ['reversed', 'معكوسة']], 'كل الحالات'),
           info,
         ]));
-        page.appendChild(el('div', { class: 'card' }, [table(['التاريخ', 'النوع', 'المبلغ', 'المندوب', 'الجهة', 'التفاصيل', 'الحالة'], tbody, { main: 4 }), pager]));
+        var heads = ['التاريخ', 'النوع', 'المبلغ', 'المندوب', 'الجهة', 'التفاصيل', 'الحالة'];
+        if (ops.can) heads.push('إجراء');
+        page.appendChild(opsNote(ops));
+        page.appendChild(el('div', { class: 'card' }, [table(heads, tbody, { main: 4 }), pager]));
         fetchPage();
       }).catch(function (e) { clear(page); page.appendChild(K.errorBox(e, function () { PAGES['agents-tx'](page, params); })); });
     };
@@ -470,10 +529,42 @@
     };
 
     // ═════════════ الإيداعات الفاشلة وطلبات التحويل ═════════════
+    // ═════════════ مشغّلو العمليات (للمالك) ═════════════
+    PAGES['agents-operators'] = function (page) {
+      loadInto(page, '/agents/operators', function (r, load) {
+        page.appendChild(K.pageHead('مشغّلو العمليات', 'اربط كل مستخدم في اللوحة بحساب إدارة في نظام المناديب. تُنفَّذ عملياته (الاعتماد والرفض والعكس والاسترداد) بهوية ذلك الحساب، فتبقى سجلات التدقيق والإشعارات في نظام المناديب دقيقة.'));
+        if (r.mode === 'off') page.appendChild(el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'تنفيذ العمليات غير مفعّل بعد على قاعدة البيانات؛ يمكنك تجهيز الربط مسبقاً.' })]));
+        var opts = [['', '— بدون ربط (عرض فقط) —']].concat(r.candidates.map(function (c) { return [c.id, c.name + ' (' + c.role_label + ')' + (c.is_active ? '' : ' — موقوف')]; }));
+        var taken = {};
+        r.admins.forEach(function (a) { if (a.ag_user_id) taken[a.ag_user_id] = a.id; });
+        var rows = r.admins.map(function (a) {
+          var s = select(opts, a.ag_user_id || '', { 'aria-label': 'حساب الإدارة لـ ' + a.full_name });
+          r.candidates.forEach(function (c, i) { if ((taken[c.id] && taken[c.id] !== a.id) || !c.is_active) s.options[i + 1].disabled = true; });
+          var save = el('button', { class: 'btn btn-secondary btn-sm', onclick: function () {
+            UI.setBusy(save, true);
+            api('/agents/operators/' + a.id, { method: 'PUT', body: { ag_user_id: s.value || null } })
+              .then(function () { UI.toast(s.value ? 'تم الربط.' : 'تم فك الربط.', 'success'); opsCache = null; load(); })
+              .catch(function (e) { UI.setBusy(save, false); UI.toast(e.message, 'error'); });
+          } }, 'حفظ');
+          return el('tr', { class: a.is_active ? '' : 'is-muted' }, [
+            el('td', null, [el('strong', { text: a.full_name }), el('div', { class: 'subtle', text: a.username })]),
+            el('td', null, a.can_operate ? stBadge('badge-success', 'يملك صلاحية التنفيذ') : stBadge('', 'لا يملك الصلاحية')),
+            el('td', null, s),
+            el('td', null, a.ag_user ? stBadge(a.ag_user.is_active ? 'badge-success' : 'badge-danger', a.ag_user.is_active ? 'مربوط' : 'الحساب موقوف') : stBadge('', 'غير مربوط')),
+            el('td', null, save),
+          ]);
+        });
+        page.appendChild(el('div', { class: 'card' }, table(['المستخدم', 'الصلاحية', 'حساب الإدارة في نظام المناديب', 'الحالة', ''], rows, { main: 0 })));
+        page.appendChild(el('p', { class: 'ag-note' }, [icon('info', 14), el('span', { text: 'صلاحية التنفيذ تُمنح بدور «مدير» مع نطاق المناديب. كل عملية تُسجَّل أيضاً في سجل نشاط اللوحة.' })]));
+      });
+    };
+
     PAGES['agents-issues'] = function (page, params) {
-      loadInto(page, '/agents/issues', function (r) {
-        page.appendChild(K.pageHead('الإيداعات الفاشلة وطلبات التحويل', 'متابعة الحالات المفتوحة. المعالجة نفسها تتم حالياً من تطبيق المناديب.'));
-        page.appendChild(readOnlyNote());
+      var ops = null;
+      loadInto(page, function () { return Promise.all([api('/agents/issues'), opsStatus(true)]).then(function (x) { ops = x[1]; return x[0]; }); }, function (r, load) {
+        page.appendChild(K.pageHead('الإيداعات الفاشلة وطلبات التحويل', 'متابعة الحالات المفتوحة ومعالجتها: تحديث حالة الإيداع الفاشل وقيد الاسترداد، وقبول طلبات العهدة أو رفضها.'));
+        page.appendChild(opsNote(ops));
+        function reload() { params.tab = tab; load(); }
         var tab = params.tab === 'transfers' ? 'transfers' : 'failed';
         var openOnly = el('input', { type: 'checkbox', checked: true, id: 'ag-open' });
         var tabs = el('div', { class: 'status-tabs', role: 'tablist' });
@@ -486,19 +577,63 @@
           });
           if (tab === 'failed') {
             var list = r.failed.filter(function (f) { return !openOnly.checked || f.open; });
-            holder.appendChild(el('div', { class: 'card' }, list.length ? table(['التاريخ', 'المندوب', 'المبلغ', 'الحساب البنكي', 'الفرع/المنطقة', 'الحالة', 'المسترد', 'السبب'], list.map(function (f) {
+            var fh = ['التاريخ', 'المندوب', 'المبلغ', 'الحساب البنكي', 'الفرع/المنطقة', 'الحالة', 'المسترد', 'السبب'];
+            if (ops.can) fh.push('إجراء');
+            holder.appendChild(el('div', { class: 'card' }, list.length ? table(fh, list.map(function (f) {
               return el('tr', null, [el('td', { class: 'num', text: f.date + (f.time ? ' ' + String(f.time).slice(0, 5) : '') }), el('td', { text: f.agent_name || '—' }), el('td', null, amt(f.amount)),
                 el('td', { text: f.bank_name || f.account_number || '—' }), el('td', { text: [f.branch_name, f.region].filter(Boolean).join(' · ') || '—' }),
                 el('td', null, stBadge(f.status === 'refunded' ? 'badge-success' : f.status === 'rejected' ? '' : 'badge-warning', f.status_label)),
-                el('td', null, f.refund_amount != null ? amt(f.refund_amount) : null), el('td', { text: f.rejection_reason || '' })]);
+                el('td', null, f.refund_amount != null ? amt(f.refund_amount) : null), el('td', { text: f.rejection_reason || '' }),
+                ops.can ? el('td', null, fdActions(f, reload)) : null]);
             }), { main: 1 }) : K.emptyState('لا توجد إيداعات فاشلة' + (openOnly.checked ? ' مفتوحة' : ''), null, 'check')));
           } else {
             var tl = r.transfers.filter(function (t) { return !openOnly.checked || t.status === 'pending'; });
-            holder.appendChild(el('div', { class: 'card' }, tl.length ? table(['التاريخ', 'من', 'إلى', 'المبلغ', 'السبب', 'الحالة'], tl.map(function (t) {
+            var th = ['التاريخ', 'الطالب (يستلم)', 'المطلوب منه (يدفع)', 'المبلغ', 'السبب', 'الحالة'];
+            if (ops.can) th.push('إجراء');
+            holder.appendChild(el('div', { class: 'card' }, tl.length ? table(th, tl.map(function (t) {
               return el('tr', null, [el('td', { class: 'num', text: dtm(t.created_at) }), el('td', { text: t.from_name || '—' }), el('td', { text: t.to_name || '—' }), el('td', null, amt(t.amount)),
-                el('td', { text: t.reason || t.rejection_reason || '' }), el('td', null, stBadge(t.status === 'approved' ? 'badge-success' : t.status === 'pending' ? 'badge-warning' : 'badge-danger', t.status_label))]);
+                el('td', { text: t.reason || t.rejection_reason || '' }), el('td', null, stBadge(t.status === 'approved' ? 'badge-success' : t.status === 'pending' ? 'badge-warning' : 'badge-danger', t.status_label)),
+                ops.can ? el('td', null, t.status === 'pending' ? trActions(t, reload) : null) : null]);
             }), { main: 1 }) : K.emptyState('لا توجد طلبات' + (openOnly.checked ? ' معلّقة' : ''), null, 'check')));
           }
+        }
+        function fdActions(f, done) {
+          var next = (ops.fd_next || {})[f.status] || [];
+          var remaining = Math.round(((f.amount || 0) - (f.refund_amount || 0)) * 100) / 100;
+          return el('div', { class: 'ag-actions' }, next.map(function (st) {
+            var lbl = ops.fd_labels[st] || st;
+            var refund = st === 'partial_refund' || st === 'refunded', rej = st === 'rejected';
+            return el('button', { class: 'btn btn-sm ' + (refund ? 'btn-primary' : rej ? 'btn-secondary' : 'btn-secondary'), onclick: function () {
+              var amtIn = refund ? input(st === 'refunded' ? remaining : '', { type: 'number', min: '0.01', step: '0.01', max: String(remaining), inputmode: 'decimal', dir: 'ltr' }) : null;
+              var resp = el('textarea', { class: 'textarea', rows: 2, maxlength: 500 });
+              var reason = rej ? el('textarea', { class: 'textarea', rows: 2, maxlength: 300 }) : null;
+              var fields = [];
+              if (amtIn) fields.push(field('المبلغ المسترد (' + CUR + ')', amtIn, 'المتبقي ' + money(remaining) + ' ' + CUR + (st === 'partial_refund' ? ' — الجزئي أقل من المتبقي.' : '')));
+              if (reason) fields.push(field('سبب الرفض (يصل للمندوب)', reason));
+              fields.push(field('رد البنك (اختياري)', resp));
+              var lines = [[amt(f.amount), ' ' + CUR + ' · ' + (f.agent_name || '—') + ' · ' + (f.bank_name || f.account_number || '') + ' · ' + f.date],
+                'الحالة: ' + f.status_label + ' ← ' + lbl + (refund ? '. سيُقيَّد الاسترداد على الشركة ويُخلى من عهدة المندوب.' : '')];
+              opDialog('إيداع فاشل: ' + lbl, lines, fields, 'تأكيد', rej, function () {
+                var body = { status: st, bank_resp: resp.value.trim() || null };
+                if (amtIn) { var v = Number(amtIn.value); if (!(v > 0)) return Promise.reject(new Error('يجب إدخال المبلغ المسترد')); body.refund = v; }
+                if (reason) { if (!reason.value.trim()) return Promise.reject(new Error('سبب الرفض مطلوب')); body.reject_reason = reason.value.trim(); }
+                return post('/agents/failed/' + encodeURIComponent(f.id) + '/status', body);
+              }, done);
+            } }, lbl);
+          }));
+        }
+        function trActions(t, done) {
+          var u = '/agents/transfers/' + encodeURIComponent(t.id);
+          var line = [amt(t.amount), ' ' + CUR + ' من «' + (t.to_name || '—') + '» إلى «' + (t.from_name || '—') + '»' + (t.reason ? ' · ' + t.reason : '')];
+          return el('div', { class: 'ag-actions' }, [
+            el('button', { class: 'btn btn-primary btn-sm', onclick: function () {
+              opDialog('قبول طلب العهدة', [line, 'تُسجَّل عملية تسليم: يُخصم المبلغ من «' + (t.to_name || '—') + '» ويُضاف إلى «' + (t.from_name || '—') + '».'], null, 'قبول', false, function () { return post(u + '/approve'); }, done);
+            } }, [icon('check', 14), 'قبول']),
+            el('button', { class: 'btn btn-secondary btn-sm', onclick: function () {
+              var reason = el('textarea', { class: 'textarea', rows: 2, maxlength: 300 });
+              opDialog('رفض طلب العهدة', [line], [field('السبب (اختياري، يصل للطالب)', reason)], 'رفض', true, function () { return post(u + '/reject', { reason: reason.value.trim() || null }); }, done);
+            } }, [icon('x', 14), 'رفض']),
+          ]);
         }
         openOnly.onchange = draw;
         page.appendChild(el('div', { class: 'ag-tabbar' }, [tabs, el('label', { class: 'check', for: 'ag-open' }, [openOnly, el('span', { text: 'المفتوحة فقط' })])]));
