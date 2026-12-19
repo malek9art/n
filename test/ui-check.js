@@ -669,6 +669,74 @@ async function fillAccountForm(p, tag) {
     }
 
 
+
+    // ───────── إدارة المناديب: تنفيذ العمليات (المرحلة الثالثة) ─────────
+    {
+      log('owner: ربط مشرف المناديب بحساب إدارة');
+      const oc2 = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const o2 = await oc2.newPage();
+      watch(o2, 'agents-owner');
+      await o2.goto(srv.base + '/');
+      await o2.waitForSelector('#username');
+      await o2.fill('#username', 'owner');
+      await o2.fill('#password', 'Demo-Pass-2026');
+      await o2.click('button[type=submit]');
+      await o2.waitForSelector('#page .kpis');
+      await o2.goto(srv.base + '/#/agents-operators');
+      await o2.waitForSelector('#page tbody tr >> text=dispatcher');
+      const row = o2.locator('#page tbody tr', { hasText: 'dispatcher' });
+      await row.locator('select').selectOption({ index: 1 });
+      await row.locator('button >> text=حفظ').click();
+      await o2.waitForSelector('#page tbody tr:has-text("dispatcher") .badge >> text=مربوط');
+      await shot(o2, 'agents-operators');
+      await oc2.close();
+
+      log('dispatcher: اعتماد عملية معلّقة');
+      const dc = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+      const d = await dc.newPage();
+      watch(d, 'agents-ops');
+      await d.goto(srv.base + '/');
+      await d.waitForSelector('#username');
+      await d.fill('#username', 'dispatcher');
+      await d.fill('#password', 'Demo-Pass-2026');
+      await d.click('button[type=submit]');
+      await d.waitForSelector('#page .kpis');
+      await d.goto(srv.base + '/#/agents-tx?status=pending');
+      await d.waitForSelector('#page .ag-note-op');
+      await d.waitForSelector('#page tbody tr .ag-actions >> text=اعتماد');
+      await shot(d, 'agents-tx-pending');
+      await d.click('#page tbody tr .ag-actions >> text=اعتماد');
+      await d.waitForSelector('.modal >> text=اعتماد العملية');
+      await shot(d, 'agents-approve-dialog');
+      await d.click('.modal-foot .btn-primary');
+      await d.waitForSelector('.modal', { state: 'detached' });
+      await d.waitForSelector('#page >> text=لا توجد عمليات');
+
+      log('dispatcher: قبول طلب عهدة ومعالجة إيداع فاشل');
+      await d.goto(srv.base + '/#/agents-issues?tab=transfers');
+      await d.waitForSelector('#page tbody tr .ag-actions >> text=قبول');
+      const nBefore = await d.locator('#page tbody tr').count();
+      await d.click('#page tbody tr >> nth=0 >> .ag-actions >> text=قبول');
+      await d.waitForSelector('.modal >> text=قبول طلب العهدة');
+      await d.click('.modal-foot .btn-primary');
+      await d.waitForSelector('.modal', { state: 'detached' });
+      await d.waitForFunction((n) => document.querySelectorAll('#page tbody tr').length === n - 1, nBefore);
+      await d.click('#page .status-tabs >> text=الإيداعات الفاشلة');
+      await d.waitForSelector('#page tbody tr .ag-actions button');
+      await shot(d, 'agents-failed-actions');
+      await d.click('#page tbody tr .ag-actions >> text=إجراءات البنك');
+      await d.waitForSelector('.modal >> text=إيداع فاشل');
+      await d.click('.modal-foot .btn-primary');
+      await d.waitForSelector('.modal', { state: 'detached' });
+      await d.waitForSelector('#page tbody tr .ag-actions >> text=مُستردّ');
+      await d.click('#page tbody tr .ag-actions >> text=مُستردّ');
+      await d.waitForSelector('.modal input[type=number]');
+      await shot(d, 'agents-refund-dialog');
+      await d.click('.modal-foot .btn-primary');
+      await d.waitForSelector('.modal', { state: 'detached' });
+      await dc.close();
+    }
+
     assert.deepEqual(errors, [], 'لا أخطاء في وحدة التحكم');
     console.log('\n✔ فحص الواجهات نجح (سطح المكتب والجوال).');
   } catch (e) {

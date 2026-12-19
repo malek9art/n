@@ -456,5 +456,5 @@ async function seedDemo(db, { days = 45 } = {}) {
 
 module.exports = {
   TYPE_LABEL, TYPE_DIRECTION, ROLE_LABEL, APPROVAL_LABEL, FAILED_STATUS, TRANSFER_STATUS, CURRENCY,
-  today, addDays, isDate, r2, users, nameMaps, transactions, txFilter, decorate, totalsByType, banks, overview, statement, agentDetail, debtors, issues, seedDemo, alertSettings, alerts, performance, byEmployee, daysBetween,
+  today, addDays, isDate, r2, truthy, users, nameMaps, transactions, txFilter, decorate, totalsByType, banks, overview, statement, agentDetail, debtors, issues, seedDemo, alertSettings, alerts, performance, byEmployee, daysBetween,
 };

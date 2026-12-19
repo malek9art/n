@@ -1,11 +1,13 @@
 'use strict';
-/* إدارة المناديب — المرحلة الأولى (قراءة فقط من نظام المناديب):
-   /api/admin/agents/...  الاطلاع view_agents، التصدير export_agents، ربط المندوب بملفه الوظيفي manage_agents.
-   لا يوجد أي مسار يكتب على بيانات نظام المناديب؛ الكتابة الوحيدة هي جدول الربط agent_links في مخطط النظام. */
+/* إدارة المناديب — /api/admin/agents/...
+   الاطلاع view_agents، التصدير export_agents، ربط المندوب بملفه الوظيفي manage_agents.
+   المرحلة الثالثة: تنفيذ العمليات operate_agents — تمر حصراً عبر lib/agent-ops (دوال hudhaifa_hr.ag_op_*
+   في الإنتاج) وبهوية حساب الإدارة المربوط بالمستخدم؛ ربط المشغّلين للمالك فقط (manage_admins). */
 const ExcelJS = require('exceljs');
 const { tx, getSettings, setSetting } = require('../db');
 const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
+const OPS = require('../lib/agent-ops');
 
 function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int }) {
   const date = (v, def) => {
@@ -207,6 +209,108 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
   router.get('/agents/by-employee/:eid', need('view_agents'), wrap(async (req, res) => {
     const eid = int(req.params.eid, { min: 1, required: true, name: 'الموظف' });
     res.json({ agent: await AG.byEmployee(db, eid) });
+  }));
+
+  // ───────── المرحلة الثالثة: تنفيذ العمليات ─────────
+  const text = (v, max = 300) => (v == null ? '' : String(v).trim().slice(0, max));
+  async function exec(req, op, target, extra, action, details) {
+    let out;
+    try {
+      out = await OPS.run(db, req.admin.id, op, target, extra);
+    } catch (e) {
+      if (e instanceof OPS.OpError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+    await audit(db, req, action, { entityType: 'agent_op', entityId: null,
+      details: { ...details, target, operator: out.operator.name, mode: out.mode, voucher: out.result && out.result.voucher ? out.result.voucher : undefined } });
+    return { ok: true, mode: out.mode, result: out.result };
+  }
+
+  router.get('/agents/ops/status', need('view_agents'), wrap(async (req, res) => {
+    const [mode, operator] = await Promise.all([OPS.mode(db), OPS.operatorOf(db, req.admin.id)]);
+    res.json({ mode, operator, fd_next: OPS.FD_NEXT, fd_labels: OPS.FD_LABEL });
+  }));
+
+  router.post('/agents/transactions/:id/approve', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id);
+    const x = await db.prepare('SELECT type, amount, agent_id FROM ag_transactions WHERE id = ?').get(t);
+    res.json(await exec(req, 'approve', t, {}, 'agent_tx_approved', { type: x && x.type, amount: x && x.amount }));
+  }));
+  router.post('/agents/transactions/:id/reject', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id); const reason = text(req.body && req.body.reason);
+    if (!reason) throw bad('سبب الرفض مطلوب');
+    const x = await db.prepare('SELECT type, amount FROM ag_transactions WHERE id = ?').get(t);
+    res.json(await exec(req, 'reject', t, { reason }, 'agent_tx_rejected', { type: x && x.type, amount: x && x.amount, reason }));
+  }));
+  router.post('/agents/transactions/:id/reverse', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id);
+    if (!req.body || req.body.confirm !== true) throw bad('يلزم تأكيد العكس');
+    const x = await db.prepare('SELECT type, amount FROM ag_transactions WHERE id = ?').get(t);
+    res.json(await exec(req, 'reverse', t, {}, 'agent_tx_reversed', { type: x && x.type, amount: x && x.amount }));
+  }));
+  router.post('/agents/transfers/:id/approve', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id);
+    const q = await db.prepare('SELECT amount FROM ag_transfer_requests WHERE id = ?').get(t);
+    res.json(await exec(req, 'transferApprove', t, {}, 'agent_transfer_approved', { amount: q && q.amount }));
+  }));
+  router.post('/agents/transfers/:id/reject', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id); const reason = text(req.body && req.body.reason);
+    const q = await db.prepare('SELECT amount FROM ag_transfer_requests WHERE id = ?').get(t);
+    res.json(await exec(req, 'transferReject', t, { reason }, 'agent_transfer_rejected', { amount: q && q.amount, reason: reason || null }));
+  }));
+  router.post('/agents/failed/:id/status', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id); const b = req.body || {};
+    const status = String(b.status || '');
+    if (!OPS.FD_LABEL[status]) throw bad('الحالة غير صالحة');
+    let refund = null;
+    if (status === 'partial_refund' || status === 'refunded') {
+      refund = Number(b.refund);
+      if (!Number.isFinite(refund) || refund <= 0) throw bad('يجب إدخال المبلغ المسترد');
+      refund = Math.round(refund * 100) / 100;
+    }
+    const extra = { status, refund, bank_resp: text(b.bank_resp, 500) || null, reject_reason: text(b.reject_reason) || null };
+    res.json(await exec(req, 'fdStatus', t, extra, 'agent_failed_deposit_status', { status, refund, reject_reason: extra.reject_reason }));
+  }));
+
+  // ربط مستخدمي اللوحة بحسابات الإدارة في نظام المناديب — للمالك فقط
+  router.get('/agents/operators', need('manage_admins'), wrap(async (req, res) => {
+    const [admins, cands] = await Promise.all([
+      db.prepare(`SELECT a.id, a.username, a.full_name, a.role, a.scopes, a.is_active, o.ag_user_id, o.linked_at
+        FROM admin_users a LEFT JOIN agent_operators o ON o.admin_id = a.id ORDER BY a.is_active DESC, a.full_name`).all(),
+      db.prepare("SELECT id, username, display_name, role, is_active FROM ag_users WHERE role IN ('admin', 'admin_assistant') ORDER BY display_name").all(),
+    ]);
+    const cmap = Object.fromEntries(cands.map((c) => [c.id, c]));
+    const { can } = require('./admin');
+    res.json({
+      mode: await OPS.mode(db),
+      admins: admins.map((a) => ({ id: a.id, username: a.username, full_name: a.full_name, role: a.role, is_active: AG.truthy(a.is_active),
+        can_operate: can(a, 'operate_agents'), ag_user_id: a.ag_user_id || null, linked_at: a.linked_at || null,
+        ag_user: a.ag_user_id && cmap[a.ag_user_id] ? { name: cmap[a.ag_user_id].display_name || cmap[a.ag_user_id].username, role: cmap[a.ag_user_id].role, is_active: AG.truthy(cmap[a.ag_user_id].is_active) } : null })),
+      candidates: cands.map((c) => ({ id: c.id, name: c.display_name || c.username, username: c.username, role: c.role, role_label: AG.ROLE_LABEL[c.role] || c.role, is_active: AG.truthy(c.is_active) })),
+    });
+  }));
+  router.put('/agents/operators/:adminId', need('manage_admins'), wrap(async (req, res) => {
+    const adminId = int(req.params.adminId, { min: 1, required: true, name: 'المستخدم' });
+    const a = await db.prepare('SELECT id, username, full_name FROM admin_users WHERE id = ?').get(adminId);
+    if (!a) throw new HttpError(404, 'المستخدم غير موجود');
+    const raw = req.body ? req.body.ag_user_id : null;
+    const agId = raw == null || raw === '' ? null : id(raw);
+    let u = null;
+    if (agId) {
+      u = await db.prepare('SELECT id, display_name, username, role, is_active FROM ag_users WHERE id = ?').get(agId);
+      if (!u || !['admin', 'admin_assistant'].includes(u.role)) throw bad('الحساب المختار ليس حساب إدارة في نظام المناديب');
+      if (!AG.truthy(u.is_active)) throw bad('حساب الإدارة المختار غير نشط في نظام المناديب');
+      const other = await db.prepare('SELECT admin_id FROM agent_operators WHERE ag_user_id = ? AND admin_id <> ?').get(agId, adminId);
+      if (other) throw bad('هذا الحساب مربوط بمستخدم آخر في اللوحة. افصل الربط هناك أولاً.');
+    }
+    const before = await db.prepare('SELECT ag_user_id FROM agent_operators WHERE admin_id = ?').get(adminId);
+    await tx(db, async (t) => {
+      await t.prepare('DELETE FROM agent_operators WHERE admin_id = ?').run(adminId);
+      if (agId) await t.prepare('INSERT INTO agent_operators (admin_id, ag_user_id, linked_by) VALUES (?, ?, ?)').run(adminId, agId, req.admin.id);
+    });
+    await audit(db, req, agId ? 'agent_operator_linked' : 'agent_operator_unlinked', { entityType: 'admin_user', entityId: adminId,
+      details: { admin: a.username, ag_user: u ? (u.display_name || u.username) : null, previous: before ? before.ag_user_id : null } });
+    res.json({ ok: true });
   }));
 }
 

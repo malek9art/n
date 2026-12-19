@@ -44,12 +44,12 @@ const PAYROLL_PERMS = ['view_salaries', 'manage_salaries'];
 // العهد والأصول الثابتة: نطاق مستقل
 const ASSET_PERMS = ['view_assets', 'manage_assets'];
 // إدارة المناديب (قراءة من نظام المناديب + ربط المندوب بملفه الوظيفي): نطاق مستقل
-const AGENT_PERMS = ['view_agents', 'manage_agents', 'export_agents'];
+const AGENT_PERMS = ['view_agents', 'manage_agents', 'export_agents', 'operate_agents'];
 const ALL_PERMS = [...SURVEY_PERMS, ...STAFF_PERMS, ...CUSTOMER_PERMS, ...HR_PERMS, ...PAYROLL_PERMS, ...ASSET_PERMS, ...AGENT_PERMS, 'view_logs', 'manage_admins', 'manage_settings', 'backup'];
 const PERMISSIONS = {
   owner: ['*'],
   manager: ['view_analytics', 'view_responses', 'view_identities', 'review_responses', 'export', 'manage_survey', 'manage_employees', 'insights', 'view_logs', 'view_customers', 'manage_customers', 'export_customers',
-    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries', 'view_assets', 'manage_assets', 'view_agents', 'manage_agents', 'export_agents'],
+    'view_hr', 'manage_hr', 'manage_portal', 'view_salaries', 'manage_salaries', 'view_assets', 'manage_assets', 'view_agents', 'manage_agents', 'export_agents', 'operate_agents'],
   analyst: ['view_analytics', 'view_responses', 'insights', 'view_customers', 'view_hr', 'view_assets', 'view_agents'],
 };
 const DEFAULT_SCOPES = 'surveys,customers';
