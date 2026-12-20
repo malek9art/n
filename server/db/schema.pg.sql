@@ -641,6 +641,9 @@ CREATE TABLE IF NOT EXISTS ag_transfer_requests (id TEXT PRIMARY KEY, from_user_
 -- المرحلة الرابعة: قيود المندوب (عرض في الإنتاج) + إشعارات تجريبية (محلياً فقط؛ الإنتاج يقرأ إشعارات النظام القديم عبر دالة)
 CREATE TABLE IF NOT EXISTS ag_user_limits (id TEXT PRIMARY KEY, allowed_companies TEXT, allowed_banks TEXT, allowed_users TEXT);
 CREATE TABLE IF NOT EXISTS ag_demo_notifications (id TEXT PRIMARY KEY, title TEXT, body TEXT, type TEXT, target TEXT, read_by TEXT, metadata TEXT, created_at TEXT);
+-- المرحلة الخامسة: حسابات المصروفات وسجل الإقفال اليومي (عروض في الإنتاج)
+CREATE TABLE IF NOT EXISTS ag_expense_accounts (id TEXT PRIMARY KEY, name TEXT, code TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_daily_closings (id TEXT PRIMARY KEY, date TEXT, closing_data TEXT, created_at TEXT);
 -- ربط حساب المندوب (في نظام المناديب) بملفه الوظيفي في الموارد البشرية — جدول حقيقي في كل البيئات
 CREATE TABLE IF NOT EXISTS agent_links (
   agent_id     TEXT PRIMARY KEY,

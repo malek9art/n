@@ -251,6 +251,8 @@
     { id: 'agents-banks', label: 'البنوك والسقوف', icon: 'wallet', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-debtors', label: 'المديونون', icon: 'database', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-issues', label: 'الإيداعات الفاشلة والتحويلات', icon: 'alert', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-master', label: 'البيانات الأساسية', icon: 'database', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-journal', label: 'القيود والإقفال اليومي', icon: 'file', perm: 'journal_agents', ws: 'agents' },
     { id: 'agents-operators', label: 'مشغّلو العمليات', icon: 'key', perm: 'manage_admins', ws: 'agents' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
@@ -1555,7 +1557,7 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
-    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة'], ['agents', 'إدارة المناديب']];
+    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة'], ['agents', 'إدارة المناديب'], ['agent_journal', 'القيود اليدوية والإقفال (يتطلب إدارة المناديب)']];
     var boxes = {};
     var scope = el('div', { class: 'scope-boxes' }, SCOPE_OPTS.map(function (o) {
       var cb = el('input', { type: 'checkbox', value: o[0] });

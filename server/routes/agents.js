@@ -8,6 +8,7 @@ const { tx, getSettings, setSetting } = require('../db');
 const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
 const OPS = require('../lib/agent-ops');
+const { registerAgentMasterRoutes } = require('./agent-master');
 
 function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int }) {
   const date = (v, def) => {
@@ -312,6 +313,9 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
       details: { admin: a.username, ag_user: u ? (u.display_name || u.username) : null, previous: before ? before.ag_user_id : null } });
     res.json({ ok: true });
   }));
+
+  // المرحلة الخامسة: البيانات الأساسية والقيود والإقفال
+  registerAgentMasterRoutes(router, { db, need, wrap, bad, HttpError });
 }
 
 module.exports = { registerAdminAgentRoutes };

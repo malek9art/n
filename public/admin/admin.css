@@ -746,3 +746,29 @@ body.ie-open { overflow: hidden; }
 .hr-agent-recent { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .hr-agent-recent li { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; padding: 4px 2px; border-bottom: 1px solid var(--border); }
 @media (max-width: 640px) { .hr-agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* المناديب — المرحلة الخامسة: البيانات الأساسية والقيود */
+.ag-tabbar .search { position: relative; flex: 1; min-width: 200px; max-width: 360px; margin-inline-start: auto; }
+.ag-tabbar .search .input { width: 100%; padding-inline-start: 36px; }
+.ag-tabbar .search .icon { position: absolute; top: 50%; transform: translateY(-50%); right: 11px; color: var(--text-3); }
+.ag-checks-wrap { display: flex; flex-direction: column; gap: 6px; }
+.ag-checks { max-height: 168px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; display: grid; gap: 2px; background: var(--surface); }
+.ag-check { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13.5px; cursor: pointer; }
+.ag-check[hidden] { display: none; }
+.jr-form { display: flex; flex-direction: column; gap: 10px; }
+.jr-head, .jr-line { display: grid; grid-template-columns: minmax(0, 1fr) 130px 130px 36px; gap: 8px; align-items: center; }
+.jr-head { font-size: 12px; color: var(--text-3); font-weight: 600; padding: 0 2px; }
+.jr-lines { display: flex; flex-direction: column; gap: 8px; }
+.jr-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.jr-balance { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; margin-inline-start: auto; }
+.jr-balance.is-ok { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+.jr-balance.is-bad { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--text-2); }
+.jr-submit { display: flex; justify-content: flex-end; }
+.jr-l { display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; }
+.jr-close-bar { margin-bottom: 10px; justify-content: flex-end; }
+.jr-preview p { margin: 0 0 4px; }
+@media (max-width: 640px) {
+  .jr-head { display: none; }
+  .jr-line { grid-template-columns: 1fr 1fr 36px; }
+  .jr-line .jr-acc { grid-column: 1 / -1; }
+  .ag-tabbar .search { max-width: none; }
+}
