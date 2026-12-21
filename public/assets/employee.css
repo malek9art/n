@@ -239,3 +239,14 @@ a.emp-row:hover strong { color: var(--turq-600); }
 @media (max-width: 720px) { .ag-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .ag-hero strong { font-size: 28px; } .emp-tabs.emp-tabs-6 .emp-tab { font-size: 10.5px; } }
 .ag-more { align-self: center; margin-top: 8px; }
+.ag-hero-actions { display: flex; justify-content: flex-end; }
+.ag-op > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ag-op > span:first-child .badge { align-self: flex-start; }
+.ag-op.is-cancelled b { text-decoration: line-through; color: var(--text-3, var(--text-2)); }
+.ag-danger { color: var(--danger); }
+.ag-hint { margin: 0 0 4px; font-size: 12.5px; }
+.ag-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.ag-filters .ag-filter { width: auto; min-width: 150px; flex: 1 1 150px; }
+.ag-filters .subtle { flex-basis: 100%; font-size: 12.5px; }
+.ag-share-text { font-size: 14px; line-height: 1.8; }
+.ag-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -8,6 +8,8 @@ const { tx, getSettings, setSetting } = require('../db');
 const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
 const OPS = require('../lib/agent-ops');
+const CH = require('../lib/agent-changes');
+const ST = require('../lib/agent-statements');
 const { registerAgentMasterRoutes } = require('./agent-master');
 
 function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int }) {
@@ -42,7 +44,7 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
       db.prepare('SELECT id, name, account_number, company_id FROM ag_bank_accounts ORDER BY name').all(),
     ]);
     res.json({
-      currency: AG.CURRENCY, today: AG.today(), types: AG.TYPE_LABEL, roles: AG.ROLE_LABEL,
+      currency: AG.CURRENCY, today: AG.today(), types: AG.TYPE_LABEL, roles: AG.ROLE_LABEL, expense_types: require('../lib/agent-portal').EXPENSE_TYPES,
       users: us.map((u) => ({ id: u.id, name: u.display_name || u.username, role: u.role, is_active: u.is_active })), companies: cs, banks: bs,
     });
   }));
@@ -312,6 +314,89 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
     await audit(db, req, agId ? 'agent_operator_linked' : 'agent_operator_unlinked', { entityType: 'admin_user', entityId: adminId,
       details: { admin: a.username, ag_user: u ? (u.display_name || u.username) : null, previous: before ? before.ag_user_id : null } });
     res.json({ ok: true });
+  }));
+
+  // ───────── المرحلة التكميلية: تسجيل عملية نيابة عن مندوب، تعديل العمليات، الكشوف ─────────
+  async function change(req, fn, action, details) {
+    let out;
+    try { out = await fn(); } catch (e) {
+      if (e instanceof OPS.OpError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+    const r = out.result || {};
+    if (!r.duplicate) {
+      await audit(db, req, action, { entityType: 'agent_op', entityId: null,
+        details: { ...details, operator: out.operator.name, mode: out.mode, voucher: r.voucher || undefined, transaction: r.transaction_id || undefined, replaced: r.replaced || undefined } });
+    }
+    return { ok: true, mode: out.mode, result: r };
+  }
+  router.get('/agents/changes/status', need('view_agents'), wrap(async (req, res) => {
+    res.json({ mode: await CH.mode(db), last_closed: await CH.lastClosed(db), today: AG.today() });
+  }));
+  router.post('/agents/transactions', need('operate_agents'), wrap(async (req, res) => {
+    const b = req.body || {};
+    const u = b.agent_id ? await db.prepare('SELECT display_name, username FROM ag_users WHERE id = ?').get(String(b.agent_id).slice(0, 64)) : null;
+    const out = await change(req, () => CH.adminTx(db, req.admin.id, b), 'agent_tx_admin_entry',
+      { agent: u ? (u.display_name || u.username) : null, type: b.type, amount: Number(b.amount) || null, date: b.date || AG.today() });
+    res.status(out.result.duplicate ? 200 : 201).json(out);
+  }));
+  router.post('/agents/transactions/:id/edit', need('operate_agents'), wrap(async (req, res) => {
+    const t = id(req.params.id); const b = req.body || {};
+    const x = await db.prepare('SELECT type, amount, date, agent_id FROM ag_transactions WHERE id = ?').get(t);
+    if (!x) throw new HttpError(404, 'العملية غير موجودة');
+    res.json(await change(req, () => CH.adminEdit(db, req.admin.id, t, b), 'agent_tx_edited',
+      { type: x.type, old_amount: Number(x.amount), amount: Number(b.amount) || null, old_date: x.date, date: b.date || x.date }));
+  }));
+
+  function stRange(q) {
+    const r = range(q, 30);
+    if (AG.daysBetween(r.from, r.to) > 366) throw bad('أقصى مدة للكشف سنة واحدة');
+    return r;
+  }
+  async function statementOf(req) {
+    const kind = req.params.kind;
+    if (kind !== 'company' && kind !== 'bank') throw new HttpError(404, 'نوع الكشف غير معروف');
+    const { from, to } = stRange(req.query);
+    const r = await ST[kind](db, id(req.params.id), from, to);
+    if (!r) throw new HttpError(404, kind === 'company' ? 'الشركة غير موجودة' : 'الحساب البنكي غير موجود');
+    return r;
+  }
+  router.get('/agents/statements/:kind/:id', need('view_agents'), wrap(async (req, res) => {
+    res.json({ ...(await statementOf(req)), currency: AG.CURRENCY });
+  }));
+  router.get('/agents/statements/:kind/:id/export.xlsx', need('export_agents'), wrap(async (req, res) => {
+    const r = await statementOf(req);
+    const isBank = r.kind === 'bank';
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'أبو حذيفة — إدارة المناديب';
+    const ws = wb.addWorksheet(isBank ? 'كشف حساب بنكي' : 'كشف شركة', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 3 }] });
+    const cols = isBank
+      ? [['التاريخ', 12], ['الوقت', 8], ['النوع', 14], ['المندوب', 24], ['إيداع', 14], ['سحب', 14], ['الرصيد', 15], ['التفاصيل', 34]]
+      : [['التاريخ', 12], ['الوقت', 8], ['رقم القيد', 18], ['النوع', 14], ['المندوب', 22], ['البيان', 40], ['مدين', 14], ['دائن', 14], ['الرصيد', 15]];
+    const last = String.fromCharCode(64 + cols.length);
+    ws.mergeCells(`A1:${last}1`);
+    ws.getCell('A1').value = `${isBank ? 'كشف الحساب البنكي' : 'كشف الشركة'}: ${r.entity.name}${r.entity.account_number ? ' — ' + r.entity.account_number : ''} — من ${r.from} إلى ${r.to} (${AG.CURRENCY})`;
+    ws.getCell('A1').font = { bold: true, size: 12 };
+    ws.mergeCells(`A2:${last}2`);
+    ws.getCell('A2').value = `الرصيد الافتتاحي: ${r.opening} — ${isBank ? 'الإيداعات' : 'المدين'}: ${r.debit} — ${isBank ? 'السحوبات' : 'الدائن'}: ${r.credit} — الرصيد الختامي: ${r.closing}`;
+    ws.getRow(3).values = cols.map((c) => c[0]);
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[1]; });
+    const head = ws.getRow(3);
+    head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF082D59' } };
+    head.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    for (const x of r.items) {
+      ws.addRow(isBank ? [x.date, x.time, x.type_label, x.agent_name || '', x.deposit || null, x.withdrawal || null, x.balance, x.details || '']
+        : [x.date, x.time, x.voucher_number || '', x.type_label, x.agent_name || '', x.description || '', x.debit || null, x.credit || null, x.balance]);
+    }
+    for (const i of (isBank ? [5, 6, 7] : [7, 8, 9])) ws.getColumn(i).numFmt = '#,##0.00';
+    await audit(db, req, 'agents_export', { entityType: 'agents', details: { report: r.kind + '_statement', entity: r.entity.name, from: r.from, to: r.to, rows: r.items.length } });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="agents-${r.kind}-statement-${r.from}-${r.to}.xlsx"`);
+    res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+  }));
+  router.get('/agents/companies/custody', need('view_agents'), wrap(async (req, res) => {
+    res.json({ ...(await ST.custody(db, date(req.query.date, AG.today()))), currency: AG.CURRENCY });
   }));
 
   // المرحلة الخامسة: البيانات الأساسية والقيود والإقفال

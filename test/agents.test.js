@@ -2,6 +2,7 @@
 /* إدارة المناديب: القراءة والربط (م١)، التنبيهات والأداء (م٢)، تنفيذ العمليات عبر حساب إدارة مربوط (م٣). */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { startServer, adminLogin } = require('./helpers');
 
 test('إدارة المناديب', async (t) => {
@@ -267,9 +268,12 @@ test('إدارة المناديب', async (t) => {
 
   await t.test('لا مسار يكتب على بيانات نظام المناديب', async () => {
     const before = (await srv.db.prepare('SELECT COUNT(*) AS n FROM ag_transactions').get()).n;
-    for (const [m, p] of [['post', '/api/admin/agents/transactions'], ['del', `/api/admin/agents/users/${agentId}`], ['patch', `/api/admin/agents/users/${agentId}`]]) {
+    for (const [m, p] of [['del', `/api/admin/agents/users/${agentId}`], ['patch', `/api/admin/agents/users/${agentId}`]]) {
       assert.equal((await owner[m](p, {})).status, 404, `${m} ${p}`);
     }
+    // التسجيل نيابة عن مندوب (المرحلة التكميلية) لا يكتب إلا بحساب إدارة مربوط
+    const r = await owner.post('/api/admin/agents/transactions', { agent_id: agentId, type: 'expense', amount: 10, key: crypto.randomUUID(), expense_type: 'GENERAL' });
+    assert.equal(r.status, 403); assert.match(r.body.error, /غير مربوط/);
     assert.equal((await srv.db.prepare('SELECT COUNT(*) AS n FROM ag_transactions').get()).n, before);
   });
 });
