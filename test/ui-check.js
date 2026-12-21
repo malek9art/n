@@ -776,6 +776,32 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.ag-line >> text=تحصيل من عميل: عميل تجريبي — لصالح الشركة');
         assert.equal(Math.round((await balOf()) * 100), Math.round((before + 1500) * 100), 'أُضيف التحصيل للعهدة');
 
+        log('agent portal: تعديل التحصيل ثم إلغاؤه من «عمليات اليوم»');
+        await p.locator('.ag-op [data-op-edit]').first().click();
+        await p.waitForSelector('.modal >> text=تعديل تحصيل');
+        await p.fill('#agf-amount', '1200');
+        await shot(p, 'agent-portal-edit');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('.ag-op.is-cancelled');
+        assert.equal(Math.round((await balOf()) * 100), Math.round((before + 1200) * 100), 'عُدّل المبلغ');
+        await p.locator('.ag-op [data-op-cancel]').first().click();
+        await p.waitForSelector('.modal >> text=إلغاء العملية');
+        await p.click('.modal-foot .btn-danger');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForFunction(() => document.querySelectorAll('.ag-op.is-cancelled').length === 2);
+        assert.equal(Math.round((await balOf()) * 100), Math.round(before * 100), 'أُلغي التحصيل');
+        await shot(p, 'agent-portal-ops');
+
+        log('agent portal: مشاركة ملخص اليوم');
+        await p.click('[data-share]');
+        await p.waitForSelector('.modal .ag-share-text');
+        assert.match(await p.inputValue('.modal .ag-share-text'), /ملخص يوم .*\n[\s\S]*العهدة الحالية/);
+        assert.match(await p.getAttribute('.modal a[href^="https://wa.me/"]', 'href'), /^https:\/\/wa\.me\/\?text=/);
+        await shot(p, 'agent-portal-share');
+        await p.click('.modal-foot .btn-ghost');
+        await p.waitForSelector('.modal', { state: 'detached' });
+
         log('agent portal: إيداع يتجاوز السقف يطلب تأكيداً');
         await p.click('.ag-action[data-action="deposit"]');
         await p.waitForSelector('.modal #agf-bank_account_id');
@@ -794,6 +820,61 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.modal', { state: 'detached' });
         await p.waitForSelector('.ag-hero');
         assert.equal((await srv.db.prepare('SELECT status FROM ag_transfer_requests WHERE id = ?').get(req.id)).status, 'approved');
+        await ctx.close();
+      }
+    }
+
+    // ───────── المرحلة التكميلية: تسجيل عملية لمندوب، تعديلها، الكشوف ─────────
+    {
+      log('admin: تسجيل عملية لمندوب ثم تعديلها');
+      const own = await srv.db.prepare("SELECT id FROM admin_users WHERE username = 'owner'").get();
+      const adm = await srv.db.prepare("SELECT id FROM ag_users WHERE role = 'admin' AND is_active = TRUE LIMIT 1").get();
+      await srv.db.prepare('DELETE FROM agent_operators WHERE admin_id = ? OR ag_user_id = ?').run(own.id, adm.id);
+      await srv.db.prepare('INSERT INTO agent_operators (admin_id, ag_user_id) VALUES (?, ?)').run(own.id, adm.id);
+      for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+        const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        const p = await ctx.newPage();
+        watch(p, 'agents-p5b-' + label);
+        await p.goto(srv.base + '/');
+        await p.waitForSelector('#username');
+        await p.fill('#username', 'owner');
+        await p.fill('#password', 'Demo-Pass-2026');
+        await p.click('button[type=submit]');
+        await p.waitForSelector('#page .kpis');
+        await p.goto(srv.base + '/#/agents-statements');
+        await p.waitForSelector('#page .kpis .kpi');
+        await p.waitForSelector('#page tbody tr');
+        assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'الكشوف بلا تمرير أفقي');
+        await shot(p, 'agents-company-statement-' + label);
+        await p.click('#page [data-tab=custody]');
+        await p.waitForSelector('#page >> text=إجمالي عهدة الشركات لدى المناديب');
+        await shot(p, 'agents-custody-' + label);
+        if (label === 'mobile') { await ctx.close(); continue; }
+        await p.click('#page [data-tab=bank]');
+        await p.waitForSelector('#page .panel tbody tr');
+        await shot(p, 'agents-bank-statement');
+
+        await p.goto(srv.base + '/#/agents-tx');
+        await p.waitForSelector('[data-admin-entry]');
+        await p.click('[data-admin-entry]');
+        await p.waitForSelector('.modal >> text=تسجيل عملية لمندوب');
+        await p.locator('.modal select[aria-label="المندوب"]').selectOption({ index: 1 });
+        await p.locator('.modal select[aria-label="نوع العملية"]').selectOption('expense');
+        await p.fill('.modal input[aria-label="المبلغ"]', '75');
+        await p.fill('.modal textarea[aria-label="التفاصيل"]', 'مصروف من فحص الواجهة');
+        await shot(p, 'agents-admin-entry');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('#page tbody tr >> text=مصروف من فحص الواجهة');
+        await p.locator('#page tbody tr:has-text("مصروف من فحص الواجهة") [data-tx-edit]').first().click();
+        await p.waitForSelector('.modal >> text=تعديل العملية');
+        await p.fill('.modal input[aria-label="المبلغ الجديد"]', '65');
+        await shot(p, 'agents-admin-edit');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('#page tbody tr.is-muted >> text=مصروف من فحص الواجهة');
+        const last = await srv.db.prepare("SELECT amount FROM ag_transactions WHERE details = 'مصروف من فحص الواجهة' AND (is_reversed IS NULL OR NOT is_reversed)").all();
+        assert.deepEqual(last.map((x) => Math.round(Number(x.amount))), [65]);
         await ctx.close();
       }
     }

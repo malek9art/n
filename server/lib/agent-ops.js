@@ -61,7 +61,7 @@ async function post(t, entries, refId) {
   }
 }
 async function newTx(t, row, entries) {
-  const id = uid();
+  const id = row.id || uid();
   await t.prepare(`INSERT INTO ag_transactions (id, type, amount, date, time, agent_id, bank_account_id, from_agent_id, to_agent_id, details, is_reversed, approval_status, executed_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?)`)
     .run(id, row.type, row.amount, row.date, timeNow(), row.agent_id || null, row.bank_account_id || null, row.from_agent_id || null, row.to_agent_id || null,
@@ -120,7 +120,7 @@ const demo = {
       if (q.status !== 'pending') throw new OpError(`لا يمكن قبول طلب بحالة ${q.status}`);
       const payer = await uname(t, q.to_user_id, 'المدفوع'); const recv = await uname(t, q.from_user_id, 'الطالب');
       const details = q.reason || 'قبول طلب عهدة'; const notes = ` (${details})`; const v = voucher(); const d = AG.today();
-      const id = await newTx(t, { type: 'delivery', amount: q.amount, date: d, agent_id: q.to_user_id, from_agent_id: q.to_user_id, to_agent_id: q.from_user_id, details, executed_by: actor }, [
+      const id = await newTx(t, { id: q.id, type: 'delivery', amount: q.amount, date: d, agent_id: q.to_user_id, from_agent_id: q.to_user_id, to_agent_id: q.from_user_id, details, executed_by: actor }, [
         { voucher: v, date: d, account: 'AGT_' + q.from_user_id, debit: q.amount, description: `عليكم تسليم عهدة من حساب ${payer}${notes}` },
         { voucher: v, date: d, account: 'AGT_' + q.to_user_id, credit: q.amount, description: `لكم تسليم عهدة من حسابكم إلى حساب ${recv}${notes}` },
       ]);

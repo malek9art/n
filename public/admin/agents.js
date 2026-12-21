@@ -95,12 +95,95 @@
           }, done);
         } }, [icon('x', 14), 'رفض']));
       } else if (!t.is_reversed && !t.reverses_id && t.approval_status !== 'rejected') {
+        if (EDITABLE.indexOf(t.type) >= 0) {
+          b.push(el('button', { class: 'btn btn-ghost btn-sm', 'data-tx-edit': t.id, title: 'تعديل المبلغ أو التاريخ', onclick: function () { editTx(t, done); } }, [icon('edit', 14), 'تعديل']));
+        }
         b.push(el('button', { class: 'btn btn-ghost btn-sm', title: 'عكس العملية بقيد معاكس', onclick: function () {
           opDialog('عكس العملية', [txLine(t), 'سيُنشأ قيد معاكس بتاريخ اليوم يلغي أثر العملية على الأرصدة. لا يمكن التراجع عن العكس.'], null, 'عكس العملية', true,
             function () { return post(u + '/reverse', { confirm: true }); }, done);
         } }, [icon('refresh', 14), 'عكس']));
       }
       return el('div', { class: 'ag-actions' }, b);
+    }
+    // ═════════════ المرحلة التكميلية: تعديل العمليات وتسجيلها نيابة عن المندوب ═════════════
+    var EDITABLE = ['collection', 'deposit', 'bank_withdrawal', 'expense', 'delivery', 'external_handover'];
+    function uuid() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+      var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    }
+    function numOf(v) { var n = Number(String(v || '').replace(/,/g, '').replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); })); return n > 0 ? Math.round(n * 100) / 100 : null; }
+    function editTx(t, done) {
+      var key = uuid();
+      var a = input(t.amount, { type: 'text', inputmode: 'decimal', dir: 'ltr', 'aria-label': 'المبلغ الجديد' });
+      var d = input(dt(t.date), { type: 'date', max: (metaCache && metaCache.today) || '', 'aria-label': 'التاريخ' });
+      var party = t.type === 'external_handover';
+      var det = party ? input(t.details || '', { maxlength: 120, 'aria-label': 'الجهة المستلمة' }) : el('textarea', { class: 'textarea', rows: 2, maxlength: 300, 'aria-label': 'التفاصيل' });
+      if (!party) det.value = t.details || '';
+      opDialog('تعديل العملية', [txLine(t), 'تُلغى العملية الأصلية بقيد عكسي بتاريخ اليوم وتُسجَّل عملية جديدة بنفس الأطراف بالقيم الجديدة، ويُشعَر المندوب. لا يُسمح بيوم مُقفل.'],
+        [field('المبلغ الجديد', a), field('تاريخ العملية', d, 'لا يمكن اختيار يوم مُقفل أو تاريخ مستقبلي.'), field(party ? 'اسم الشخص/الجهة المستلمة' : 'التفاصيل', det)], 'حفظ التعديل', false, function () {
+          var n = numOf(a.value);
+          if (!n) return Promise.reject(new Error('أدخل مبلغاً صحيحاً أكبر من صفر'));
+          return post('/agents/transactions/' + encodeURIComponent(t.id) + '/edit', { amount: n, date: d.value || null, details: det.value.trim() || null, key: key });
+        }, done);
+    }
+    function adminEntry(m, done) {
+      var key = uuid();
+      var agents = m.users.filter(function (u) { return u.role === 'agent' && u.is_active; });
+      if (!agents.length) return UI.toast('لا يوجد مناديب نشطون.', 'error');
+      var debtors = [];
+      var w = {};
+      function row(name, label, inp, hint) { w[name] = field(label, inp, hint); return w[name]; }
+      var ag = select([['', '— اختر المندوب —']].concat(agents.map(function (u) { return [u.id, u.name]; })), '', { 'aria-label': 'المندوب' });
+      var ty = select(EDITABLE.map(function (k) { return [k, m.types[k] || k]; }), 'collection', { 'aria-label': 'نوع العملية' });
+      var dIn = input(m.today, { type: 'date', max: m.today, 'aria-label': 'التاريخ' });
+      var amount = input('', { type: 'text', inputmode: 'decimal', dir: 'ltr', 'aria-label': 'المبلغ' });
+      var kind = select([['company', 'لصالح شركة'], ['debtor', 'من عميل مدين']], 'company', { 'aria-label': 'نوع التحصيل' });
+      var comp = select([['', '— اختر —']].concat(m.companies.map(function (c) { return [c.id, c.name]; })), '', { 'aria-label': 'الشركة' });
+      var cust = input('', { maxlength: 120, 'aria-label': 'اسم العميل' });
+      var deb = select([['', 'جارٍ التحميل…']], '', { 'aria-label': 'العميل المدين' });
+      var bank = select([['', '— اختر —']].concat(m.banks.filter(function (b) { return b.company_id; }).map(function (b) { return [b.id, b.name + (b.account_number ? ' — ' + b.account_number : '')]; })), '', { 'aria-label': 'الحساب البنكي' });
+      var to = select([['', '— اختر —']], '', { 'aria-label': 'المستلم' });
+      var exp = select(entries(m.expense_types || {}).concat([['OTHER', 'أخرى (اكتب النوع)']]), 'GENERAL', { 'aria-label': 'نوع المصروف' });
+      var expOther = input('', { maxlength: 40, 'aria-label': 'نوع المصروف' });
+      var dest = select([['debtor_settlement', 'حساب تسوية العملاء'], ['general_fund', 'الصندوق الرئيسي']], 'debtor_settlement', { 'aria-label': 'الجهة' });
+      var party = input('', { maxlength: 120, 'aria-label': 'الجهة المستلمة' });
+      var det = el('textarea', { class: 'textarea', rows: 2, maxlength: 300, 'aria-label': 'التفاصيل' });
+      var fields = [row('agent', 'المندوب', ag), row('type', 'نوع العملية', ty), row('date', 'التاريخ', dIn, 'يمكن اختيار يوم سابق ما لم يكن مُقفلاً.'), row('amount', 'المبلغ', amount),
+        row('kind', 'نوع التحصيل', kind), row('company', 'الشركة', comp), row('cust', 'اسم العميل', cust), row('debtor', 'العميل المدين', deb), row('bank', 'الحساب البنكي', bank),
+        row('to', 'المستلم', to), row('exp', 'نوع المصروف', exp), row('expOther', 'اكتب نوع المصروف', expOther), row('dest', 'الجهة', dest), row('party', 'اسم الشخص/الجهة المستلمة', party),
+        row('det', 'التفاصيل', det)];
+      function refresh() {
+        var t = ty.value; var col = t === 'collection';
+        var show = { kind: col, company: col && kind.value === 'company', cust: col && kind.value === 'company', debtor: col && kind.value === 'debtor',
+          bank: t === 'deposit' || t === 'bank_withdrawal', to: t === 'delivery', exp: t === 'expense', expOther: t === 'expense' && exp.value === 'OTHER',
+          dest: t === 'external_handover', party: t === 'external_handover', det: t !== 'external_handover' };
+        Object.keys(show).forEach(function (k) { w[k].hidden = !show[k]; });
+        UI.clear(to);
+        [['', '— اختر —']].concat(m.users.filter(function (u) { return u.is_active && u.id !== ag.value; }).map(function (u) { return [u.id, u.name]; }))
+          .forEach(function (o) { to.appendChild(el('option', { value: o[0], text: o[1] })); });
+      }
+      [ty, kind, exp, ag].forEach(function (x) { x.addEventListener('change', refresh); });
+      refresh();
+      api('/agents/debtors').then(function (r) {
+        debtors = r.items || [];
+        UI.clear(deb);
+        [['', '— اختر —']].concat(debtors.map(function (x) { return [x.id, x.name + ' — المتبقي ' + money(x.debt_amount) + (x.region ? ' · ' + x.region : '')]; }))
+          .forEach(function (o) { deb.appendChild(el('option', { value: o[0], text: o[1] })); });
+      }).catch(function () {});
+      opDialog('تسجيل عملية لمندوب', ['تُسجَّل العملية باسم المندوب المختار وبهويتك كمنفّذ، دون التقيّد بقوائم الشركات والبنوك المسموحة له، ويصله إشعار بها.'], fields, 'تسجيل', false, function () {
+        var t = ty.value; var n = numOf(amount.value);
+        if (!ag.value) return Promise.reject(new Error('اختر المندوب'));
+        if (!n) return Promise.reject(new Error('أدخل مبلغاً صحيحاً أكبر من صفر'));
+        var b = { agent_id: ag.value, type: t, amount: n, date: dIn.value || m.today, key: key, details: det.value.trim() || null };
+        if (t === 'collection') { if (kind.value === 'company') { b.company_id = comp.value; b.customer_name = cust.value.trim() || null; } else b.debtor_id = deb.value; }
+        if (t === 'deposit' || t === 'bank_withdrawal') b.bank_account_id = bank.value;
+        if (t === 'delivery') b.to_user_id = to.value;
+        if (t === 'expense') b.expense_type = exp.value === 'OTHER' ? expOther.value.trim() : exp.value;
+        if (t === 'external_handover') { b.destination = dest.value; b.party = party.value.trim(); b.details = null; }
+        return post('/agents/transactions', b);
+      }, done);
     }
     var TX_CLS = { collection: 'badge-success', deposit: 'badge-info', bank_withdrawal: 'badge-navy', expense: 'badge-warning', delivery: '', external_handover: 'badge-warning', journal_entry: '', failed_deposit_refund: 'badge-danger' };
     function txBadge(t) { return stBadge(TX_CLS[t.type] || '', t.type_label || t.type || 'قيد'); }
@@ -365,6 +448,7 @@
       Promise.all([meta(), opsStatus(true)]).then(function (x) {
         m = x[0]; ops = x[1]; clear(page);
         var acts = [];
+        if (ops.can) acts.push(el('button', { class: 'btn btn-primary btn-sm', 'data-admin-entry': '1', onclick: function () { adminEntry(m, fetchPage); } }, [icon('plus', 16), 'تسجيل عملية لمندوب']));
         if (can('export_agents')) { exp = el('a', { class: 'btn btn-secondary btn-sm', href: '#' }, [icon('download', 16), 'تصدير Excel']); acts.push(exp); }
         page.appendChild(K.pageHead('سجل عمليات المناديب', 'كل العمليات المسجّلة في نظام المناديب: تحصيل، إيداع، سحب، مصروف، تسليم بين المناديب وتسليم خارجي.', acts));
         function sel(key, opts, label) { var s = select([['', label]].concat(opts), f[key], { 'aria-label': label }); s.onchange = function () { f[key] = s.value; pg = 1; fetchPage(); }; return s; }
@@ -495,6 +579,94 @@
         });
         page.appendChild(K.panel('استهلاك السقف — ' + r.date, 'انقر على الحساب لعرض إيداعات اليوم عليه.', r.banks.length ? table(['الحساب', 'الشركة', 'السقف', 'المستخدم', 'المتبقي', 'النسبة'], rows, { main: 0 }) : K.emptyState('لا توجد حسابات بنكية', null, 'wallet')));
       });
+    };
+
+    // ═════════════ كشوف الشركات والحسابات البنكية + توزيع العهدة على الشركات ═════════════
+    PAGES['agents-statements'] = function (page, params) {
+      var kind = ['company', 'bank', 'custody'].indexOf(params.kind) !== -1 ? params.kind : 'company';
+      var today = null;
+      clear(page); page.appendChild(K.loading());
+      meta().then(function (m) {
+        today = m.today;
+        var to = params.to || today, from = params.from || today.slice(0, 8) + '01';
+        var ids = { company: kind === 'company' && params.id ? params.id : (m.companies[0] || {}).id || '', bank: kind === 'bank' && params.id ? params.id : (m.banks[0] || {}).id || '' };
+        clear(page);
+        page.appendChild(K.pageHead('كشوف الشركات والحسابات البنكية', 'كشف حساب أي شركة أو حساب بنكي لفترة محددة مع الرصيد الافتتاحي والجاري، وتوزيع ما بعهدة المناديب على كل شركة.'));
+        var tabs = el('div', { class: 'status-tabs', role: 'tablist' });
+        var bar = el('div', { class: 'card filters' });
+        var out = el('div');
+        page.appendChild(tabs); page.appendChild(bar); page.appendChild(out);
+        var TABS = [['company', 'كشف شركة'], ['bank', 'كشف حساب بنكي'], ['custody', 'العهدة حسب الشركة']];
+        function draw() {
+          clear(tabs); clear(bar); clear(out);
+          TABS.forEach(function (x) {
+            tabs.appendChild(el('button', { class: 'tab' + (kind === x[0] ? ' active' : ''), role: 'tab', 'aria-selected': kind === x[0] ? 'true' : 'false', 'data-tab': x[0], onclick: function () { kind = x[0]; draw(); } }, x[1]));
+          });
+          if (kind === 'custody') return custody();
+          var list = kind === 'company' ? m.companies.map(function (c) { return [c.id, c.name]; }) : m.banks.map(function (b) { return [b.id, b.name + (b.account_number ? ' — ' + b.account_number : '')]; });
+          if (!list.length) { out.appendChild(K.emptyState(kind === 'company' ? 'لا توجد شركات' : 'لا توجد حسابات بنكية', null, 'database')); return; }
+          var s = select(list, ids[kind], { 'aria-label': kind === 'company' ? 'الشركة' : 'الحساب البنكي' });
+          var fIn = input(from, { type: 'date', 'aria-label': 'من تاريخ' }), tIn = input(to, { type: 'date', 'aria-label': 'إلى تاريخ' });
+          var pdf = el('a', { class: 'btn btn-secondary btn-sm', target: '_blank', rel: 'noopener' }, [icon('printer', 16), 'PDF / طباعة']);
+          var xls = can('export_agents') ? el('a', { class: 'btn btn-secondary btn-sm' }, [icon('download', 16), 'Excel']) : null;
+          function go() { ids[kind] = s.value; from = fIn.value || from; to = tIn.value || to; load(); }
+          s.onchange = go; fIn.onchange = go; tIn.onchange = go;
+          [s, fIn, tIn, pdf, xls].forEach(function (x) { if (x) bar.appendChild(x); });
+          function load() {
+            var q = '?from=' + from + '&to=' + to;
+            var base = '/agents/statements/' + kind + '/' + encodeURIComponent(ids[kind]);
+            pdf.href = '/agent-statement.html?kind=' + kind + '&id=' + encodeURIComponent(ids[kind]) + '&from=' + from + '&to=' + to;
+            if (xls) xls.href = '/api/admin' + base + '/export.xlsx' + q;
+            clear(out); out.appendChild(K.loading());
+            api(base + q).then(function (r) {
+              clear(out);
+              var isBank = kind === 'bank';
+              out.appendChild(el('div', { class: 'kpis' }, [
+                K.kpi('رصيد أول الفترة', 'clock', money(r.opening), CUR),
+                K.kpi(isBank ? 'الإيداعات' : 'المدين', 'download', money(r.debit), CUR, null, null, null, { tone: 'success' }),
+                K.kpi(isBank ? 'السحوبات' : 'الدائن', 'upload', money(r.credit), CUR, null, null, null, { tone: 'turq' }),
+                K.kpi('رصيد آخر الفترة', 'wallet', money(r.closing), CUR, r.items.length + ' حركة', null, null, { tone: 'navy' }),
+              ]));
+              var rows = [el('tr', { class: 'is-muted' }, [el('td', { class: 'num', text: r.from }), el('td', { text: 'رصيد افتتاحي' }), el('td'), el('td'), el('td'), el('td'), el('td', null, signed(r.opening))])];
+              r.items.forEach(function (x) {
+                rows.push(el('tr', { class: x.is_reversed ? 'is-muted' : '' }, isBank ? [
+                  el('td', { class: 'num', text: x.date + (x.time ? ' ' + x.time : '') }), el('td', null, stBadge(TX_CLS[x.deposit ? 'deposit' : 'bank_withdrawal'], x.type_label)), el('td', { text: x.agent_name || '—' }),
+                  el('td', { text: x.details || '' }), el('td', null, x.deposit ? amt(x.deposit) : ''), el('td', null, x.withdrawal ? amt(x.withdrawal) : ''), el('td', null, signed(x.balance)),
+                ] : [
+                  el('td', { class: 'num', text: x.date + (x.time ? ' ' + x.time : '') }), el('td', { text: x.type_label + (x.is_reversed ? ' (معكوسة)' : '') }), el('td', { text: x.agent_name || '—' }),
+                  el('td', { text: [x.description, x.bank_name].filter(Boolean).join(' · ') }), el('td', null, x.debit ? amt(x.debit) : ''), el('td', null, x.credit ? amt(x.credit) : ''), el('td', null, signed(x.balance)),
+                ]));
+              });
+              var heads = isBank ? ['التاريخ', 'النوع', 'المندوب', 'التفاصيل', 'إيداع', 'سحب', 'الرصيد'] : ['التاريخ', 'النوع', 'المندوب', 'البيان', 'مدين', 'دائن', 'الرصيد'];
+              out.appendChild(K.panel(r.entity.name + (r.entity.account_number ? ' — ' + r.entity.account_number : ''), r.from + ' إلى ' + r.to + (r.entity.company_name ? ' · ' + r.entity.company_name : '') + (r.truncated ? ' · أول 5000 حركة فقط' : ''),
+                r.items.length ? table(heads, rows, { main: 3 }) : el('div', null, [table(heads, rows, { main: 3 }), K.emptyState('لا حركات في الفترة', 'جرّب فترة أطول.', 'search')])));
+            }).catch(function (e) { clear(out); out.appendChild(K.errorBox(e, load)); });
+          }
+          load();
+        }
+        function custody() {
+          var dIn = input(to, { type: 'date', 'aria-label': 'حتى تاريخ' });
+          dIn.onchange = function () { if (dIn.value) { to = dIn.value; custody(); } };
+          clear(bar); bar.appendChild(el('span', { class: 'subtle', text: 'حتى تاريخ' })); bar.appendChild(dIn);
+          clear(out); out.appendChild(K.loading());
+          api('/agents/companies/custody?date=' + to).then(function (r) {
+            clear(out);
+            out.appendChild(el('p', { class: 'ag-note' }, [icon('info', 14), el('span', { text: 'لكل مندوب: تحصيلات الشركة + السحوبات من حساباتها البنكية − الإيداعات فيها (نفس حساب التطبيق القديم). الموجب نقد للشركة بعهدة المندوب.' })]));
+            var grid = el('div', { class: 'grid grid-2 ag-grid' });
+            r.companies.forEach(function (c) {
+              var rows = c.agents.map(function (a) {
+                return el('tr', null, [el('td', { text: a.agent_name }), el('td', null, amt(a.collections)), el('td', null, amt(a.withdrawals)), el('td', null, amt(a.deposits)), el('td', null, signed(a.net))]);
+              });
+              grid.appendChild(K.panel(c.name, 'بعهدة المناديب ' + money(c.net) + ' ' + CUR + ' · رصيد الدفتر ' + money(c.ledger_balance),
+                rows.length ? table(['المندوب', 'تحصيل', 'سحب', 'إيداع', 'الصافي'], rows, { main: 0 }) : K.emptyState('لا حركات', null, 'wallet'),
+                { action: el('button', { class: 'btn btn-ghost btn-sm', onclick: function () { kind = 'company'; ids.company = c.id; draw(); } }, [icon('file', 15), 'كشف الشركة']) }));
+            });
+            out.appendChild(el('div', { class: 'kpis' }, [K.kpi('إجمالي عهدة الشركات لدى المناديب', 'wallet', money(r.total), CUR, r.date, null, null, { tone: 'navy' })]));
+            out.appendChild(grid);
+          }).catch(function (e) { clear(out); out.appendChild(K.errorBox(e, custody)); });
+        }
+        draw();
+      }).catch(function (e) { clear(page); page.appendChild(K.errorBox(e, function () { PAGES['agents-statements'](page, params); })); });
     };
 
     // ═════════════ المديونون ═════════════
@@ -691,13 +863,10 @@
       } }, icon('trash', 15));
     }
     function editBtn(onclick, label) { return el('button', { class: 'btn btn-ghost btn-sm', title: 'تعديل', 'aria-label': 'تعديل ' + label, onclick: onclick }, icon('edit', 15)); }
-    function sendJson(url, method, body) { return api(url, { method: method, body: body }); }
-    function uuid() {
-      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-      var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
-      var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
-      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    function stBtn(kind, id, label) {
+      return el('button', { class: 'btn btn-ghost btn-sm ag-st-btn', title: 'كشف الحساب', 'aria-label': 'كشف ' + label, onclick: function () { K.go('agents-statements', { kind: kind, id: id }); } }, [icon('file', 13), 'كشف']);
     }
+    function sendJson(url, method, body) { return api(url, { method: method, body: body }); }
 
     PAGES['agents-master'] = function (page, params) {
       loadInto(page, '/agents/md', function (r, load) {
@@ -815,13 +984,13 @@
           } else if (tab === 'banks') {
             h = ['الحساب', 'الشركة', 'السقف اليومي', 'التصفير', 'الرصيد'];
             rows = r.banks.filter(function (b) { return match([b.name, b.account_number, b.company_name].join(' ')); }).map(function (b) {
-              return el('tr', null, acts([el('td', null, [el('strong', { text: b.name }), el('div', { class: 'subtle', dir: 'ltr', text: [b.account_number, b.card_last4 ? '•••• ' + b.card_last4 : ''].filter(Boolean).join('  ') })]),
+              return el('tr', null, acts([el('td', null, [el('strong', { text: b.name }), stBtn('bank', b.id, b.name), el('div', { class: 'subtle', dir: 'ltr', text: [b.account_number, b.card_last4 ? '•••• ' + b.card_last4 : ''].filter(Boolean).join('  ') })]),
                 el('td', { text: b.company_name || '—' }), el('td', null, amt(b.ceiling)), el('td', { class: 'num', dir: 'ltr', text: b.reset_time }), el('td', null, signed(b.balance))], b, 'banks', b.name, bankForm));
             });
           } else if (tab === 'companies') {
             h = ['الشركة', 'رقم الحساب', 'الحسابات البنكية', 'الرصيد'];
             rows = r.companies.filter(function (c) { return match([c.name, c.account_number].join(' ')); }).map(function (c) {
-              return el('tr', null, acts([el('td', null, el('strong', { text: c.name })), el('td', { class: 'num', dir: 'ltr', text: c.account_number || '—' }),
+              return el('tr', null, acts([el('td', null, [el('strong', { text: c.name }), stBtn('company', c.id, c.name)]), el('td', { class: 'num', dir: 'ltr', text: c.account_number || '—' }),
                 el('td', { class: 'num', text: String(c.banks) }), el('td', null, signed(c.balance))], c, 'companies', c.name, companyForm));
             });
           } else if (tab === 'debtors') {

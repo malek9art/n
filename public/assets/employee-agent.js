@@ -1,4 +1,4 @@
-/* بوابة المندوب داخل بوابة الموظف (#/agent): العهدة الحالية، ملخص اليوم، تسجيل العمليات (تحصيل، إيداع، سحب، مصروف،
+/* بوابة المندوب داخل بوابة الموظف (#/agent): العهدة الحالية، ملخص اليوم (مع مشاركته)، عمليات اليوم وتعديلها/إلغاؤها، العملاء المدينون، تسجيل العمليات (تحصيل، إيداع، سحب، مصروف،
    تسليم لزميل، تسليم خارجي، طلب عهدة، بلاغ إيداع فاشل)، الرد على طلبات العهدة الواردة، كشف الحساب، وإشعارات نظام المناديب.
    كل عملية تُنفَّذ في الخادم بهوية المندوب نفسه في نظام المناديب وبنفس قيوده. */
 (function () {
@@ -97,18 +97,19 @@
 
   // ───────── العمليات ─────────
   var ACTIONS = [
-    { id: 'collection', label: 'تحصيل', ic: 'download', sub: 'من عميل لصالح شركة أو من عميل مدين', run: function () {
+    { id: 'collection', label: 'تحصيل', ic: 'download', sub: 'من عميل لصالح شركة أو من عميل مدين', run: function (preset) {
       var comps = data.companies; var debs = data.debtors;
+      var pre = preset && preset.debtor_id ? preset.debtor_id : null;
       var kinds = [];
       if (comps.length) kinds.push({ value: 'company', label: 'لصالح شركة' });
       if (debs.length) kinds.push({ value: 'debtor', label: 'من عميل مدين مسند إليّ' });
       if (!kinds.length) return UI.toast('لا توجد شركات أو عملاء مدينون متاحون لك.', 'error');
       var debtOf = function (id) { var d = debs.filter(function (x) { return x.id === id; })[0]; return d ? d.debt : null; };
       formDialog('تسجيل تحصيل', 'يُضاف المبلغ إلى عهدتك.', [
-        { name: 'kind', label: 'نوع التحصيل', type: 'select', options: kinds, value: kinds[0].value, required: true },
+        { name: 'kind', label: 'نوع التحصيل', type: 'select', options: kinds, value: pre ? 'debtor' : kinds[0].value, required: true },
         { name: 'company_id', label: 'الشركة', type: 'select', options: opts(comps, function (c) { return c.name; }), required: true, show: function (v) { return v.kind === 'company'; } },
         { name: 'customer_name', label: 'اسم العميل', show: function (v) { return v.kind === 'company'; } },
-        { name: 'debtor_id', label: 'العميل المدين', type: 'select', options: opts(debs, function (d) { return d.name + ' — المتبقي ' + money(d.debt); }), required: true, show: function (v) { return v.kind === 'debtor'; } },
+        { name: 'debtor_id', label: 'العميل المدين', type: 'select', options: opts(debs, function (d) { return d.name + ' — المتبقي ' + money(d.debt); }), value: pre, required: true, show: function (v) { return v.kind === 'debtor'; } },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], {
@@ -207,6 +208,100 @@
     }
   }
 
+  // ───────── عمليات اليوم: تعديل وإلغاء (قيد عكسي، لا حذف) ─────────
+  var OP_STATUS = { cancelled: ['ملغاة', 'badge-danger'], pending: ['بانتظار الاعتماد', 'badge-warning'], rejected: ['مرفوضة', 'badge-danger'] };
+  function cancelOp(o, btn) {
+    UI.confirm('إلغاء العملية', 'سيُلغى ' + o.label + ' بمبلغ ' + money(o.amount) + (o.target ? ' (' + o.target + ')' : '') +
+      ' بقيد عكسي يظهر في كشفك، ويعود أثره على عهدتك' + (o.type === 'collection' ? ' ودين العميل' : '') + (o.type === 'delivery' ? '، ويُشعَر المستلم' : '') + '.', 'نعم، ألغِ العملية', true).then(function (ok) {
+      if (!ok) return;
+      UI.setBusy(btn, true);
+      post('/agent/tx/' + encodeURIComponent(o.id) + '/cancel', { confirm: true })
+        .then(function () { UI.toast('أُلغيت العملية.', 'success'); page(); })
+        .catch(function (e) { UI.setBusy(btn, false); UI.toast(e.message, 'error'); });
+    });
+  }
+  function editOp(o) {
+    var party = o.type === 'external_handover';
+    formDialog('تعديل ' + o.label, 'تُلغى العملية الأصلية (' + money(o.amount) + ') بقيد عكسي وتُسجَّل عملية جديدة بنفس الأطراف والقيم الجديدة.', [
+      { name: 'amount', label: 'المبلغ الجديد', type: 'number', value: String(o.amount), required: true },
+      { name: 'details', label: party ? 'اسم الشخص/الجهة المستلمة' : 'ملاحظات', type: party ? 'text' : 'textarea', value: party ? o.target || '' : o.details || '', required: party },
+    ], { send: function (v, key) { return post('/agent/tx/' + encodeURIComponent(o.id) + '/edit', { amount: v.amount, details: v.details, key: key }); } })
+      .then(function (r) { if (r) done('عُدّلت العملية.', r); });
+  }
+  function opsSection(r, canWrite) {
+    var editable = canWrite && r.changes;
+    var rows = r.ops.map(function (o) {
+      var st = OP_STATUS[o.status];
+      var acts = editable && o.can_change ? el('span', { class: 'emp-row-actions' }, [
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-op-edit': o.id, onclick: function () { editOp(o); } }, [icon('edit', 14), el('span', { text: 'تعديل' })]),
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm ag-danger', 'data-op-cancel': o.id, onclick: function (e) { cancelOp(o, e.currentTarget); } }, [icon('undo', 14), el('span', { text: 'إلغاء' })]),
+      ]) : null;
+      return el('div', { class: 'emp-row ag-op' + (o.status === 'cancelled' ? ' is-cancelled' : '') }, [
+        el('span', null, [el('strong', { text: o.label + (o.target ? ' · ' + o.target : '') }),
+          el('span', { class: 'subtle num', text: (o.time || '') + (o.from_request ? ' · من طلب عهدة' : '') }),
+          st ? el('span', { class: 'badge ' + st[1], text: st[0] }) : null]),
+        el('b', { class: 'num', text: money(o.amount) }), acts,
+      ]);
+    });
+    var hint = r.ops.length && editable ? el('p', { class: 'subtle ag-hint', text: 'يمكنك تعديل أو إلغاء ما سجّلته أنت اليوم فقط. لما قبل ذلك تواصل مع الإدارة.' }) : null;
+    return P.section('عمليات اليوم', 'clock', rows.length ? el('div', { class: 'emp-list' }, [hint].concat(rows)) : P.emptyNote('لا عمليات مسجّلة لك اليوم.'));
+  }
+
+  // ───────── مشاركة ملخص اليوم ─────────
+  function summaryText(r) {
+    var lines = ['ملخص يوم ' + r.date + ' — ' + r.agent.name];
+    if (!r.today.length) lines.push('لا عمليات مسجّلة اليوم.');
+    r.today.forEach(function (t) { lines.push('• ' + t.label + ': ' + money(t.total) + ' (' + t.count + ')'); });
+    lines.push('العهدة الحالية: ' + signed(r.balance));
+    return lines.join('\n');
+  }
+  function share(r) {
+    var text = summaryText(r);
+    var box = el('textarea', { class: 'textarea ag-share-text', rows: Math.min(10, text.split('\n').length + 1), readonly: true, 'aria-label': 'نص الملخص' });
+    box.value = text;
+    var copy = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: function () {
+      var ok = function () { UI.toast('نُسخ الملخص.', 'success'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, function () { box.select(); document.execCommand('copy'); ok(); });
+      else { box.select(); document.execCommand('copy'); ok(); }
+    } }, [icon('copy', 15), el('span', { text: 'نسخ' })]);
+    var wa = el('a', { class: 'btn btn-primary btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, [icon('whatsapp', 15), el('span', { text: 'واتساب' })]);
+    var native = navigator.share ? el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: function () {
+      navigator.share({ text: text }).catch(function () {});
+    } }, [icon('share', 15), el('span', { text: 'مشاركة' })]) : null;
+    UI.modal({ title: 'مشاركة ملخص اليوم', body: el('div', { class: 'emp-form' }, [box, el('div', { class: 'ag-share-actions' }, [wa, copy, native])]),
+      actions: [{ label: 'إغلاق', class: 'btn-ghost', value: null }] });
+  }
+
+  // ───────── العملاء المدينون المسندون إليّ ─────────
+  function debtorsSection(r, canWrite) {
+    var regions = []; r.debtors.forEach(function (d) { if (d.region && regions.indexOf(d.region) < 0) regions.push(d.region); });
+    regions.sort();
+    var total = r.debtors.reduce(function (s, d) { return s + d.debt; }, 0);
+    var list = el('div', { class: 'emp-list' });
+    var region = el('select', { class: 'select ag-filter', 'aria-label': 'المنطقة' }, [el('option', { value: '', text: 'كل المناطق' })].concat(regions.map(function (x) { return el('option', { value: x, text: x }); })));
+    var q = el('input', { class: 'input ag-filter', type: 'search', placeholder: 'بحث بالاسم', 'aria-label': 'بحث بالاسم', maxlength: 60 });
+    var sum = el('span', { class: 'subtle' });
+    function draw() {
+      UI.clear(list);
+      var term = q.value.trim(); var reg = region.value;
+      var rows = r.debtors.filter(function (d) { return (!reg || d.region === reg) && (!term || d.name.indexOf(term) >= 0); });
+      sum.textContent = rows.length + ' عميل · المتبقي ' + money(rows.reduce(function (s, d) { return s + d.debt; }, 0));
+      if (!rows.length) { list.appendChild(P.emptyNote('لا نتائج.')); return; }
+      rows.forEach(function (d) {
+        list.appendChild(el('div', { class: 'emp-row' }, [
+          el('span', null, [el('strong', { text: d.name }), el('span', { class: 'subtle', text: d.region || 'بلا منطقة' })]),
+          el('b', { class: 'num' + (d.debt > 0 ? ' ag-neg' : ''), text: money(d.debt) }),
+          el('span', { class: 'emp-row-actions' }, el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-collect': d.id, disabled: !canWrite || !(d.debt > 0),
+            onclick: function () { ACTIONS[0].run({ debtor_id: d.id }); } }, [icon('download', 14), el('span', { text: 'تحصيل' })])),
+        ]));
+      });
+    }
+    region.addEventListener('change', draw); q.addEventListener('input', UI.debounce ? UI.debounce(draw, 150) : draw);
+    draw();
+    return P.section('العملاء المدينون (' + money(total) + ')', 'users', el('div', null, [
+      el('div', { class: 'ag-filters' }, [regions.length ? region : null, q, sum]), list]));
+  }
+
   // ───────── الصفحة ─────────
   function page() {
     P.loading();
@@ -233,6 +328,8 @@
         r.today.length ? el('div', { class: 'ag-today' }, [el('span', { class: 'subtle', text: 'اليوم ' + P.fmtDate(r.date) })].concat(r.today.map(function (t) {
           return el('span', { class: 'ag-chip' }, [el('span', { text: t.label }), el('b', { class: 'num', text: money(t.total) }), el('span', { class: 'subtle num', text: '×' + t.count })]);
         }))) : el('p', { class: 'subtle ag-today', text: 'لا عمليات مسجّلة لك اليوم.' }),
+        el('div', { class: 'ag-hero-actions' }, el('button', { type: 'button', class: 'btn btn-secondary btn-sm', 'data-share': '1', onclick: function () { share(r); } },
+          [icon('share', 15), el('span', { text: 'مشاركة ملخص اليوم' })])),
       ]));
       if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
       if (incoming.length) {
@@ -246,9 +343,11 @@
         }))));
       }
       wrap.appendChild(P.section('تسجيل عملية', 'plus', el('div', { class: 'ag-actions' }, ACTIONS.map(function (a) {
-        return el('button', { type: 'button', class: 'card ag-action', 'data-action': a.id, disabled: !canWrite, onclick: a.run }, [
+        return el('button', { type: 'button', class: 'card ag-action', 'data-action': a.id, disabled: !canWrite, onclick: function () { a.run(); } }, [
           el('span', { class: 'icon-badge turq' }, icon(a.ic, 18)), el('strong', { text: a.label }), el('span', { class: 'subtle', text: a.sub })]);
       }))));
+      wrap.appendChild(opsSection(r, canWrite));
+      if (r.debtors.length) wrap.appendChild(debtorsSection(r, canWrite));
       var lines = r.statement.map(function (l, i) {
         var amt = l.debit - l.credit;
         return el('div', { class: 'emp-row ag-line', hidden: i >= 10 }, [

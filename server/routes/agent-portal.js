@@ -4,6 +4,7 @@
    لا يرى إلا بياناته؛ كل التحقق (الربط، النشاط، القيود) يتم في الخادم وفي دوال قاعدة البيانات معاً. */
 const AP = require('../lib/agent-portal');
 const { OpError } = require('../lib/agent-ops');
+const CH = require('../lib/agent-changes');
 const { createRateLimiter } = require('../lib/security');
 
 function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
@@ -25,12 +26,24 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
     if (!link) return res.json({ linked: false });
     if (!link.active) return res.json({ linked: true, active: false, agent: { name: link.name } });
     res.set('Cache-Control', 'no-store');
-    res.json({ linked: true, active: true, mode: await AP.mode(db), ...(await AP.snapshot(db, link)) });
+    const [mode, snap, cm] = await Promise.all([AP.mode(db), AP.snapshot(db, link), CH.mode(db)]);
+    res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap });
   }));
 
   router.post('/agent/tx', ready, writeGuard(async (req, res) => {
     const r = await AP.record(db, req.emp.id, req.body || {});
     res.status(201).json({ ok: true, duplicate: !!(r.result && r.result.duplicate), result: r.result });
+  }));
+
+  // إلغاء/تعديل عملية سجّلها المندوب اليوم (قيد عكسي — لا حذف)
+  router.post('/agent/tx/:id/cancel', ready, writeGuard(async (req, res) => {
+    if (!req.body || req.body.confirm !== true) return fail(res, 400, 'يلزم تأكيد الإلغاء');
+    const r = await CH.agentCancel(db, req.emp.id, String(req.params.id));
+    res.json({ ok: true, result: r.result });
+  }));
+  router.post('/agent/tx/:id/edit', ready, writeGuard(async (req, res) => {
+    const r = await CH.agentEdit(db, req.emp.id, String(req.params.id), req.body || {});
+    res.json({ ok: true, duplicate: !!(r.result && r.result.duplicate), result: r.result });
   }));
 
   router.post('/agent/requests', ready, writeGuard(async (req, res) => {

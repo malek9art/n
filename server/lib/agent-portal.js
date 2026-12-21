@@ -58,7 +58,8 @@ const LIVE_TX = "(t.approval_status IS NULL OR t.approval_status = 'approved') A
 async function snapshot(db, link) {
   const me = link.agent_id; const acc = 'AGT_' + me; const d = AG.today();
   const lim = await limitsOf(db, me);
-  const [bal, ledger, banks, used, companies, debtors, users, transfers, failed, todays] = await Promise.all([
+  const since = AG.addDays(d, -59);
+  const [bal, ledger, banks, used, companies, debtors, users, transfers, failed, todays, ops, usage, closed] = await Promise.all([
     db.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get(acc),
     db.prepare(`SELECT l.id, l.voucher_number, l.date, l.debit, l.credit, l.description, l.created_at, t.type
       FROM ag_ledger l LEFT JOIN ag_transactions t ON t.id = l.reference_id WHERE l.account_id = ? ORDER BY l.date DESC, l.created_at DESC LIMIT 40`).all(acc),
@@ -74,21 +75,47 @@ async function snapshot(db, link) {
       WHERE agent_id = ? ORDER BY created_at DESC LIMIT 30`).all(me),
     db.prepare(`SELECT t.type, COUNT(*) AS n, COALESCE(SUM(t.amount), 0) AS total FROM ag_transactions t
       WHERE t.agent_id = ? AND t.date = ? AND ${LIVE_TX} GROUP BY t.type`).all(me, d),
+    // عمليات اليوم التي سجّلها المندوب بنفسه (لأزرار التعديل والإلغاء)
+    db.prepare(`SELECT t.id, t.type, t.amount, t.time, t.company_id, t.bank_account_id, t.customer_id, t.customer_name, t.to_agent_id, t.expense_type, t.details,
+        t.is_reversed, t.approval_status, t.executed_by, t.created_at,
+        CASE WHEN t.type = 'delivery' AND EXISTS (SELECT 1 FROM ag_transfer_requests r WHERE r.id = t.id
+          OR (r.status = 'approved' AND r.amount = t.amount AND ((r.from_user_id = t.agent_id AND r.to_user_id = t.to_agent_id) OR (r.to_user_id = t.agent_id AND r.from_user_id = t.to_agent_id)))) THEN 1 ELSE 0 END AS from_request
+      FROM ag_transactions t WHERE t.agent_id = ? AND t.date = ? AND t.reverses_id IS NULL ORDER BY t.created_at DESC LIMIT 60`).all(me, d),
+    // الأكثر استخداماً خلال 60 يوماً (لترتيب القوائم)
+    db.prepare(`SELECT COALESCE(t.bank_account_id, '') AS b, COALESCE(t.company_id, '') AS c, COALESCE(t.to_agent_id, '') AS u, COUNT(*) AS n FROM ag_transactions t
+      WHERE t.agent_id = ? AND t.date >= ? AND ${LIVE_TX} GROUP BY t.bank_account_id, t.company_id, t.to_agent_id`).all(me, since),
+    db.prepare('SELECT MAX(date) AS d FROM ag_daily_closings').get(),
   ]);
+  const lastClosed = closed && closed.d ? String(closed.d).slice(0, 10) : null;
+  const dayOpen = !lastClosed || d > lastClosed;
+  const freq = { b: {}, c: {}, u: {} };
+  for (const r of usage) for (const k of ['b', 'c', 'u']) if (r[k]) freq[k][r[k]] = (freq[k][r[k]] || 0) + Number(r.n);
+  const byUse = (k) => (a, b) => (freq[k][b.id] || 0) - (freq[k][a.id] || 0);
   const usedBy = Object.fromEntries(used.map((u) => [u.id, AG.r2(u.used)]));
   const names = Object.fromEntries(users.map((u) => [u.id, u.display_name || u.username]));
   names[me] = link.name;
   const bankName = Object.fromEntries(banks.map((b) => [b.id, b.name]));
+  const cmpName = Object.fromEntries(companies.map((c) => [c.id, c.name]));
   return {
     agent: { id: me, name: link.name, account_number: link.account_number },
     date: d, balance: AG.r2(bal && bal.balance), currency: 'ر.س',
     today: todays.map((t) => ({ type: t.type, label: TYPE_LABEL(t.type), count: Number(t.n), total: AG.r2(t.total) })),
     statement: ledger.map((l) => ({ id: l.id, voucher: l.voucher_number, date: l.date, debit: AG.r2(l.debit), credit: AG.r2(l.credit), description: l.description, type: l.type || null })),
     banks: banks.filter((b) => allowed(lim.banks, b.id)).map((b) => ({ id: b.id, name: b.name, account_number: b.account_number || null, has_company: !!b.company_id,
-      ceiling: AG.r2(b.financial_ceiling), used_today: usedBy[b.id] || 0 })),
-    companies: companies.filter((c) => allowed(lim.companies, c.id)),
+      ceiling: AG.r2(b.financial_ceiling), used_today: usedBy[b.id] || 0, uses: freq.b[b.id] || 0 })).sort(byUse('b')),
+    companies: companies.filter((c) => allowed(lim.companies, c.id)).map((c) => ({ ...c, uses: freq.c[c.id] || 0 })).sort(byUse('c')),
     debtors: debtors.map((x) => ({ id: x.id, name: x.name, debt: AG.r2(x.debt_amount), region: x.region || null })),
-    users: users.filter((u) => AG.truthy(u.is_active) && allowed(lim.users, u.id)).map((u) => ({ id: u.id, name: u.display_name || u.username, role: u.role })),
+    users: users.filter((u) => AG.truthy(u.is_active) && allowed(lim.users, u.id)).map((u) => ({ id: u.id, name: u.display_name || u.username, role: u.role, uses: freq.u[u.id] || 0 })).sort(byUse('u')),
+    last_closed: lastClosed,
+    ops: ops.map((t) => {
+      const reversed = AG.truthy(t.is_reversed);
+      const status = reversed ? 'cancelled' : t.approval_status && t.approval_status !== 'approved' ? t.approval_status : 'ok';
+      const target = t.type === 'deposit' || t.type === 'bank_withdrawal' ? bankName[t.bank_account_id] : t.type === 'delivery' ? names[t.to_agent_id]
+        : t.type === 'collection' ? t.customer_name || cmpName[t.company_id] : t.type === 'expense' ? t.expense_type : t.details;
+      return { id: t.id, type: t.type, label: TYPE_LABEL(t.type), amount: AG.r2(t.amount), time: t.time ? String(t.time).slice(0, 5) : '', target: target || null,
+        details: t.details || null, status, from_request: !!Number(t.from_request),
+        can_change: status === 'ok' && dayOpen && t.executed_by === me && TYPES.includes(t.type) && !(t.type === 'delivery' && Number(t.from_request)) };
+    }),
     transfers: transfers.map((t) => ({ id: t.id, direction: t.to_user_id === me ? 'in' : 'out', other: names[t.to_user_id === me ? t.from_user_id : t.to_user_id] || '—',
       amount: AG.r2(t.amount), reason: t.reason || null, status: t.status, rejection_reason: t.rejection_reason || null, created_at: t.created_at })),
     failed: failed.map((f) => ({ ...f, amount: AG.r2(f.amount), refund_amount: f.refund_amount == null ? null : AG.r2(f.refund_amount), bank_name: bankName[f.bank_account_id] || '—' })),
@@ -145,12 +172,12 @@ async function notify(t, target, title, body, type, metadata) {
 async function userRow(t, id) { return id ? t.prepare('SELECT id, display_name, username, role, is_active FROM ag_users WHERE id = ?').get(id) : null; }
 const nm = (u, def) => (u && (u.display_name || u.username)) || def;
 
-const demo = {
-  async tx(db, link, { type, amount, data }) {
-    return tx(db, async (t) => {
-      const me = link.agent_id; const name = link.name; const lim = await limitsOf(t, me);
+const NO_LIMITS = { companies: null, banks: null, users: null };
+/** بناء العملية وقيودها (نفس ag_tx_build): exec = المنفّذ، me = المندوب، date = تاريخ العملية، enforce = تطبيق قيود المندوب */
+async function build(t, { exec, me, name, date, enforce }, { type, amount, data }) {
+      const lim = enforce ? await limitsOf(t, me) : NO_LIMITS;
       if (await t.prepare('SELECT id FROM ag_transactions WHERE id = ?').get(data.key)) return { success: true, duplicate: true, transaction_id: data.key };
-      const d = AG.today(); const v = voucher(); const E = (account, debit, credit, description) => ({ voucher: v, date: d, account, debit, credit, description });
+      const d = date; const v = voucher(); const E = (account, debit, credit, description) => ({ voucher: v, date: d, account, debit, credit, description });
       const row = { type, amount, agent_id: me, details: data.details };
       let entries; let warn = null; let debtor = null; let to = null;
       if (type === 'deposit' || type === 'bank_withdrawal') {
@@ -180,7 +207,7 @@ const demo = {
           debtor = await t.prepare('SELECT * FROM ag_debtors WHERE id = ?').get(data.debtor_id);
           if (!debtor) throw new OpError('العميل المدين غير موجود');
           let ags = []; try { ags = JSON.parse(debtor.assigned_agents || '[]'); } catch { ags = []; }
-          if (!Array.isArray(ags) || !ags.map(String).includes(String(me))) throw new OpError('هذا العميل غير مسند إليك', 403);
+          if (enforce && (!Array.isArray(ags) || !ags.map(String).includes(String(me)))) throw new OpError('هذا العميل غير مسند إليك', 403);
           const cn = debtor.name || debtor.id;
           Object.assign(row, { customer_id: debtor.id, customer_name: cn });
           entries = [E('AGT_' + me, amount, 0, 'تحصيل من مدين: ' + cn), E('DEBTOR_SETTLEMENT', 0, amount, 'تسوية دين العميل: ' + cn)];
@@ -211,12 +238,16 @@ const demo = {
       await t.prepare(`INSERT INTO ag_transactions (id, type, amount, date, time, agent_id, company_id, bank_account_id, customer_id, customer_name, from_agent_id, to_agent_id, expense_type, details, is_reversed, approval_status, executed_by, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?)`)
         .run(data.key, type, amount, d, timeNow(), me, row.company_id || null, row.bank_account_id || null, row.customer_id || null, row.customer_name || null,
-          row.from_agent_id || null, row.to_agent_id || null, row.expense_type || null, row.details == null ? null : row.details, false, me, nowIso());
+          row.from_agent_id || null, row.to_agent_id || null, row.expense_type || null, row.details == null ? null : row.details, false, exec, nowIso());
       await post(t, entries, data.key);
       if (debtor) await t.prepare('UPDATE ag_debtors SET debt_amount = ? WHERE id = ?').run(Math.max(0, (Number(debtor.debt_amount) || 0) - amount), debtor.id);
       if (to) await notify(t, to.id, '💰 تسليم عهدة وارد', `قام ${name} بتسليم عهدة بمبلغ ${fmt(amount)} إلى حسابك. العملية مكتملة.`, 'success', { transaction_id: data.key, type: 'direct_transfer', amount });
       return { success: true, transaction_id: data.key, voucher: v, ceiling_warning: warn };
-    });
+}
+
+const demo = {
+  async tx(db, link, c) {
+    return tx(db, (t) => build(t, { exec: link.agent_id, me: link.agent_id, name: link.name, date: AG.today(), enforce: true }, c));
   },
   async request(db, link, to, amount, reason) {
     return tx(db, async (t) => {
@@ -244,7 +275,7 @@ const demo = {
         return { success: true };
       }
       const recv = nm(await userRow(t, q.from_user_id), 'الطالب');
-      const details = q.reason || 'قبول طلب عهدة'; const notes = ` (${details})`; const v = voucher(); const d = AG.today(); const id = uid();
+      const details = q.reason || 'قبول طلب عهدة'; const notes = ` (${details})`; const v = voucher(); const d = AG.today(); const id = q.id; // كالإنتاج: مفتاح العملية = معرّف الطلب
       await t.prepare(`INSERT INTO ag_transactions (id, type, amount, date, time, agent_id, from_agent_id, to_agent_id, details, is_reversed, approval_status, executed_by, created_at)
         VALUES (?, 'delivery', ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?)`).run(id, q.amount, d, timeNow(), me, me, q.from_user_id, details, false, me, nowIso());
       await post(t, [
@@ -354,4 +385,4 @@ async function readAll(db, empId) {
   return demo.readAll(db, link);
 }
 
-module.exports = { mode, resetMode, linkOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, EXPENSE_TYPES, TYPES };
+module.exports = { mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };

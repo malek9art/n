@@ -713,6 +713,7 @@ body.ie-open { overflow: hidden; }
 .ag-amt.is-neg { color: var(--danger); }
 .ag-note-op { color: var(--success, #157347); }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-st-btn { margin-inline-start: 8px; padding: 2px 8px; font-size: 12px; min-height: 0; vertical-align: middle; }
 .ag-op-err { margin: 0; font-size: 13px; }
 .ag-op-err:empty { display: none; }
 .ag-op-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

@@ -249,6 +249,7 @@
     { group: 'المتابعة', ws: 'agents' },
     { id: 'agents-alerts', label: 'التنبيهات', icon: 'bell', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-banks', label: 'البنوك والسقوف', icon: 'wallet', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-statements', label: 'كشوف الشركات والبنوك', icon: 'file', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-debtors', label: 'المديونون', icon: 'database', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-issues', label: 'الإيداعات الفاشلة والتحويلات', icon: 'alert', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-master', label: 'البيانات الأساسية', icon: 'database', perm: 'view_agents', ws: 'agents' },
