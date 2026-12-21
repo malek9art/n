@@ -2,19 +2,23 @@
 body { background: var(--bg); }
 .boot { display: grid; place-items: center; min-height: 100vh; color: var(--turq); }
 
-/* login */
+/* login — النموذج ب: لوحة كحلية متدرجة ولمسات فيروزية */
 .login-page { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; }
-.login-art { background: radial-gradient(800px 500px at 20% 10%, rgba(7,155,181,.35), transparent 60%), linear-gradient(160deg, #0B3A70, #061F3F); color: #fff; padding: 48px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; }
-.login-art::after { content: ''; position: absolute; inset: auto -120px -160px auto; width: 460px; height: 460px; border-radius: 50%; border: 60px solid rgba(217,239,248,.06); }
+.login-art { background: radial-gradient(760px 480px at 90% 105%, rgba(47, 195, 220, .26), transparent 62%), var(--hero); color: #fff; padding: 48px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; isolation: isolate; }
+.login-art::after { content: ''; position: absolute; z-index: -1; inset: auto -120px -160px auto; width: 460px; height: 460px; border-radius: 50%; border: 60px solid rgba(47, 195, 220, .07); }
 .login-art .brand { display: flex; align-items: center; gap: 12px; }
-.login-art .brand img { border-radius: 12px; }
+.login-art .brand img { border-radius: 14px; background: #fff; padding: 2px; box-shadow: 0 12px 28px -12px rgba(0, 0, 0, .5); }
+.login-art .brand span { color: #9FD8E6; }
+.login-eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; background: rgba(47, 195, 220, .16); color: #8FE3F0; font-size: 13px; font-weight: 500; margin-bottom: 16px; }
 .login-art h1 { font-size: 34px; font-weight: 700; line-height: 1.35; max-width: 440px; }
-.login-art p { color: rgba(217,239,248,.78); max-width: 420px; margin-top: 12px; line-height: 1.9; }
+.login-art p { color: #C9D8EA; max-width: 420px; margin-top: 12px; line-height: 1.9; }
 .login-feats { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; }
-.login-feats div { display: flex; gap: 10px; align-items: center; color: rgba(255,255,255,.88); font-size: 14px; }
-.login-feats .icon { color: #5FD0E4; }
-.login-form-wrap { display: grid; place-items: center; padding: 32px; background: var(--surface); }
-.login-form { width: min(380px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.login-feats div { display: flex; gap: 12px; align-items: center; color: #D9EFF8; font-size: 14px; }
+.login-feats .icon { flex: none; width: 34px; height: 34px; padding: 8px; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #2FC3DC, #06859C); box-shadow: 0 8px 18px -8px rgba(47, 195, 220, .9); }
+.login-foot { font-size: 12px; color: #9FB6D1; }
+.login-form-wrap { display: grid; place-items: center; padding: 32px; background: var(--bg); position: relative; isolation: isolate; }
+.login-form { width: min(400px, 100%); display: flex; flex-direction: column; gap: 16px; padding: 32px 30px; border-radius: var(--radius-xl, 24px); background: var(--surface); box-shadow: var(--shadow-lg); border-top: 4px solid var(--turq-300); }
+.login-form > img { border-radius: 16px; }
 .login-form h2 { font-size: 24px; color: var(--primary); }
 .login-form .input { height: 48px; }
 
@@ -401,6 +405,10 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0 6px; fon
   .survey-select { min-width: 0; flex: 1; }
   .login-page { grid-template-columns: 1fr; }
   .login-art { display: none; }
+  /* على الجوال: شريط كحلي أعلى الشاشة تتداخل معه بطاقة الدخول */
+  .login-form-wrap { place-items: start center; padding: 56px 16px 32px; }
+  .login-form-wrap::before { content: ''; position: absolute; z-index: -1; inset: 0 0 auto; height: 230px; background: var(--band); }
+  .login-form { padding: 26px 20px; }
 }
 @media (max-width: 600px) {
   .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
