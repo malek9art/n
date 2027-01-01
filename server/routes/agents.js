@@ -1,4 +1,5 @@
 'use strict';
+const { isUniqueViolation } = require('./agent-portal');
 /* إدارة المناديب — /api/admin/agents/...
    الاطلاع view_agents، التصدير export_agents، ربط المندوب بملفه الوظيفي manage_agents.
    المرحلة الثالثة: تنفيذ العمليات operate_agents — تمر حصراً عبر lib/agent-ops (دوال hudhaifa_hr.ag_op_*
@@ -321,6 +322,7 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
     let out;
     try { out = await fn(); } catch (e) {
       if (e instanceof OPS.OpError) throw new HttpError(e.status, e.message);
+      if (isUniqueViolation(e) && req.body && req.body.key) return { ok: true, result: { success: true, duplicate: true } }; // إرسال متزامن مكرر
       throw e;
     }
     const r = out.result || {};

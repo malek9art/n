@@ -39,6 +39,7 @@ const FAKE_PROMPT = () => {
     {
       const ctx = await browser.newContext({ ...devices['Pixel 7'] });
       await ctx.addInitScript(FAKE_PROMPT);
+      await ctx.addInitScript(() => localStorage.setItem('emp.quick.skip', String(Date.now())));
       const p = await ctx.newPage(); track(p, 'android');
       await p.goto(srv.base + '/employee');
       assert.equal(await p.getAttribute('link[rel=manifest]', 'href'), '/employee.webmanifest');

@@ -17,6 +17,7 @@ const { registerPortalAttendanceRoutes } = require('./hr-attendance');
 const { registerPortalCustodyRoutes } = require('./assets');
 const { registerPortalFollowupRoutes, openFollowups } = require('./followups');
 const { registerPortalAgentRoutes, isAgent } = require('./agent-portal');
+const { createDevices } = require('../lib/devices');
 
 const COOKIE = 'hs_portal';
 const SESSION_DAYS = 30;
@@ -34,6 +35,7 @@ function createPortalRouter({ db, config }) {
   const router = express.Router();
   const limitIp = createRateLimiter({ windowMs: 15 * 60_000, max: 60 }); // موظفو الفرع يشتركون غالباً في عنوان IP واحد
   const DUMMY = hashPassword(randomToken(12));
+  const devices = createDevices({ db, config });
 
   const wrap = (fn) => (req, res, next) => { Promise.resolve(fn(req, res, next)).catch(next); };
   const fail = (res, status, error) => res.status(status).json({ error });
@@ -42,7 +44,7 @@ function createPortalRouter({ db, config }) {
     const csrf = randomToken(18);
     const maxAge = SESSION_DAYS * 86400;
     const token = signToken({ eid, sv, csrf, exp: Date.now() + maxAge * 1000 }, config.secret);
-    res.setHeader('Set-Cookie', cookieString(COOKIE, token, { maxAge, secure: config.cookieSecure, sameSite: 'Lax' }));
+    res.append('Set-Cookie', cookieString(COOKIE, token, { maxAge, secure: config.cookieSecure, sameSite: 'Lax' }));
     return csrf;
   }
 
@@ -54,7 +56,7 @@ function createPortalRouter({ db, config }) {
         a.session_version, a.is_enabled, a.must_change FROM employees e JOIN employee_accounts a ON a.employee_id = e.id
         LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?`).get(s.eid);
     if (!row || !row.is_active || !row.is_enabled || row.session_version !== s.sv) {
-      res.setHeader('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure, sameSite: 'Lax' }));
+      res.append('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure, sameSite: 'Lax' }));
       return false;
     }
     return { row, s };
@@ -104,10 +106,46 @@ function createPortalRouter({ db, config }) {
     res.json({ csrf, must_change: !!acc.must_change });
   }));
 
-  router.post('/logout', (req, res) => {
-    res.setHeader('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure, sameSite: 'Lax' }));
+  router.post('/logout', wrap(async (req, res) => {
+    res.append('Set-Cookie', cookieString(COOKIE, '', { maxAge: 0, secure: config.cookieSecure, sameSite: 'Lax' }));
+    // «نسيان هذا الجهاز»: يلغي الدخول السريع عليه أيضاً
+    if (req.body && req.body.forget) {
+      const d = await devices.current(req);
+      if (d) await devices.revoke(d.employee_id, d.id);
+      devices.clearDeviceCookie(res);
+    }
     res.json({ ok: true });
-  });
+  }));
+
+  // ───────────── الدخول السريع (جهاز موثوق: رمز سري أو بصمة) ─────────────
+  router.get('/device', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await devices.status(req));
+  }));
+  const quickDone = async (res, d) => {
+    await db.prepare('UPDATE employee_accounts SET last_login_at = ? WHERE employee_id = ?').run(now(), d.employee_id);
+    const csrf = issue(res, d.employee_id, d.acc_sv);
+    res.json({ csrf, must_change: !!d.must_change });
+  };
+  router.post('/quick-login', wrap(async (req, res) => {
+    const lim = limitIp(`ip:${req.ip}`);
+    if (!lim.allowed) return fail(res, 429, `محاولات كثيرة. حاول بعد ${Math.ceil(lim.retryAfter / 60)} دقيقة.`);
+    const r = await devices.pinLogin(req, String(req.body?.pin || '').slice(0, 12));
+    if (r.error) return res.status(r.status || 401).json({ error: r.error, reset: !!r.reset });
+    await quickDone(res, r.device);
+  }));
+  router.post('/passkey/login-options', wrap(async (req, res) => {
+    const r = await devices.passkeyLoginOptions(req, res);
+    if (r.error) return fail(res, 400, r.error);
+    res.json(r.options);
+  }));
+  router.post('/passkey/login', wrap(async (req, res) => {
+    const lim = limitIp(`ip:${req.ip}`);
+    if (!lim.allowed) return fail(res, 429, `محاولات كثيرة. حاول بعد ${Math.ceil(lim.retryAfter / 60)} دقيقة.`);
+    const r = await devices.passkeyLogin(req, res, req.body?.response);
+    if (r.error) return fail(res, r.status || 401, r.error);
+    await quickDone(res, r.device);
+  }));
 
   // فحص الجلسة عند فتح البوابة: 200 دائماً (authenticated=false بدل 401) لتفادي أخطاء الشبكة في وحدة التحكم
   router.get('/session', wrap(async (req, res) => {
@@ -129,8 +167,37 @@ function createPortalRouter({ db, config }) {
     if (problems.length) return fail(res, 400, problems.join('، '));
     if (verifyPassword(np, acc.password_hash)) return fail(res, 400, 'اختر كلمة مرور مختلفة عن الحالية.');
     await db.prepare('UPDATE employee_accounts SET password_hash = ?, must_change = 0, session_version = session_version + 1 WHERE employee_id = ?').run(hashPassword(np), req.emp.id);
+    await devices.keepOnly(req, req.emp.id, acc.session_version + 1);
     const csrf = issue(res, req.emp.id, acc.session_version + 1);
     res.json({ ok: true, csrf });
+  }));
+
+  // ───────────── إدارة الأجهزة الموثوقة ─────────────
+  router.get('/devices', ready, wrap(async (req, res) => {
+    const d = await devices.current(req);
+    res.json({ items: await devices.list(req.emp.id, d ? d.id : null), this_device: d && d.employee_id === req.emp.id ? { id: d.id, has_pin: !!d.pin_hash, has_passkey: d.passkeys > 0 } : null });
+  }));
+  router.post('/devices/enroll', ready, wrap(async (req, res) => {
+    const acc = await db.prepare('SELECT password_hash FROM employee_accounts WHERE employee_id = ?').get(req.emp.id);
+    if (!verifyPassword(String(req.body?.password || ''), acc.password_hash)) return fail(res, 400, 'كلمة المرور غير صحيحة.');
+    const r = await devices.enroll(req, res, req.emp, { pin: String(req.body?.pin || '') });
+    if (r.error) return fail(res, 400, r.error);
+    res.status(r.updated ? 200 : 201).json({ ok: true, updated: r.updated });
+  }));
+  router.post('/devices/passkey-options', ready, wrap(async (req, res) => {
+    const r = await devices.passkeyRegisterOptions(req, res, req.emp);
+    if (r.error) return fail(res, 400, r.error);
+    res.json(r.options);
+  }));
+  router.post('/devices/passkey', ready, wrap(async (req, res) => {
+    const r = await devices.passkeyRegister(req, res, req.emp, req.body?.response);
+    if (r.error) return fail(res, 400, r.error);
+    res.json({ ok: true });
+  }));
+  router.delete('/devices/:id', ready, wrap(async (req, res) => {
+    const ok = await devices.revoke(req.emp.id, String(req.params.id).slice(0, 64));
+    if (!ok) return fail(res, 404, 'الجهاز غير موجود.');
+    res.json({ ok: true });
   }));
 
   router.get('/home', ready, wrap(async (req, res) => {

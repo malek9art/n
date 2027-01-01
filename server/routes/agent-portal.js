@@ -7,11 +7,18 @@ const { OpError } = require('../lib/agent-ops');
 const CH = require('../lib/agent-changes');
 const { createRateLimiter } = require('../lib/security');
 
+/** تعارض مفتاح فريد: PostgreSQL 23505 أو SQLite UNIQUE/PRIMARY KEY */
+function isUniqueViolation(e) {
+  return !!e && (e.code === '23505' || /UNIQUE constraint failed|PRIMARY KEY constraint|duplicate key value/i.test(String(e.message || '')));
+}
+
 function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
   const limitWrite = createRateLimiter({ windowMs: 60_000, max: 30 });
   const guard = (fn) => wrap(async (req, res) => {
     try { await fn(req, res); } catch (e) {
       if (e instanceof OpError) return fail(res, e.status, e.message);
+      // نسختان متزامنتان من العملية نفسها (إعادة إرسال بعد انقطاع): الثانية تصطدم بمفتاح العملية → «مسجّلة مسبقاً»
+      if (isUniqueViolation(e) && req.body && req.body.key) return res.status(req.method === 'POST' && /\/agent\/tx$/.test(req.path) ? 201 : 200).json({ ok: true, duplicate: true, result: { success: true, duplicate: true } });
       throw e;
     }
   });
@@ -76,4 +83,4 @@ async function isAgent(db, empId) {
   try { const l = await AP.linkOf(db, empId); return !!(l && l.active); } catch { return false; }
 }
 
-module.exports = { registerPortalAgentRoutes, isAgent };
+module.exports = { isUniqueViolation, registerPortalAgentRoutes, isAgent };

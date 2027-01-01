@@ -15,7 +15,7 @@
     opts = opts || {};
     if (opts.method && opts.method !== 'GET') opts.csrf = state.csrf;
     return UI.api('/api/portal' + path, opts).catch(function (e) {
-      if (e.status === 401 && path !== '/login') { state.me = null; renderLogin(); }
+      if (e.status === 401 && path !== '/login') { state.me = null; startLogin(); }
       else if (e.status === 403 && e.data && /المؤقتة/.test(e.data.error || '')) { renderChangePassword(true); }
       throw e;
     });
@@ -79,28 +79,39 @@
 
   function logout() {
     UI.api('/api/portal/logout', { method: 'POST', body: {} }).catch(function () {}).then(function () {
-      state.me = null; state.csrf = null; location.hash = '#/'; renderLogin();
+      state.me = null; state.csrf = null; location.hash = '#/'; startLogin();
     });
   }
 
   // ───────── auth ─────────
   function renderLogin() {
     state.me = null; renderChrome();
-    var num = el('input', { class: 'input code-input', id: 'empNum', name: 'employee_number', autocomplete: 'username', required: true, placeholder: 'EMP1001', dir: 'ltr' });
+    var lastNum = ''; try { lastNum = localStorage.getItem('emp.lastNum') || ''; } catch (e0) { /* ignore */ }
+    var num = el('input', { class: 'input code-input', id: 'empNum', name: 'employee_number', autocomplete: 'username', required: true, placeholder: 'EMP1001', dir: 'ltr', value: lastNum, inputmode: 'latin' });
     var pw = el('input', { class: 'input', id: 'empPw', name: 'password', type: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
+    var caps = el('span', { class: 'hint emp-caps', hidden: true, text: 'تنبيه: زر الأحرف الكبيرة (Caps Lock) مفعّل.' });
+    pw.addEventListener('keyup', function (ev) { caps.hidden = !(ev.getModifierState && ev.getModifierState('CapsLock')); });
+    var eye = el('button', { type: 'button', class: 'pw-eye', 'aria-label': 'إظهار كلمة المرور', 'aria-pressed': 'false', onclick: function () {
+      var show = pw.type === 'password'; pw.type = show ? 'text' : 'password';
+      eye.setAttribute('aria-pressed', show ? 'true' : 'false'); eye.setAttribute('aria-label', show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'); pw.focus();
+    } }, icon('eye', 18));
     var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
     var btn = el('button', { type: 'submit', class: 'btn btn-primary btn-lg', text: 'دخول' });
     var form = el('form', { novalidate: true, onsubmit: function (e) {
       e.preventDefault(); err.hidden = true;
       if (!num.value.trim() || !pw.value) { showErr('أدخل الرقم الوظيفي وكلمة المرور.'); return; }
       UI.setBusy(btn, true);
-      api('/login', { method: 'POST', body: { employee_number: num.value.trim(), password: pw.value } })
-        .then(function () { return boot(); })
+      var typed = pw.value;
+      api('/login', { method: 'POST', body: { employee_number: num.value.trim(), password: typed } })
+        .then(function (r) {
+          try { localStorage.setItem('emp.lastNum', num.value.trim()); } catch (e3) { /* ignore */ }
+          return afterPasswordLogin(r, typed);
+        })
         .catch(function (e2) { showErr(e2.message); })
         .then(function () { UI.setBusy(btn, false); });
     } }, [
       el('div', { class: 'field' }, [el('label', { class: 'label', for: 'empNum', text: 'الرقم الوظيفي' }), num]),
-      el('div', { class: 'field' }, [el('label', { class: 'label', for: 'empPw', text: 'كلمة المرور' }), pw]),
+      el('div', { class: 'field' }, [el('label', { class: 'label', for: 'empPw', text: 'كلمة المرور' }), el('div', { class: 'pw-wrap' }, [pw, eye]), caps]),
       err, btn,
     ]);
     function showErr(m) { clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode(m)); err.hidden = false; }
@@ -115,7 +126,28 @@
       ]),
       el('p', { class: 'subtle emp-center', text: 'نسيت كلمة المرور؟ تواصل مع الموارد البشرية لإصدار كلمة مؤقتة جديدة.' }),
     ]));
-    num.focus();
+    (lastNum ? pw : num).focus();
+  }
+
+  /** بعد الدخول بكلمة المرور: يُعرض تفعيل الدخول السريع مرة واحدة إن لم يكن الجهاز موثوقاً */
+  function afterPasswordLogin(r, typed) {
+    if (r.must_change || !window.EmpAuth || !EmpAuth.shouldOffer()) return boot();
+    return EmpAuth.status().then(function (st) {
+      if (st.trusted && st.has_pin) return boot();
+      state.csrf = r.csrf;
+      EmpAuth.renderEnroll({ render: render, csrf: r.csrf, password: typed, canSkip: true, done: function () { boot(); } });
+    });
+  }
+  function enrollFromProfile() {
+    EmpAuth.renderEnroll({ render: render, csrf: state.csrf, canSkip: false, done: function () { renderChrome(); pageProfile(); } });
+  }
+  function startLogin() {
+    if (!window.EmpAuth) return renderLogin();
+    return EmpAuth.status().then(function (st) {
+      if (!st.trusted || (!st.has_pin && !st.has_passkey)) return renderLogin();
+      state.me = null; renderChrome();
+      EmpAuth.renderQuick({ render: render, status: st, passwordLogin: renderLogin, onSuccess: function () { boot(); } });
+    });
   }
 
   function renderChangePassword(forced) {
@@ -877,6 +909,7 @@
         }))),
         el('a', { href: '#/documents', class: 'card emp-quick-item emp-doc-link' }, [icon('file', 20), el('strong', { text: 'مستنداتي' }), el('span', { class: 'subtle', text: 'المستندات التي أتاحتها لك الموارد البشرية' })]),
         el('a', { href: '#/custody', class: 'card emp-quick-item emp-doc-link' }, [icon('key', 20), el('strong', { text: 'عهدتي' }), el('span', { class: 'subtle', text: 'الأجهزة والمبالغ والمفاتيح المسلّمة لك' })]),
+        window.EmpAuth ? section('الدخول السريع والأجهزة', 'smartphone', EmpAuth.devicesSection({ api: api, state: state, fmtWhen: fmtWhen, enroll: enrollFromProfile })) : null,
         section('الأمان', 'lock', el('div', { class: 'emp-actions' }, [
           el('a', { href: '#/password', class: 'btn btn-secondary' }, [icon('key', 16), el('span', { text: 'تغيير كلمة المرور' })]),
           el('button', { type: 'button', class: 'btn btn-ghost', onclick: logout }, [icon('logout', 16), el('span', { text: 'تسجيل الخروج' })]),
@@ -973,7 +1006,7 @@
 
   function boot() {
     return api('/session').then(function (me) {
-      if (!me.authenticated) return renderLogin();
+      if (!me.authenticated) return startLogin();
       state.me = me; state.csrf = me.csrf; route();
     });
   }

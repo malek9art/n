@@ -77,16 +77,39 @@
         var w = submit.warn ? submit.warn(v) : null;
         if (w && !confirmed) { note.textContent = w + ' اضغط «حفظ» مرة أخرى للتأكيد.'; note.hidden = false; confirmed = true; return false; }
         UI.setBusy(btn, true, ' جارٍ الحفظ…');
-        return submit.send(v, key).then(function (r) { UI.setBusy(btn, false); return r || true; }, function (e) {
-          UI.setBusy(btn, false); err.textContent = e.message; err.hidden = false; return false;
+        // العمليات ذات المفتاح تُعاد تلقائياً عند انقطاع الشبكة (الخادم لا يكررها)
+        var run = submit.noRetry ? submit.send(v, key) : withRetry(function () { return submit.send(v, key); }, btn);
+        return run.then(function (r) {
+          UI.setBusy(btn, false);
+          if (v.amount) lastReceipt = { title: title, amount: v.amount, at: new Date(), duplicate: !!(r && r.duplicate) };
+          return r || true;
+        }, function (e) {
+          UI.setBusy(btn, false);
+          err.textContent = e.network ? (submit.noRetry ? 'تعذّر الاتصال بالخادم. تحقق من الشبكة ثم حاول مرة أخرى.' : 'لم يصل الطلب بسبب انقطاع الشبكة. تحقق من الاتصال ثم اضغط «حفظ» مرة أخرى — لن تُسجَّل العملية مرتين.') : e.message;
+          err.hidden = false; return false;
         });
       } },
       { label: 'إلغاء', class: 'btn-ghost', value: null },
     ] });
   }
+  /** إعادة المحاولة تلقائياً عند انقطاع الشبكة بنفس مفتاح العملية */
+  function withRetry(fn, btn) {
+    var delays = [1200, 3000];
+    function attempt(i) {
+      return fn().catch(function (e) {
+        if (!e || !e.network || i >= delays.length) throw e;
+        if (btn) UI.setBusy(btn, true, ' إعادة المحاولة…');
+        return new Promise(function (res) { window.setTimeout(res, delays[i]); }).then(function () { return attempt(i + 1); });
+      });
+    }
+    return attempt(0);
+  }
+  var lastReceipt = null;
   function done(msg, r) {
-    if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
-    else UI.toast(msg, 'success');
+    if (!lastReceipt) { // الإيصال داخل الصفحة يغني عن التنبيه
+      if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
+      else UI.toast(msg, 'success');
+    }
     var w = r && r.result && r.result.ceiling_warning;
     if (w) UI.toast('تنبيه: تجاوزت إيداعات اليوم سقف هذا الحساب البنكي بمقدار ' + money(w.over_by) + '.', 'error');
     page();
@@ -166,7 +189,7 @@
         { name: 'to_user_id', label: 'المطلوب منه', type: 'select', options: opts(data.users, function (u) { return u.name; }), required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'reason', label: 'السبب', type: 'textarea' },
-      ], { send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
+      ], { noRetry: true, send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
         .then(function (r) { if (r) done('أُرسل الطلب.', null); });
     } },
     { id: 'external_handover', label: 'تسليم خارجي', ic: 'share', sub: 'تسليم عهدة لحساب تسوية العملاء أو الصندوق', run: function () {
@@ -186,7 +209,7 @@
         { name: 'time', label: 'الوقت', type: 'time' },
         { name: 'branch_name', label: 'اسم الفرع/الجهاز', max: 80 },
         { name: 'region', label: 'المنطقة', max: 80 },
-      ], { send: function (v) { return post('/agent/failed', v); } })
+      ], { noRetry: true, send: function (v) { return post('/agent/failed', v); } })
         .then(function (r) { if (r) done('أُرسل البلاغ.', null); });
     } },
   ];
@@ -303,11 +326,218 @@
   }
 
   // ───────── الصفحة ─────────
-  function page() {
-    P.loading();
+  var HIDE_KEY = 'emp.agent.hide';
+  var SUBS = [
+    { id: 'today', label: 'اليوم', ic: 'clock' },
+    { id: 'statement', label: 'الكشف', ic: 'list' },
+    { id: 'debtors', label: 'المديونون', ic: 'users' },
+    { id: 'requests', label: 'الطلبات', ic: 'inbox' },
+    { id: 'notifs', label: 'الإشعارات', ic: 'bell' },
+  ];
+  var sub = 'today';
+  var loadedAt = 0;
+  function hidden() { try { return localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { return false; } }
+  function mask(text) { return hidden() ? '••••••' : text; }
+
+  function heroCard(r) {
+    var neg = r.balance < 0;
+    var bal = el('strong', { class: 'num ag-hero-amount' + (neg ? ' ag-neg' : ''), text: mask(signed(r.balance)) });
+    var eye = el('button', { type: 'button', class: 'ag-eye', 'aria-pressed': hidden() ? 'true' : 'false', 'aria-label': hidden() ? 'إظهار الرصيد' : 'إخفاء الرصيد', onclick: function () {
+      try { localStorage.setItem(HIDE_KEY, hidden() ? '0' : '1'); } catch (e) { /* ignore */ }
+      draw();
+    } }, icon('eye', 18));
+    var refresh = el('button', { type: 'button', class: 'ag-eye', 'aria-label': 'تحديث', title: 'تحديث', onclick: function () { page(); } }, icon('refresh', 18));
+    var chips = r.today.length ? r.today.map(function (t) {
+      return el('span', { class: 'ag-chip' }, [el('span', { text: t.label }), el('b', { class: 'num', text: mask(money(t.total)) }), el('span', { class: 'num ag-chip-n', text: '×' + t.count })]);
+    }) : [el('span', { class: 'ag-hero-sub', text: 'لا عمليات مسجّلة لك اليوم.' })];
+    return el('section', { class: 'ag-hero' }, [
+      el('div', { class: 'ag-hero-top' }, [
+        el('span', { class: 'ag-hero-who' }, [el('span', { class: 'ag-hero-avatar', 'aria-hidden': 'true' }, icon('wallet', 18)), el('span', null, [
+          el('strong', { text: r.agent.name }), el('span', { class: 'ag-hero-sub', text: 'عهدتك الحالية' })])]),
+        el('span', { class: 'ag-hero-tools' }, [eye, refresh]),
+      ]),
+      bal,
+      el('span', { class: 'ag-hero-sub', text: neg ? 'رصيد سالب: سلّمت أكثر مما في عهدتك.' : 'آخر تحديث ' + new Date(loadedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', numberingSystem: 'latn' }) }),
+      el('div', { class: 'ag-today' }, [el('span', { class: 'ag-hero-sub', text: 'اليوم ' + P.fmtDate(r.date) })].concat(chips)),
+      el('div', { class: 'ag-hero-actions' }, el('button', { type: 'button', class: 'btn btn-sm ag-hero-btn', 'data-share': '1', onclick: function () { share(r); } },
+        [icon('share', 15), el('span', { text: 'مشاركة ملخص اليوم' })])),
+    ]);
+  }
+
+  function receiptCard() {
+    var x = lastReceipt; if (!x) return null;
+    lastReceipt = null;
+    var text = (x.duplicate ? 'مسجّلة مسبقاً: ' : 'تم: ') + x.title.replace(/^تسجيل /, '') + ' بمبلغ ' + money(x.amount) + ' — ' + x.at.toLocaleString('ar', { numberingSystem: 'latn', hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
+    var card = el('div', { class: 'ag-receipt', role: 'status' }, [
+      el('span', { class: 'ag-receipt-ic', 'aria-hidden': 'true' }, icon('check', 18)),
+      el('span', { class: 'ag-receipt-body' }, [el('strong', { text: x.duplicate ? 'العملية مسجّلة مسبقاً' : 'سُجّلت العملية بنجاح' }), el('span', { text: x.title.replace(/^تسجيل /, '') + ' · ' + money(x.amount) })]),
+      el('a', { class: 'btn btn-ghost btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener', 'aria-label': 'مشاركة عبر واتساب' }, icon('whatsapp', 16)),
+      el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'إغلاق', onclick: function () { card.remove(); } }, icon('x', 16)),
+    ]);
+    return card;
+  }
+
+  function incomingSection(r, canWrite) {
+    var incoming = r.transfers.filter(function (t) { return t.direction === 'in' && t.status === 'pending'; });
+    if (!incoming.length) return null;
+    return P.section('طلبات عهدة بانتظار ردك', 'inbox', el('div', { class: 'emp-list' }, incoming.map(function (t) {
+      var acc = el('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, true, e.currentTarget); } }, [icon('check', 15), el('span', { text: 'قبول' })]);
+      var rej = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, false, e.currentTarget); } }, [icon('x', 15), el('span', { text: 'رفض' })]);
+      return el('div', { class: 'emp-row' }, [
+        el('span', null, [el('strong', { text: t.other + ' يطلب ' + money(t.amount) }), el('span', { class: 'subtle', text: (t.reason ? 'السبب: ' + t.reason + ' · ' : '') + P.fmtWhen(t.created_at) })]),
+        el('span', { class: 'emp-row-actions' }, [acc, rej]),
+      ]);
+    })));
+  }
+
+  function actionsGrid(canWrite) {
+    return el('section', { class: 'card ag-grid-card', 'aria-label': 'تسجيل عملية' }, el('div', { class: 'ag-actions' }, ACTIONS.map(function (a) {
+      return el('button', { type: 'button', class: 'ag-action', 'data-action': a.id, disabled: !canWrite, title: a.sub, onclick: function () { a.run(); } }, [
+        el('span', { class: 'ag-action-ic ag-ic-' + a.id, 'aria-hidden': 'true' }, icon(a.ic, 20)), el('span', { class: 'ag-action-label', text: a.label })]);
+    })));
+  }
+
+  // ───── كشف الحساب: مجمّع حسب اليوم مع تصفية وبحث ─────
+  function statementSection(r) {
+    var mode = 'all'; var shown = 40;
+    var list = el('div', { class: 'ag-stmt' });
+    var q = el('input', { class: 'input ag-filter', type: 'search', placeholder: 'بحث في الوصف أو رقم السند', 'aria-label': 'بحث في الكشف', maxlength: 60 });
+    var seg = el('div', { class: 'ag-seg', role: 'group', 'aria-label': 'نوع الحركة' });
+    [['all', 'الكل'], ['in', 'وارد'], ['out', 'صادر']].forEach(function (m) {
+      seg.appendChild(el('button', { type: 'button', class: 'ag-seg-btn' + (m[0] === mode ? ' active' : ''), 'aria-pressed': m[0] === mode ? 'true' : 'false', 'data-mode': m[0], onclick: function (e) {
+        mode = m[0]; shown = 40;
+        Array.prototype.forEach.call(seg.children, function (b) { var on = b === e.currentTarget; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+        paint();
+      }, text: m[1] }));
+    });
+    function paint() {
+      UI.clear(list);
+      var term = q.value.trim();
+      var rows = r.statement.filter(function (l) {
+        var amt = l.debit - l.credit;
+        if (mode === 'in' && amt < 0) return false;
+        if (mode === 'out' && amt >= 0) return false;
+        return !term || (l.description || '').indexOf(term) >= 0 || (l.voucher || '').indexOf(term) >= 0;
+      });
+      if (!rows.length) { list.appendChild(P.emptyNote(r.statement.length ? 'لا نتائج.' : 'لا حركات بعد.')); return; }
+      var day = null;
+      rows.slice(0, shown).forEach(function (l) {
+        var d = String(l.date || '').slice(0, 10);
+        if (d !== day) { day = d; list.appendChild(el('div', { class: 'ag-day', text: P.fmtDate(d) })); }
+        var amt = l.debit - l.credit;
+        list.appendChild(el('div', { class: 'emp-row ag-line' }, [
+          el('span', { class: 'ag-line-ic ' + (amt >= 0 ? 'in' : 'out'), 'aria-hidden': 'true' }, icon(amt >= 0 ? 'download' : 'upload', 15)),
+          el('span', { class: 'ag-line-body' }, [el('strong', { text: l.description || '—' }), el('span', { class: 'subtle num', text: l.voucher || '' })]),
+          el('b', { class: 'num ' + (amt >= 0 ? 'ag-pos' : 'ag-neg'), dir: 'ltr', text: (amt >= 0 ? '+' : '−') + moneyFmt.format(Math.abs(amt)) }),
+        ]));
+      });
+      if (rows.length > shown) {
+        list.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-sm ag-more', onclick: function () { shown += 40; paint(); } },
+          el('span', { text: 'عرض المزيد (' + (rows.length - shown) + ')' })));
+      }
+    }
+    q.addEventListener('input', UI.debounce ? UI.debounce(paint, 150) : paint);
+    paint();
+    return P.section('كشف الحساب', 'list', el('div', null, [el('div', { class: 'ag-filters' }, [seg, q]), list]));
+  }
+
+  function requestsSection(r) {
+    var parts = [];
+    var others = r.transfers.filter(function (t) { return !(t.direction === 'in' && t.status === 'pending'); });
+    parts.push(P.section('طلبات العهدة', 'inbox', others.length ? el('div', { class: 'emp-list' }, others.map(function (t) {
+      return el('div', { class: 'emp-row' }, [el('span', null, [
+        el('strong', { text: (t.direction === 'in' ? 'من ' : 'إلى ') + t.other + ' · ' + money(t.amount) }),
+        el('span', { class: 'subtle', text: (t.direction === 'in' ? 'طلب وارد' : 'طلبك') + (t.reason ? ' · ' + t.reason : '') + (t.rejection_reason ? ' · سبب الرفض: ' + t.rejection_reason : '') + ' · ' + P.fmtWhen(t.created_at) }),
+        el('span', { class: 'badge ' + (TR_BADGE[t.status] || ''), text: TR_STATUS[t.status] || t.status }),
+      ])]);
+    })) : P.emptyNote('لا طلبات عهدة.')));
+    parts.push(P.section('بلاغات الإيداع الفاشل', 'alert', r.failed.length ? el('div', { class: 'emp-list' }, r.failed.map(function (f) {
+      return el('div', { class: 'emp-row' }, [el('span', null, [
+        el('strong', { text: money(f.amount) + ' · ' + f.bank_name }),
+        el('span', { class: 'subtle', text: P.fmtDate(f.date) + (f.refund_amount ? ' · المسترد ' + money(f.refund_amount) : '') + (f.rejection_reason ? ' · ' + f.rejection_reason : '') }),
+        el('span', { class: 'badge ' + (FD_BADGE[f.status] || 'badge-info'), text: FD_STATUS[f.status] || f.status }),
+      ])]);
+    })) : P.emptyNote('لا بلاغات.')));
+    return el('div', { class: 'emp-stack' }, parts);
+  }
+
+  function notifsSection(canWrite, onCount) {
+    var notifBox = el('div', { class: 'emp-list' }, el('div', { class: 'skeleton-line' }));
+    var markBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', hidden: true, onclick: function (e) {
+      var b = e.currentTarget; UI.setBusy(b, true);
+      post('/agent/notifications/read', {}).then(function () { load(); }).catch(function (x) { UI.toast(x.message, 'error'); }).then(function () { UI.setBusy(b, false); });
+    } }, [icon('check', 14), el('span', { text: 'تعليم الكل كمقروء' })]);
+    function load() {
+      P.api('/agent/notifications').then(function (n) {
+        UI.clear(notifBox);
+        var unread = n.items.filter(function (x) { return !x.read; }).length;
+        markBtn.hidden = !unread; if (onCount) onCount(unread);
+        if (!n.items.length) { notifBox.appendChild(P.emptyNote('لا إشعارات.')); return; }
+        n.items.forEach(function (x) {
+          notifBox.appendChild(el('div', { class: 'emp-row ag-notif' + (x.read ? '' : ' unread') }, [el('span', null, [
+            el('strong', { text: x.title }), el('span', { class: 'ag-notif-body', text: x.body }), el('span', { class: 'subtle', text: P.fmtWhen(x.created_at) }),
+          ])]));
+        });
+      }).catch(function (e) { UI.clear(notifBox); notifBox.appendChild(P.emptyNote(e.message)); });
+    }
+    load();
+    return P.section('إشعارات نظام المناديب', 'bell', notifBox, canWrite ? markBtn : null);
+  }
+
+  var view = null; // { r, canWrite }
+  function subTabs(r) {
+    var counts = { today: r.ops.length, debtors: r.debtors.length, requests: r.transfers.filter(function (t) { return t.status === 'pending'; }).length + r.failed.filter(function (f) { return f.status === 'pending'; }).length };
+    var bar = el('nav', { class: 'ag-subtabs', 'aria-label': 'أقسام المندوب', role: 'tablist' });
+    SUBS.forEach(function (t) {
+      if (t.id === 'debtors' && !r.debtors.length) return;
+      var on = sub === t.id;
+      var b = el('button', { type: 'button', role: 'tab', class: 'ag-subtab' + (on ? ' active' : ''), 'aria-selected': on ? 'true' : 'false', 'data-sub': t.id, onclick: function () {
+        sub = t.id; try { history.replaceState(null, '', '#/agent/' + t.id); } catch (e) { /* ignore */ }
+        draw(true);
+      } }, [icon(t.ic, 16), el('span', { text: t.label })]);
+      if (counts[t.id]) b.appendChild(el('span', { class: 'ag-count num', text: String(counts[t.id]) }));
+      if (t.id === 'notifs') b.appendChild(el('span', { class: 'ag-count num', hidden: true, 'data-notif-count': '1' }));
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
+  function draw(keepScroll) {
+    if (!view) return;
+    var r = view.r, canWrite = view.canWrite;
+    if (sub === 'debtors' && !r.debtors.length) sub = 'today';
+    var y = window.scrollY;
+    var wrap = el('div', { class: 'emp-stack ag-page' });
+    if (!navigator.onLine) wrap.appendChild(el('div', { class: 'ag-offline', role: 'status' }, [icon('alert', 16), el('span', { text: 'لا يوجد اتصال بالشبكة. البيانات المعروضة من آخر تحديث، ولن تُحفظ العمليات حتى يعود الاتصال.' })]));
+    wrap.appendChild(heroCard(r));
+    var rc = receiptCard(); if (rc) wrap.appendChild(rc);
+    if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
+    var inc = incomingSection(r, canWrite); if (inc) wrap.appendChild(inc);
+    wrap.appendChild(actionsGrid(canWrite));
+    var tabs = subTabs(r);
+    wrap.appendChild(tabs);
+    var panel = el('div', { class: 'ag-panel', role: 'tabpanel' });
+    if (sub === 'today') panel.appendChild(opsSection(r, canWrite));
+    else if (sub === 'statement') panel.appendChild(statementSection(r));
+    else if (sub === 'debtors') panel.appendChild(debtorsSection(r, canWrite));
+    else if (sub === 'requests') panel.appendChild(requestsSection(r));
+    else if (sub === 'notifs') panel.appendChild(notifsSection(canWrite, setNotifCount));
+    wrap.appendChild(panel);
+    P.render(wrap);
+    if (sub !== 'notifs') P.api('/agent/notifications').then(function (n) { setNotifCount(n.items.filter(function (x) { return !x.read; }).length); }).catch(function () {});
+    if (keepScroll) window.scrollTo(0, y);
+  }
+  function setNotifCount(n) {
+    var c = document.querySelector('[data-notif-count]');
+    if (c) { c.hidden = !n; c.textContent = String(n); }
+  }
+
+  function page(params) {
+    if (params && params[0] && SUBS.some(function (t) { return t.id === params[0]; })) sub = params[0];
+    if (!view) P.loading();
     P.api('/agent').then(function (r) {
-      data = r;
       if (!r.linked || !r.active) {
+        view = null;
         P.render(el('div', { class: 'emp-stack' }, [
           el('div', { class: 'emp-hello' }, [el('h1', { text: 'المندوب' })]),
           el('div', { class: 'card card-pad emp-state' }, [el('span', { class: 'icon-badge' }, icon('lock', 20)),
@@ -316,90 +546,22 @@
         if (P.state.me.agent) P.refreshMe();
         return;
       }
-      var canWrite = r.mode !== 'off';
-      var incoming = r.transfers.filter(function (t) { return t.direction === 'in' && t.status === 'pending'; });
-      var wrap = el('div', { class: 'emp-stack' });
-      wrap.appendChild(el('div', { class: 'emp-hello' }, [el('h1', { text: 'المندوب' }),
-        el('p', { class: 'muted', text: r.agent.name + ' · كل عملية تُسجَّل باسمك مباشرة في نظام المناديب.' })]));
-      var neg = r.balance < 0;
-      wrap.appendChild(el('section', { class: 'card ag-hero' }, [
-        el('div', null, [el('span', { class: 'subtle', text: 'عهدتك الحالية' }), el('strong', { class: 'num' + (neg ? ' ag-neg' : ''), text: signed(r.balance) }),
-          el('span', { class: 'subtle', text: neg ? 'رصيد سالب: سلّمت أكثر مما في عهدتك.' : 'النقد الموجود في عهدتك حسب دفتر الأستاذ.' })]),
-        r.today.length ? el('div', { class: 'ag-today' }, [el('span', { class: 'subtle', text: 'اليوم ' + P.fmtDate(r.date) })].concat(r.today.map(function (t) {
-          return el('span', { class: 'ag-chip' }, [el('span', { text: t.label }), el('b', { class: 'num', text: money(t.total) }), el('span', { class: 'subtle num', text: '×' + t.count })]);
-        }))) : el('p', { class: 'subtle ag-today', text: 'لا عمليات مسجّلة لك اليوم.' }),
-        el('div', { class: 'ag-hero-actions' }, el('button', { type: 'button', class: 'btn btn-secondary btn-sm', 'data-share': '1', onclick: function () { share(r); } },
-          [icon('share', 15), el('span', { text: 'مشاركة ملخص اليوم' })])),
-      ]));
-      if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
-      if (incoming.length) {
-        wrap.appendChild(P.section('طلبات عهدة بانتظار ردك', 'inbox', el('div', { class: 'emp-list' }, incoming.map(function (t) {
-          var acc = el('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, true, e.currentTarget); } }, [icon('check', 15), el('span', { text: 'قبول' })]);
-          var rej = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !canWrite, onclick: function (e) { respond(t, false, e.currentTarget); } }, [icon('x', 15), el('span', { text: 'رفض' })]);
-          return el('div', { class: 'emp-row' }, [
-            el('span', null, [el('strong', { text: t.other + ' يطلب ' + money(t.amount) }), el('span', { class: 'subtle', text: (t.reason ? 'السبب: ' + t.reason + ' · ' : '') + P.fmtWhen(t.created_at) })]),
-            el('span', { class: 'emp-row-actions' }, [acc, rej]),
-          ]);
-        }))));
-      }
-      wrap.appendChild(P.section('تسجيل عملية', 'plus', el('div', { class: 'ag-actions' }, ACTIONS.map(function (a) {
-        return el('button', { type: 'button', class: 'card ag-action', 'data-action': a.id, disabled: !canWrite, onclick: function () { a.run(); } }, [
-          el('span', { class: 'icon-badge turq' }, icon(a.ic, 18)), el('strong', { text: a.label }), el('span', { class: 'subtle', text: a.sub })]);
-      }))));
-      wrap.appendChild(opsSection(r, canWrite));
-      if (r.debtors.length) wrap.appendChild(debtorsSection(r, canWrite));
-      var lines = r.statement.map(function (l, i) {
-        var amt = l.debit - l.credit;
-        return el('div', { class: 'emp-row ag-line', hidden: i >= 10 }, [
-          el('span', null, [el('strong', { text: l.description || '—' }), el('span', { class: 'subtle num', text: P.fmtDate(l.date) + (l.voucher ? ' · ' + l.voucher : '') })]),
-          el('b', { class: 'num ' + (amt >= 0 ? 'ag-pos' : 'ag-neg'), dir: 'ltr', text: (amt >= 0 ? '+' : '−') + moneyFmt.format(Math.abs(amt)) }),
-        ]);
-      });
-      var more = lines.length > 10 ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm ag-more', onclick: function (e) {
-        lines.forEach(function (x) { x.hidden = false; }); e.currentTarget.remove();
-      } }, el('span', { text: 'عرض ' + (lines.length - 10) + ' حركة أخرى' })) : null;
-      wrap.appendChild(P.section('كشف الحساب (آخر الحركات)', 'list', lines.length ? el('div', { class: 'emp-list' }, lines.concat(more ? [more] : [])) : P.emptyNote('لا حركات بعد.')));
-      var others = r.transfers.filter(function (t) { return !(t.direction === 'in' && t.status === 'pending'); });
-      if (others.length) {
-        wrap.appendChild(P.section('طلبات العهدة', 'inbox', el('div', { class: 'emp-list' }, others.map(function (t) {
-          return el('div', { class: 'emp-row' }, [el('span', null, [
-            el('strong', { text: (t.direction === 'in' ? 'من ' : 'إلى ') + t.other + ' · ' + money(t.amount) }),
-            el('span', { class: 'subtle', text: (t.direction === 'in' ? 'طلب وارد' : 'طلبك') + (t.reason ? ' · ' + t.reason : '') + (t.rejection_reason ? ' · سبب الرفض: ' + t.rejection_reason : '') + ' · ' + P.fmtWhen(t.created_at) }),
-            el('span', { class: 'badge ' + (TR_BADGE[t.status] || ''), text: TR_STATUS[t.status] || t.status }),
-          ])]);
-        }))));
-      }
-      if (r.failed.length) {
-        wrap.appendChild(P.section('بلاغات الإيداع الفاشل', 'alert', el('div', { class: 'emp-list' }, r.failed.map(function (f) {
-          return el('div', { class: 'emp-row' }, [el('span', null, [
-            el('strong', { text: money(f.amount) + ' · ' + f.bank_name }),
-            el('span', { class: 'subtle', text: P.fmtDate(f.date) + (f.refund_amount ? ' · المسترد ' + money(f.refund_amount) : '') + (f.rejection_reason ? ' · ' + f.rejection_reason : '') }),
-            el('span', { class: 'badge ' + (FD_BADGE[f.status] || 'badge-info'), text: FD_STATUS[f.status] || f.status }),
-          ])]);
-        }))));
-      }
-      var notifBox = el('div', { class: 'emp-list' }, el('div', { class: 'spinner' }));
-      var markBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', hidden: true, onclick: function (e) {
-        var b = e.currentTarget; UI.setBusy(b, true);
-        post('/agent/notifications/read', {}).then(function () { loadNotifs(); }).catch(function (x) { UI.toast(x.message, 'error'); }).then(function () { UI.setBusy(b, false); });
-      } }, [icon('check', 14), el('span', { text: 'تعليم الكل كمقروء' })]);
-      wrap.appendChild(P.section('إشعارات نظام المناديب', 'bell', notifBox, canWrite ? markBtn : null));
-      function loadNotifs() {
-        P.api('/agent/notifications').then(function (n) {
-          UI.clear(notifBox);
-          markBtn.hidden = !n.items.some(function (x) { return !x.read; });
-          if (!n.items.length) { notifBox.appendChild(P.emptyNote('لا إشعارات.')); return; }
-          n.items.forEach(function (x) {
-            notifBox.appendChild(el('div', { class: 'emp-row ag-notif' + (x.read ? '' : ' unread') }, [el('span', null, [
-              el('strong', { text: x.title }), el('span', { class: 'ag-notif-body', text: x.body }), el('span', { class: 'subtle', text: P.fmtWhen(x.created_at) }),
-            ])]));
-          });
-        }).catch(function (e) { UI.clear(notifBox); notifBox.appendChild(P.emptyNote(e.message)); });
-      }
-      P.render(wrap);
-      loadNotifs();
-    }).catch(function (e) { if (e.status !== 401) P.render(P.errorView(e, page)); });
+      data = r; loadedAt = Date.now();
+      view = { r: r, canWrite: r.mode !== 'off' };
+      draw(!!params && params.keep);
+    }).catch(function (e) {
+      if (e.status === 401) return;
+      if (view && e.network) { UI.toast('تعذّر التحديث: لا يوجد اتصال. تُعرض آخر بيانات محمّلة.', 'error'); draw(true); return; }
+      P.render(P.errorView(e, function () { page(); }));
+    });
   }
+  // تحديث تلقائي عند العودة للتطبيق أو رجوع الاتصال (إن كانت الصفحة مفتوحة)
+  function onAgentPage() { return /^#\/agent/.test(location.hash) && view; }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && onAgentPage() && Date.now() - loadedAt > 60000 && !document.querySelector('.modal')) page({ keep: true });
+  });
+  window.addEventListener('online', function () { if (onAgentPage() && !document.querySelector('.modal')) page({ keep: true }); });
+  window.addEventListener('offline', function () { if (onAgentPage() && !document.querySelector('.modal')) draw(true); });
 
   window.EmpAgent = { page: page };
 })();
