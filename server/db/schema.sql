@@ -592,3 +592,66 @@ CREATE TABLE IF NOT EXISTS asset_events (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_asset_events_asset ON asset_events(asset_id);
+
+-- متابعة شخصية بعد الاستبيان: رد الإدارة + أسئلة توضيح لموظف واحد (للاستبيان السري فقط، لا المجهول)
+CREATE TABLE IF NOT EXISTS survey_followups (
+  id           INTEGER PRIMARY KEY,
+  survey_id    INTEGER NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  response_id  INTEGER NOT NULL REFERENCES survey_responses(id) ON DELETE CASCADE,
+  employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  message      TEXT,
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+  created_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  answered_at  TEXT,
+  closed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_followups_employee ON survey_followups(employee_id, id);
+CREATE INDEX IF NOT EXISTS idx_followups_response ON survey_followups(response_id);
+CREATE INDEX IF NOT EXISTS idx_followups_survey ON survey_followups(survey_id, id);
+
+CREATE TABLE IF NOT EXISTS survey_followup_items (
+  id           INTEGER PRIMARY KEY,
+  followup_id  INTEGER NOT NULL REFERENCES survey_followups(id) ON DELETE CASCADE,
+  sort_order   INTEGER NOT NULL DEFAULT 0,
+  question     TEXT NOT NULL,
+  answer       TEXT,
+  answered_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_followup_items ON survey_followup_items(followup_id, sort_order);
+
+-- ═════ إدارة المناديب (المرحلة الأولى: قراءة فقط) ═════
+-- في الإنتاج: ag_* «عروض قراءة» (VIEWS) داخل مخطط hudhaifa_hr فوق جداول نظام المناديب القائم (مخطط public)
+-- تُنشأ بترحيل منفصل، وتعرض أعمدة آمنة فقط (لا رمز PIN ولا رقم بطاقة كامل). لا كتابة على نظام المناديب إطلاقاً.
+-- محلياً وفي الاختبارات: جداول بنفس الأسماء والأعمدة تُملأ ببيانات تجريبية.
+CREATE TABLE IF NOT EXISTS ag_users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, is_active BOOLEAN, last_login TEXT, account_number TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_companies (id TEXT PRIMARY KEY, name TEXT, account_number TEXT);
+CREATE TABLE IF NOT EXISTS ag_bank_accounts (id TEXT PRIMARY KEY, name TEXT, account_number TEXT, internal_account_number TEXT, company_id TEXT, financial_ceiling REAL, reset_time TEXT, card_holder TEXT, card_last4 TEXT);
+CREATE TABLE IF NOT EXISTS ag_debtors (id TEXT PRIMARY KEY, name TEXT, debt_amount REAL, region TEXT, phone TEXT, whatsapp TEXT, assigned_agents TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_transactions (id TEXT PRIMARY KEY, type TEXT, amount REAL, date TEXT, time TEXT, agent_id TEXT, company_id TEXT, bank_account_id TEXT, customer_id TEXT, customer_name TEXT,
+  from_agent_id TEXT, to_agent_id TEXT, expense_type TEXT, details TEXT, is_reversed BOOLEAN, reverses_id TEXT, approval_status TEXT, executed_by TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_ledger (id TEXT PRIMARY KEY, voucher_number TEXT, date TEXT, account_id TEXT, debit REAL, credit REAL, description TEXT, reference_id TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_balances (account_id TEXT PRIMARY KEY, balance REAL, last_updated TEXT);
+CREATE TABLE IF NOT EXISTS ag_failed_deposits (id TEXT PRIMARY KEY, date TEXT, time TEXT, bank_account_id TEXT, account_number TEXT, amount REAL, agent_id TEXT, status TEXT, refund_amount REAL,
+  rejection_reason TEXT, branch_name TEXT, region TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_transfer_requests (id TEXT PRIMARY KEY, from_user_id TEXT, to_user_id TEXT, amount REAL, reason TEXT, status TEXT, rejection_reason TEXT, created_at TEXT);
+-- المرحلة الرابعة: قيود المندوب (عرض في الإنتاج) + إشعارات تجريبية (محلياً فقط؛ الإنتاج يقرأ إشعارات النظام القديم عبر دالة)
+CREATE TABLE IF NOT EXISTS ag_user_limits (id TEXT PRIMARY KEY, allowed_companies TEXT, allowed_banks TEXT, allowed_users TEXT);
+CREATE TABLE IF NOT EXISTS ag_demo_notifications (id TEXT PRIMARY KEY, title TEXT, body TEXT, type TEXT, target TEXT, read_by TEXT, metadata TEXT, created_at TEXT);
+-- المرحلة الخامسة: حسابات المصروفات وسجل الإقفال اليومي (عروض في الإنتاج)
+CREATE TABLE IF NOT EXISTS ag_expense_accounts (id TEXT PRIMARY KEY, name TEXT, code TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS ag_daily_closings (id TEXT PRIMARY KEY, date TEXT, closing_data TEXT, created_at TEXT);
+-- ربط حساب المندوب (في نظام المناديب) بملفه الوظيفي في الموارد البشرية — جدول حقيقي في كل البيئات
+CREATE TABLE IF NOT EXISTS agent_links (
+  agent_id     TEXT PRIMARY KEY,
+  employee_id  INTEGER NOT NULL UNIQUE REFERENCES employees(id) ON DELETE CASCADE,
+  linked_by    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  linked_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+-- المرحلة الثالثة: ربط مستخدم لوحتنا بحساب إدارة (admin / admin_assistant) في نظام المناديب؛ العمليات تُنفّذ بهويته
+CREATE TABLE IF NOT EXISTS agent_operators (
+  admin_id    INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+  ag_user_id  TEXT NOT NULL UNIQUE,
+  linked_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  linked_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);

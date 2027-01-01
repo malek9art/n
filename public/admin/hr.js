@@ -231,8 +231,37 @@
         drawer.appendChild(body);
       }
 
+      // بطاقة المندوب (إن كان الموظف مربوطاً بحساب في نظام المناديب) — لمن يملك صلاحية إدارة المناديب
+      function agentCard(body, empId) {
+        var box = el('div');
+        body.appendChild(box);
+        api('/agents/by-employee/' + empId).then(function (r) {
+          var a = r.agent;
+          if (!a) return;
+          var nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+          var t = a.totals || {};
+          function tot(k) { return t[k] ? nf.format(t[k].amount) : '0'; }
+          box.appendChild(el('section', { class: 'card panel hr-agent' }, [
+            el('div', { class: 'panel-head' }, [
+              el('div', null, [el('h3', { text: 'حساب المندوب: ' + (a.user.display_name || a.user.username) }), el('p', { text: 'من نظام المناديب — آخر 30 يوماً (' + a.from + ' — ' + a.to + ')' })]),
+              el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { close(); K.go('agents-list', { id: a.user.id }); } }, [icon('external', 15), 'كشف الحساب']),
+            ]),
+            el('div', { class: 'hr-agent-grid' }, [
+              el('div', null, [el('span', { class: 'subtle', text: 'العهدة النقدية الآن' }), el('strong', { class: 'num' + (a.user.balance < 0 ? ' is-neg' : ''), dir: 'ltr', text: nf.format(a.user.balance) + ' ' + a.currency })]),
+              el('div', null, [el('span', { class: 'subtle', text: 'التحصيل' }), el('strong', { class: 'num', dir: 'ltr', text: tot('collection') })]),
+              el('div', null, [el('span', { class: 'subtle', text: 'الإيداع' }), el('strong', { class: 'num', dir: 'ltr', text: tot('deposit') })]),
+              el('div', null, [el('span', { class: 'subtle', text: 'المصروفات' }), el('strong', { class: 'num', dir: 'ltr', text: tot('expense') })]),
+            ]),
+            a.recent.length ? el('ul', { class: 'hr-agent-recent' }, a.recent.map(function (x) {
+              return el('li', null, [el('span', { class: 'num subtle', text: x.date }), el('span', { text: x.type_label }), el('span', { class: 'num', dir: 'ltr', text: nf.format(x.amount) })]);
+            })) : null,
+          ]));
+        }).catch(function () {});
+      }
+
       function profileTab(body, d, m) {
         var e = d.employee, p = d.profile || {};
+        if (can('view_agents')) agentCard(body, e.id);
         var edit = can('manage_hr');
         var f = {};
         function inp(k, v, attrs) { f[k] = input(v, Object.assign({ disabled: !edit }, attrs || {})); return f[k]; }

@@ -14,7 +14,7 @@ module.exports = [
     files: ['public/**/*.js'],
     languageOptions: {
       ecmaVersion: 2017, sourceType: 'script',
-      globals: { ...globals.browser, UI: 'readonly', ICONS: 'readonly', Chart: 'readonly', jsQR: 'readonly', APP_CONFIG: 'readonly', Charts: 'readonly', AccountDef: 'readonly', SurveyLogic: 'readonly', PdfExport: 'readonly', PwaInstall: 'readonly' },
+      globals: { ...globals.browser, UI: 'readonly', ICONS: 'readonly', Chart: 'readonly', jsQR: 'readonly', APP_CONFIG: 'readonly', Charts: 'readonly', AccountDef: 'readonly', SurveyLogic: 'readonly', PdfExport: 'readonly', PwaInstall: 'readonly', ImageEditor: 'readonly' },
     },
     rules: { 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }] },
   },

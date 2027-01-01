@@ -203,12 +203,14 @@
     { id: 'customers', label: 'سجلات العملاء', short: 'العملاء', sub: 'طلبات فتح الحساب والأرشيف', icon: 'id', home: 'customers', perm: 'view_customers' },
     { id: 'hr', label: 'الموارد البشرية', short: 'الموارد', sub: 'الموظفون والدوام والطلبات والعقود والرواتب', icon: 'briefcase', home: 'hr-home', perm: 'view_hr' },
     { id: 'assets', label: 'العهد والأصول', short: 'العهد', sub: 'الأصول الثابتة وعهد الموظفين', icon: 'store', home: 'assets-home', perm: 'view_assets' },
+    { id: 'agents', label: 'إدارة المناديب', short: 'المناديب', sub: 'التحصيل والإيداع وعهد المناديب', icon: 'smartphone', home: 'agents-home', perm: 'view_agents' },
   ];
   var NAV = [
     { group: 'النتائج', ws: 'surveys' },
     { id: 'overview', label: 'نظرة عامة', icon: 'home', perm: 'view_analytics', ws: 'surveys' },
     { id: 'analytics', label: 'التحليلات والإحصائيات', icon: 'chart', perm: 'view_analytics', ws: 'surveys' },
     { id: 'responses', label: 'إجابات الموظفين', icon: 'table', perm: 'view_responses', ws: 'surveys' },
+    { id: 'followups', label: 'المتابعات الشخصية', icon: 'message', perm: 'view_identities', ws: 'surveys' },
     { id: 'nominations', label: 'العلاقات الإيجابية', icon: 'heart', perm: 'view_analytics', ws: 'surveys' },
     { id: 'food', label: 'تحليل التغذية', icon: 'food', perm: 'view_analytics', ws: 'surveys' },
     { id: 'challenges', label: 'التحديات والملاحظات', icon: 'alert', perm: 'view_analytics', ws: 'surveys' },
@@ -240,6 +242,20 @@
     { id: 'assets-home', label: 'لوحة العهد والأصول', icon: 'home', perm: 'view_assets', ws: 'assets' },
     { id: 'assets', label: 'سجل الأصول الثابتة', icon: 'database', perm: 'view_assets', ws: 'assets' },
     { id: 'custody', label: 'العهد لدى الموظفين', icon: 'key', perm: 'view_assets', ws: 'assets' },
+    { group: 'المناديب', ws: 'agents' },
+    { id: 'agents-home', label: 'لوحة المناديب', icon: 'home', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-list', label: 'المناديب والربط', icon: 'users', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-tx', label: 'سجل العمليات', icon: 'list', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-perf', label: 'تقرير الأداء', icon: 'chart', perm: 'view_agents', ws: 'agents' },
+    { group: 'المتابعة', ws: 'agents' },
+    { id: 'agents-alerts', label: 'التنبيهات', icon: 'bell', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-banks', label: 'البنوك والسقوف', icon: 'wallet', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-statements', label: 'كشوف الشركات والبنوك', icon: 'file', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-debtors', label: 'المديونون', icon: 'database', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-issues', label: 'الإيداعات الفاشلة والتحويلات', icon: 'alert', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-master', label: 'البيانات الأساسية', icon: 'database', perm: 'view_agents', ws: 'agents' },
+    { id: 'agents-journal', label: 'القيود والإقفال اليومي', icon: 'file', perm: 'journal_agents', ws: 'agents' },
+    { id: 'agents-operators', label: 'مشغّلو العمليات', icon: 'key', perm: 'manage_admins', ws: 'agents' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
@@ -718,10 +734,11 @@
   function openResponse(id, onChange) {
     var backdrop = el('div', { class: 'drawer-backdrop' });
     var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'تفاصيل الإجابة' }, loading());
-    function close() { backdrop.remove(); drawer.remove(); document.removeEventListener('keydown', onKey); }
+    function close() { backdrop.remove(); drawer.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', close); }
     function onKey(e) { if (e.key === 'Escape') close(); }
     backdrop.addEventListener('click', close);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', close);
     document.body.appendChild(backdrop);
     document.body.appendChild(drawer);
     api('/responses/' + id).then(function (d) {
@@ -772,10 +789,146 @@
         });
         body.insertBefore(el('section', { class: 'card review-box' }, [el('strong', { text: 'حالة المراجعة' }), el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, [sel, save]), note]), body.firstChild);
       }
+      // المتابعة الشخصية أعلى الإجابات (بعد حالة المراجعة) لتكون في متناول المراجِع
+      if (d.identity_visible && can('view_identities')) {
+        var rb = body.querySelector('.review-box');
+        body.insertBefore(followupBox(d, onChange), rb ? rb.nextSibling : body.firstChild);
+      }
       drawer.appendChild(tabs);
       drawer.appendChild(body);
     }).catch(function (e) { clear(drawer); drawer.appendChild(errorBox(e)); });
   }
+
+  // ───────────── المتابعة الشخصية: رد الإدارة + أسئلة توضيح يجيب عنها الموظف من البوابة ─────────────
+  var FOLLOWUP = { open: ['بانتظار إجابة الموظف', 'badge-warning'], answered: ['أجاب الموظف', 'badge-success'], closed: ['مغلقة', ''] };
+  function followupCard(f, onClose) {
+    var card = el('div', { class: 'fu-item' }, [
+      el('div', { class: 'fu-head' }, [
+        badge(FOLLOWUP, f.status),
+        el('span', { class: 'subtle', text: fmtDate(f.created_at, true) + (f.created_by_name ? ' · ' + f.created_by_name : '') }),
+        f.answered_at && f.questions ? el('span', { class: 'subtle', text: 'أجاب ' + fmtDate(f.answered_at, true) }) : null,
+      ]),
+      f.message ? el('div', { class: 'fu-msg' }, [el('span', { class: 'fu-label', text: 'رد الإدارة' }), el('p', { text: f.message })]) : null,
+    ]);
+    f.items.forEach(function (it, i) {
+      card.appendChild(el('div', { class: 'qa long' }, [
+        el('div', { class: 'q', text: (i + 1) + '. ' + it.question }),
+        el('div', { class: 'a' + (it.answer ? '' : ' subtle'), text: it.answer || (f.status === 'closed' ? 'لم يُجب' : 'لم يُجب بعد') }),
+      ]));
+    });
+    if (f.status !== 'closed' && can('review_responses')) {
+      var b = el('button', { class: 'btn btn-ghost btn-sm', text: 'إغلاق المتابعة' });
+      b.addEventListener('click', function () {
+        UI.setBusy(b, true);
+        api('/followups/' + f.id + '/close', { method: 'POST', body: {} }).then(function () { UI.toast('أُغلقت المتابعة.', 'success'); onClose(); })
+          .catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(b, false); });
+      });
+      card.appendChild(el('div', { class: 'fu-actions' }, b));
+    }
+    return card;
+  }
+  function followupBox(d, onChange) {
+    var box = el('section', { class: 'card answer-section fu-box' }, [el('h4', null, [icon('message', 18), 'المتابعة الشخصية'])]);
+    var content = el('div', null, loading());
+    box.appendChild(content);
+    function load() {
+      api('/responses/' + d.id + '/followups').then(function (r) {
+        clear(content);
+        if (!r.eligible) { content.appendChild(el('p', { class: 'subtle', text: r.reason })); return; }
+        content.appendChild(el('p', { class: 'subtle', text: 'أرسل رداً للموظف وأسئلة لتوضيح ما لم يكن واضحاً في إجاباته. تصله في بوابة الموظف مع إشعار، ويجيب عنها هناك.' }));
+        if (!r.has_portal_account) content.appendChild(el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: 'ليس لهذا الموظف حساب مفعّل في بوابة الموظف؛ أنشئ له حساباً من «ملفات الموظفين وحسابات البوابة» ليتمكن من القراءة والإجابة.' })]));
+        r.items.forEach(function (f) { content.appendChild(followupCard(f, function () { load(); if (onChange) onChange(); })); });
+        if (can('review_responses')) content.appendChild(followupForm(d, function () { load(); if (onChange) onChange(); }));
+      }).catch(function (e) { clear(content); content.appendChild(errorBox(e, load)); });
+    }
+    load();
+    return box;
+  }
+  function followupForm(d, done) {
+    var msg = el('textarea', { class: 'textarea', maxlength: 2000, placeholder: 'رد الإدارة على الموظف (اختياري)', 'aria-label': 'رد الإدارة' });
+    var list = el('div', { class: 'fu-qs' });
+    function addQ(v) {
+      if (list.children.length >= 12) { UI.toast('الحد الأقصى 12 سؤالاً.', 'error'); return; }
+      var inp = el('textarea', { class: 'textarea fu-q-input', maxlength: 500, rows: 2, placeholder: 'سؤال توضيحي' , 'aria-label': 'سؤال توضيحي' });
+      inp.value = v || '';
+      var rm = el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'حذف السؤال' }, icon('x', 16));
+      var row = el('div', { class: 'fu-q-row' }, [inp, rm]);
+      rm.addEventListener('click', function () { row.remove(); });
+      list.appendChild(row);
+      return inp;
+    }
+    addQ('');
+    var add = el('button', { type: 'button', class: 'btn btn-secondary btn-sm' }, [icon('plus', 15), el('span', { text: 'إضافة سؤال' })]);
+    add.addEventListener('click', function () { var i = addQ(''); if (i) i.focus(); });
+    var send = el('button', { type: 'button', class: 'btn btn-primary btn-sm' }, [icon('message', 15), el('span', { text: 'إرسال للموظف' })]);
+    send.addEventListener('click', function () {
+      var qs = Array.prototype.map.call(list.querySelectorAll('.fu-q-input'), function (x) { return x.value.trim(); }).filter(Boolean);
+      if (!msg.value.trim() && !qs.length) { UI.toast('اكتب الرد أو سؤالاً واحداً على الأقل.', 'error'); return; }
+      UI.modal({
+        title: 'إرسال المتابعة إلى ' + d.display_name,
+        body: el('p', { text: 'سيصل الرد' + (qs.length ? ' و' + qs.length + ' من الأسئلة' : '') + ' إلى الموظف في بوابة الموظف مع إشعار. لا يمكن التراجع عن الإرسال، لكن يمكنك إغلاق المتابعة لاحقاً.' }),
+        actions: [
+          { label: 'إلغاء', class: 'btn-ghost' },
+          { label: 'إرسال', class: 'btn-primary', onClick: function () {
+            return api('/responses/' + d.id + '/followups', { method: 'POST', body: { message: msg.value, questions: qs } })
+              .then(function (r) { UI.toast(r.has_portal_account ? 'أُرسلت المتابعة إلى الموظف.' : 'حُفظت المتابعة، لكن الموظف ليس لديه حساب مفعّل في البوابة بعد.', r.has_portal_account ? 'success' : 'error'); done(); })
+              .catch(function (e) { UI.toast(e.message, 'error'); return false; });
+          } },
+        ],
+      });
+    });
+    return el('div', { class: 'fu-form' }, [el('strong', { text: 'متابعة جديدة' }), msg, el('span', { class: 'fu-label', text: 'أسئلة التوضيح' }), list, el('div', { class: 'fu-actions' }, [add, send])]);
+  }
+
+  // ───────────── صفحة كل المتابعات ─────────────
+  PAGES.followups = function (page) {
+    getAnalytics().then(function (a) {
+      var status = '';
+      clear(page);
+      page.appendChild(pageHead('المتابعات الشخصية', 'ردود الإدارة وأسئلة التوضيح المرسلة للموظفين بعد الاستبيان، وإجاباتهم. افتح أي إجابة من «إجابات الموظفين» لإرسال متابعة جديدة.'));
+      if (a.survey.identity_mode === 'anonymous') { page.appendChild(emptyState('غير متاحة لهذا الاستبيان', 'الاستبيان مجهول الهوية؛ لا يمكن مراسلة أصحاب الإجابات.', 'eye')); return; }
+      var kpis = el('div', { class: 'grid grid-3 fu-kpis' });
+      var seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'تصفية المتابعات' });
+      var card = el('div', { class: 'card' });
+      page.appendChild(kpis);
+      page.appendChild(el('div', { class: 'card filters' }, seg));
+      page.appendChild(card);
+      [['', 'الكل'], ['open', 'بانتظار الإجابة'], ['answered', 'أجاب الموظف'], ['closed', 'مغلقة']].forEach(function (o) {
+        var b = el('button', { type: 'button', class: 'btn btn-sm ' + (o[0] === status ? 'btn-primary' : 'btn-ghost'), text: o[1] });
+        b.addEventListener('click', function () { status = o[0]; Array.prototype.forEach.call(seg.children, function (x) { x.className = 'btn btn-sm btn-ghost'; }); b.className = 'btn btn-sm btn-primary'; load(); });
+        seg.appendChild(b);
+      });
+      function load() {
+        clear(card); card.appendChild(loading());
+        api('/surveys/' + a.survey.id + '/followups' + (status ? '?status=' + status : '')).then(function (r) {
+          clear(kpis);
+          kpis.appendChild(kpi('بانتظار إجابة الموظف', 'clock', r.counts.open));
+          kpis.appendChild(kpi('أجاب الموظف', 'check', r.counts.answered));
+          kpis.appendChild(kpi('مغلقة', 'inbox', r.counts.closed));
+          clear(card);
+          if (!r.items.length) { card.appendChild(emptyState('لا توجد متابعات', 'افتح إجابة موظف من «إجابات الموظفين» واكتب له رداً وأسئلة توضيح.', 'message')); return; }
+          var tb = el('tbody');
+          r.items.forEach(function (f) {
+            var tr = el('tr', { class: 'clickable', tabindex: '0' }, [
+              el('td', { class: 'cell-main', 'data-label': 'الموظف' }, [el('strong', { text: f.employee_name }), el('div', { class: 'subtle', text: [f.employee_number, f.job_title].filter(Boolean).join(' · ') })]),
+              el('td', { 'data-label': 'الحالة' }, badge(FOLLOWUP, f.status)),
+              el('td', { class: 'num', 'data-label': 'الإجابات', text: f.question_count ? f.answer_count + ' / ' + f.question_count : 'رد فقط' }),
+              el('td', { 'data-label': 'أُرسلت', text: fmtDate(f.created_at, true) }),
+              el('td', { 'data-label': 'أجاب', text: f.answered_at && f.question_count ? fmtDate(f.answered_at, true) : '—' }),
+            ]);
+            var open = function () { openResponse(f.response_id, load); };
+            tr.addEventListener('click', open);
+            tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+            tb.appendChild(tr);
+          });
+          card.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table-stack' }, [
+            el('thead', null, el('tr', null, ['الموظف', 'الحالة', 'الإجابات', 'أُرسلت', 'أجاب'].map(function (h) { return el('th', { text: h }); }))), tb,
+          ])));
+        }).catch(function (e) { clear(card); card.appendChild(errorBox(e, load)); });
+      }
+      load();
+    }).catch(function (e) { clear(page); page.appendChild(errorBox(e)); });
+  };
 
   // ───────────── nominations ─────────────
   PAGES.nominations = function (page) {
@@ -1406,7 +1559,7 @@
     var name = el('input', { class: 'input', value: u ? u.full_name : '', maxlength: 120 });
     var role = el('select', { class: 'select' }, [['owner', 'مالك النظام'], ['manager', 'مدير'], ['analyst', 'محلل']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     role.value = u ? u.role : 'manager';
-    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة']];
+    var SCOPE_OPTS = [['surveys', 'الاستبيانات والتحليلات'], ['customers', 'سجلات العملاء'], ['hr', 'الموارد البشرية'], ['payroll', 'الرواتب (يتطلب الموارد البشرية)'], ['assets', 'العهد والأصول الثابتة'], ['agents', 'إدارة المناديب'], ['agent_journal', 'القيود اليدوية والإقفال (يتطلب إدارة المناديب)']];
     var boxes = {};
     var scope = el('div', { class: 'scope-boxes' }, SCOPE_OPTS.map(function (o) {
       var cb = el('input', { type: 'checkbox', value: o[0] });
@@ -1566,6 +1719,13 @@
   }
 
   PAGES.customers = function (page, params) {
+    // فتح سجل بعينه مباشرة (#/customers?open=ID) — مثلاً بعد حفظ تعديل البيانات
+    if (params && /^\d+$/.test(params.open || '')) {
+      var openId = Number(params.open);
+      params = Object.assign({}, params); delete params.open;
+      try { history.replaceState(null, '', '#/customers'); } catch (e) { /* ignore */ }
+      setTimeout(function () { openCustomer(openId, function () { load(); }); }, 0);
+    }
     var f = Object.assign({ status: 'open', page: 1 }, params);
     var first = true;
     var listCard = el('div', { class: 'card' });
@@ -1768,6 +1928,35 @@
 
   function docUrl(cid, did, download) { return '/api/admin/customers/' + cid + '/documents/' + did + (download ? '?download=1' : ''); }
 
+  /** تجهيز ملف للرفع: الصور تُصغَّر وتُحوَّل إلى JPEG، وملفات PDF تُرسل كما هي (حتى 2.5 ميجابايت). */
+  function prepareUpload(file) {
+    function read(blob) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(String(r.result)); }; r.onerror = function () { rej(new Error('تعذّرت قراءة الملف')); }; r.readAsDataURL(blob); }); }
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      if (file.size > 2.5 * 1024 * 1024) return Promise.reject(new Error('حجم ملف PDF يتجاوز 2.5 ميجابايت'));
+      return read(file).then(function (data) { return { name: file.name, data: data }; });
+    }
+    if (!/^image\//.test(file.type)) return Promise.reject(new Error('الأنواع المسموحة: صور أو PDF'));
+    return read(file).then(function (src) {
+      return new Promise(function (resolve, reject) {
+        var img = new Image();
+        img.onload = function () {
+          var out, size, tries = [[2000, 0.85], [1800, 0.8], [1600, 0.75], [1400, 0.7]];
+          for (var t = 0; t < tries.length; t++) {
+            var k = Math.min(1, tries[t][0] / Math.max(img.naturalWidth, img.naturalHeight));
+            var c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+            var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', tries[t][1]);
+            size = Math.round((out.length - out.indexOf(',') - 1) * 3 / 4);
+            if (size < 1200 * 1024) break;
+          }
+          resolve({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', data: out });
+        };
+        img.onerror = function () { reject(new Error('تعذّرت قراءة الصورة')); };
+        img.src = src;
+      });
+    });
+  }
+
   function openCustomer(id, onChange) {
     var backdrop = el('div', { class: 'drawer-backdrop' });
     var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'سجل العميل' }, loading());
@@ -1791,6 +1980,7 @@
           badge(CSTATUS, d.status),
         ])]),
         d.can_manage && AccountDef.waNumber(d.whatsapp || d.phone) ? el('button', { class: 'btn btn-ghost btn-icon btn-sm wa-btn', title: 'رسالة واتساب للعميل', 'aria-label': 'رسالة واتساب للعميل', onclick: function () { waDialog(d, d.status, d.review_note); } }, icon('whatsapp', 18)) : null,
+        d.can_manage ? el('a', { class: 'btn btn-secondary btn-sm', href: '/open-account?staff=1&edit=' + d.id, title: 'تعديل بيانات العميل وتصحيحها' }, [icon('edit', 16), 'تعديل']) : null,
         el('a', { class: 'btn btn-secondary btn-sm', href: '/admin/report.html?customer=' + d.id + '&download=1', target: '_blank', rel: 'noopener', title: 'تنزيل ملف العميل PDF' }, [icon('download', 16), 'PDF']),
         el('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'إغلاق', onclick: close }, icon('x', 18)),
       ]));
@@ -1820,11 +2010,11 @@
         el('div', { class: 'qa' }, [el('div', { class: 'q', text: 'مصدر الطلب' }), el('div', { class: 'a', text: d.source === 'staff' ? 'أُدخل بواسطة موظف' : 'نموذج إلكتروني' })])]));
 
       var hist = el('section', { class: 'card answer-section' }, [el('h4', null, [icon('clock', 18), 'سجل الإجراءات'])]);
-      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', whatsapp_sent: 'رسالة واتساب للعميل' };
+      var EV = { submitted: 'استلام الطلب', status_changed: 'تغيير الحالة', note: 'ملاحظة', account_number_set: 'تسجيل رقم الحساب', document_added: 'إرفاق مستند', document_edited: 'تحرير صورة مستند', data_edited: 'تعديل البيانات', whatsapp_sent: 'رسالة واتساب للعميل' };
       d.events.forEach(function (e) {
         var what = EV[e.action] || e.action;
         if (e.action === 'status_changed') what += ': ' + (e.from_label || '—') + ' ← ' + e.to_label;
-        hist.appendChild(el('div', { class: 'timeline-item' }, [el('div', null, [el('strong', { text: what }), e.note ? el('div', { class: 'muted', text: e.note }) : null]),
+        hist.appendChild(el('div', { class: 'timeline-item' }, [el('div', null, [el('strong', { text: what }), e.note ? el('div', { class: 'muted' + (e.action === 'data_edited' ? ' pre-line' : ''), text: e.note }) : null]),
           el('small', { class: 'subtle', text: fmtDate(e.created_at, true) + (e.admin_name ? ' · ' + e.admin_name : '') })]));
       });
       body.appendChild(hist);
@@ -1871,38 +2061,151 @@
       if (!d.documents.length) grid.appendChild(el('p', { class: 'subtle', text: 'لا توجد مستندات مرفقة.' }));
       d.documents.forEach(function (doc) {
         var isImg = /^image\//.test(doc.mime);
-        grid.appendChild(el('a', { class: 'doc', href: docUrl(d.id, doc.id), target: '_blank', rel: 'noopener', title: 'فتح المستند' }, [
-          isImg ? el('img', { src: docUrl(d.id, doc.id), alt: doc.label || '', loading: 'lazy' }) : el('span', { class: 'doc-icon' }, [icon('file', 28), 'PDF']),
-          el('strong', { text: doc.label || doc.kind }),
-          el('small', { text: Math.max(1, Math.round(doc.size / 1024)) + ' KB · ' + fmtDate(doc.created_at) + (doc.uploaded_by_name ? ' · ' + doc.uploaded_by_name : '') }),
+        var name = doc.label || doc.kind;
+        grid.appendChild(el('div', { class: 'doc-card' }, [
+          el('a', { class: 'doc', href: docUrl(d.id, doc.id), target: '_blank', rel: 'noopener', title: 'فتح المستند' }, [
+            isImg ? el('img', { src: docUrl(d.id, doc.id), alt: name, loading: 'lazy' }) : el('span', { class: 'doc-icon' }, [icon('file', 28), 'PDF']),
+            el('strong', { text: name }),
+            el('small', { text: Math.max(1, Math.round(doc.size / 1024)) + ' KB · ' + fmtDate(doc.created_at) + (doc.uploaded_by_name ? ' · ' + doc.uploaded_by_name : '') }),
+          ]),
+          d.can_manage && isImg && window.ImageEditor ? el('button', { class: 'btn btn-ghost btn-sm doc-edit', type: 'button', 'aria-label': 'تحرير صورة ' + name, onclick: function () { editDoc(d, doc, name); } }, [icon('edit', 15), 'تحرير']) : null,
         ]));
       });
       box.appendChild(grid);
       if (d.can_manage) {
-        var file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf', hidden: true });
-        var label = el('input', { class: 'input input-sm', placeholder: 'وصف المستند (مثال: عقد فتح الحساب الموقّع)', maxlength: 120, style: 'flex:1;min-width:200px' });
-        var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { file.click(); } }, [icon('upload', 16), 'إرفاق مستند']);
+        var file = el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, hidden: true, 'aria-label': 'اختيار مستندات' });
+        var label = el('input', { class: 'input input-sm', placeholder: 'وصف المستند (اختياري — يُستخدم اسم الملف إن تُرك فارغاً)', maxlength: 120, style: 'flex:1;min-width:200px', 'aria-label': 'وصف المستند' });
+        var btn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: function () { file.click(); } }, [icon('upload', 16), 'إرفاق مستندات']);
+        var progress = el('div', { class: 'hint', role: 'status' });
         file.addEventListener('change', function () {
-          var fl = file.files && file.files[0];
-          if (!fl) return;
-          if (fl.size > 2.5 * 1024 * 1024) { UI.toast('حجم الملف يتجاوز 2.5 ميجابايت.', 'error'); file.value = ''; return; }
+          var files = Array.prototype.slice.call(file.files || []);
+          file.value = '';
+          if (!files.length) return;
+          if (files.length > 15) { UI.toast('الحد 15 ملفاً في المرة الواحدة.', 'error'); return; }
           UI.setBusy(btn, true, 'جارٍ الرفع…');
-          var rd = new FileReader();
-          rd.onload = function () {
-            api('/customers/' + d.id + '/documents', { method: 'POST', body: { kind: 'other', label: label.value || fl.name, document: { name: fl.name, data: String(rd.result) } } })
-              .then(function () { UI.toast('تم إرفاق المستند.', 'success'); changed(); load(); })
-              .catch(function (e) { UI.toast(e.message, 'error'); UI.setBusy(btn, false); file.value = ''; });
-          };
-          rd.readAsDataURL(fl);
+          var ok = 0, failed = [], base = label.value.trim();
+          files.reduce(function (p, fl, i) {
+            return p.then(function () {
+              progress.textContent = 'جارٍ رفع ' + (i + 1) + ' من ' + files.length + ': ' + fl.name;
+              return prepareUpload(fl).then(function (doc) {
+                var lbl = base ? (files.length > 1 ? base + ' (' + (i + 1) + ')' : base) : fl.name.replace(/\.[^.]+$/, '');
+                return api('/customers/' + d.id + '/documents', { method: 'POST', body: { kind: 'other', label: lbl.slice(0, 120), document: doc } });
+              }).then(function () { ok++; }).catch(function (e) { failed.push(fl.name + ' — ' + e.message); });
+            });
+          }, Promise.resolve()).then(function () {
+            progress.textContent = '';
+            if (ok) { UI.toast('تم إرفاق ' + ok + (ok === 1 ? ' مستند.' : ' مستندات.'), 'success'); changed(); }
+            if (failed.length) UI.toast('تعذّر رفع: ' + failed.join('؛ '), 'error');
+            if (ok) load(); else UI.setBusy(btn, false);
+          });
         });
         box.appendChild(el('div', { style: 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap' }, [label, btn, file]));
+        box.appendChild(progress);
+        box.appendChild(el('p', { class: 'hint', text: 'يمكن اختيار عدة ملفات معاً (صور أو PDF). تُصغَّر الصور تلقائياً قبل الرفع.' }));
       }
       return box;
+    }
+    function editDoc(d, doc, name) {
+      ImageEditor.open({ src: docUrl(d.id, doc.id), title: name + ' — ' + d.full_name, onSave: function (r) {
+        return api('/customers/' + d.id + '/documents/' + doc.id + '/edited', { method: 'POST', body: { document: { name: 'edited.jpg', data: r.data }, operations: r.ops } });
+      } }).then(function (r) {
+        if (!r) return;
+        UI.toast('حُفظت النسخة المعدّلة، والأصل محفوظ كما هو.', 'success'); changed(); load();
+      });
     }
     load();
   }
 
   // ───────────── share links ─────────────
+  // ───────────── مشاركة الاستبيان مع موظف بعينه: رسالة واحدة فيها الرابط وبيانات الدخول ─────────────
+  function copyText(text, okMsg) {
+    return (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))
+      .then(function () { UI.toast(okMsg || 'تم النسخ.', 'success'); })
+      .catch(function () { window.prompt('انسخ النص:', text); });
+  }
+  function shareWithEmployee(survey, base) {
+    var needCode = !survey.settings || survey.settings.verification_mode !== 'number';
+    var sel = el('select', { class: 'select', id: 'shareEmp', 'aria-label': 'اختر الموظف' }, el('option', { value: '', text: 'جارٍ تحميل الموظفين…' }));
+    var note = el('div', { class: 'share-note', hidden: true });
+    var gen = el('button', { type: 'button', class: 'btn btn-primary', disabled: true }, [icon('message', 16), el('span', { text: 'إنشاء رسالة الدخول' })]);
+    var out = el('div', { class: 'share-out', hidden: true });
+    var emps = [];
+    function chosen() { var id = Number(sel.value); return emps.filter(function (e) { return e.id === id; })[0] || null; }
+    function message(e, code) {
+      var link = base + '/survey?n=' + encodeURIComponent(e.employee_number);
+      var lines = [
+        'السلام عليكم ' + e.full_name + '،',
+        'ندعوك للمشاركة في «' + survey.title + '».',
+        '',
+        'رابط الاستبيان: ' + link,
+        'الرقم الوظيفي: ' + e.employee_number,
+      ];
+      if (code) lines.push('رمز الدخول: ' + code);
+      lines.push('');
+      lines.push(survey.identity_mode === 'anonymous'
+        ? 'الاستبيان مجهول الهوية: لا تُربط إجاباتك باسمك.'
+        : 'إجاباتك سرية ولا يطّلع عليها إلا المخوّلون في الإدارة.');
+      if (code) lines.push('رمز الدخول خاص بك، فلا تشاركه مع أحد.');
+      return lines.join('\n');
+    }
+    function show(e, code) {
+      clear(out);
+      var text = message(e, code);
+      var ta = el('textarea', { class: 'textarea share-text', readonly: true, rows: 10, 'aria-label': 'نص الرسالة', dir: 'rtl' });
+      ta.value = text;
+      var copy = el('button', { type: 'button', class: 'btn btn-primary btn-sm' }, [icon('copy', 15), el('span', { text: 'نسخ الرسالة' })]);
+      copy.addEventListener('click', function () { copyText(text, 'تم نسخ الرسالة. الصقها في محادثة الموظف.'); });
+      var wa = el('a', { class: 'btn btn-secondary btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, [icon('whatsapp', 15), el('span', { text: 'إرسال عبر واتساب' })]);
+      out.appendChild(ta);
+      out.appendChild(el('div', { class: 'link-actions' }, [copy, wa]));
+      if (code) out.appendChild(el('p', { class: 'link-note' }, [icon('lock', 14), el('span', { text: 'يظهر الرمز هنا مرة واحدة فقط لأنه يُحفظ مشفّراً. انسخ الرسالة الآن؛ إن فقدتها أنشئ رمزاً جديداً.' })]));
+      out.hidden = false;
+      ta.focus(); ta.select();
+    }
+    sel.addEventListener('change', function () {
+      out.hidden = true; clear(out);
+      var e = chosen();
+      gen.disabled = !e;
+      note.hidden = true; clear(note);
+      if (!e) return;
+      var warn = [];
+      if (e.participated) warn.push('شارك هذا الموظف في الاستبيان مسبقاً.');
+      if (needCode) warn.push('سيُنشأ له رمز دخول جديد ويتوقف رمزه السابق.');
+      if (warn.length) { note.appendChild(icon(e.participated ? 'alert' : 'info', 16)); note.appendChild(el('span', { text: warn.join(' ') })); note.hidden = false; note.className = 'share-note ' + (e.participated ? 'warn' : ''); }
+    });
+    gen.addEventListener('click', function () {
+      var e = chosen();
+      if (!e) return;
+      if (!needCode) { show(e, null); return; }
+      UI.setBusy(gen, true);
+      api('/employees/access-codes', { method: 'POST', body: { ids: [e.id] } }).then(function (r) {
+        var it = r.items && r.items[0];
+        if (!it) throw new Error('تعذّر إنشاء رمز الدخول.');
+        e.has_code = true;
+        show(e, it.access_code);
+      }).catch(function (err) { UI.toast(err.message, 'error'); })
+        .then(function () { UI.setBusy(gen, false); });
+    });
+    api('/employees?survey=' + survey.id).then(function (r) {
+      emps = r.items.filter(function (e) { return e.is_active; });
+      clear(sel);
+      sel.appendChild(el('option', { value: '', text: emps.length ? 'اختر الموظف…' : 'لا يوجد موظفون نشطون' }));
+      emps.forEach(function (e) {
+        sel.appendChild(el('option', { value: String(e.id), text: e.full_name + ' — ' + e.employee_number + (e.participated ? ' (شارك)' : '') }));
+      });
+    }).catch(function (err) { clear(sel); sel.appendChild(el('option', { value: '', text: err.message })); });
+    var statusWarn = survey.status !== 'open' ? el('div', { class: 'alert alert-warning' }, [icon('alert', 18), el('span', { text: 'الاستبيان ليس مفتوحاً حالياً؛ لن يتمكن الموظف من الإجابة حتى تفتحه من «إدارة الاستبيانات».' })]) : null;
+    return el('section', { class: 'card share-card' }, [
+      el('div', { class: 'link-head' }, [el('span', { class: 'icon-badge' }, icon('users', 20)), el('div', null, [
+        el('h3', { text: 'مشاركة الاستبيان مع موظف' }),
+        el('p', { class: 'muted', text: needCode ? 'اختر الموظف لتحصل على رسالة واحدة جاهزة للنسخ فيها الرابط ورقمه الوظيفي ورمز دخول جديد.' : 'اختر الموظف لتحصل على رسالة واحدة جاهزة للنسخ فيها الرابط ورقمه الوظيفي.' }),
+      ])]),
+      statusWarn,
+      el('div', { class: 'share-row' }, [sel, gen]),
+      note, out,
+    ]);
+  }
+
   PAGES['customer-links'] = function (page) { PAGES.links(page, null, 'customers'); };
   PAGES['hr-links'] = function (page) { PAGES.links(page, null, 'hr'); };
   PAGES.links = function (page, params, which) {
@@ -1942,6 +2245,7 @@
     grid.appendChild(linkCard('لوحة التحكم (الرابط الأساسي)', 'يتطلب اسم مستخدم وكلمة مرور.', '/', 'shield', el('span', { class: 'badge badge-navy', text: 'محمي بكلمة مرور' }),
       'للإدارة فقط — لا تنشره للعامة. الدخول يتطلب حساباً مخوّلاً وكل العمليات تُسجَّل.', { noQr: true }));
     page.appendChild(grid);
+    if (which === 'surveys' && survey && can('manage_employees')) page.appendChild(shareWithEmployee(survey, base));
     if (which === 'customers' && can('view_customers')) {
       api('/customers?page_size=5').then(function (r) { formBadge.className = 'badge badge-dot ' + (r.form_open ? 'badge-success' : 'badge-warning'); formBadge.textContent = r.form_open ? 'يستقبل الطلبات' : 'متوقف'; }).catch(function () { formBadge.remove(); });
     } else formBadge.remove();
@@ -1957,6 +2261,7 @@
   if (window.AdminAttendance) window.AdminAttendance(KIT);
   if (window.AdminPayroll) window.AdminPayroll(KIT);
   if (window.AdminAssets) window.AdminAssets(KIT);
+  if (window.AdminAgents) window.AdminAgents(KIT);
 
   if (window.PwaInstall) PwaInstall.init({ app: 'لوحة التحكم', key: 'admin' });
   // ───────────── boot ─────────────

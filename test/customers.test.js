@@ -184,6 +184,54 @@ test('نموذج فتح الحساب وسجلات العملاء', async (t) => 
     assert.equal((await srv.db.prepare('SELECT source FROM customer_applications WHERE reference = ?').get(staff.body.reference)).source, 'staff');
   });
 
+  await t.test('تعديل بيانات السجل وتصحيحها مع حفظ ما تغيّر في السجل', async () => {
+    assert.equal((await analyst.get(`/api/admin/customers/${firstId}/data`)).status, 403);
+    const cur = await manager.get(`/api/admin/customers/${firstId}/data`);
+    assert.equal(cur.status, 200, cur.text);
+    assert.equal(cur.body.data.full_name, 'خالد محمد علي اليمني');
+    const data = { ...cur.body.data, full_name: 'خالد محمد علي اليمنى', city: 'صنعاء', id_expiry_date: isoYearsAgo(1) };
+    delete data.consent; // الإقرار لا يُعدَّل ويبقى كما وقّعه العميل
+    assert.equal((await analyst.put(`/api/admin/customers/${firstId}/data`, { data })).status, 403);
+    const bad = await manager.put(`/api/admin/customers/${firstId}/data`, { data: { ...data, phone: '12' } });
+    assert.equal(bad.status, 400);
+    assert.ok(bad.body.fields.phone);
+    const r = await manager.put(`/api/admin/customers/${firstId}/data`, { data });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.changed, 3, 'الاسم والمدينة وتاريخ الانتهاء (المنتهي مقبول عند تصحيح سجل قديم)');
+    const row = await srv.db.prepare('SELECT full_name, data FROM customer_applications WHERE id = ?').get(firstId);
+    assert.equal(row.full_name, 'خالد محمد علي اليمنى');
+    assert.equal(JSON.parse(row.data).consent, true);
+    assert.equal(JSON.parse(row.data).city, 'صنعاء');
+    const ev = await srv.db.prepare("SELECT note FROM customer_events WHERE application_id = ? AND action = 'data_edited'").get(firstId);
+    assert.match(ev.note, /عدن ← صنعاء/);
+    assert.ok(await srv.db.prepare("SELECT 1 FROM admin_activity_logs WHERE action = 'customer_data_edited'").get());
+    const same = await manager.put(`/api/admin/customers/${firstId}/data`, { data });
+    assert.equal(same.body.changed, 0);
+    assert.equal((await manager.put('/api/admin/customers/999999/data', { data })).status, 404);
+  });
+
+  await t.test('محرر الصور: النسخة المعدّلة تُحفظ مستنداً جديداً ويبقى الأصل', async () => {
+    const docs = await srv.db.prepare('SELECT id, kind, mime FROM customer_documents WHERE application_id = ? ORDER BY id').all(firstId);
+    const img = docs.find((d) => d.kind === 'doc_id_front');
+    const pdf = docs.find((d) => d.mime === 'application/pdf');
+    const url = `/api/admin/customers/${firstId}/documents/${img.id}/edited`;
+    assert.equal((await analyst.post(url, { document: { name: 'e.jpg', data: JPG } })).status, 403);
+    assert.equal((await manager.post(url, { document: { name: 'e.pdf', data: PDF } })).status, 400, 'الناتج يجب أن يكون صورة');
+    assert.equal((await manager.post(`/api/admin/customers/${firstId}/documents/${pdf.id}/edited`, { document: { name: 'e.jpg', data: JPG } })).status, 400, 'ملفات PDF لا تُحرَّر');
+    const r = await manager.post(url, { document: { name: 'e.jpg', data: JPG }, operations: ['تدوير 90°', 'قص'] });
+    assert.equal(r.status, 201, r.text);
+    const nd = await srv.db.prepare('SELECT kind, label, mime FROM customer_documents WHERE id = ?').get(r.body.id);
+    assert.equal(nd.kind, 'doc_id_front');
+    assert.equal(nd.mime, 'image/jpeg');
+    assert.match(nd.label, /\(معدّلة\)$/);
+    assert.ok(await srv.db.prepare('SELECT 1 FROM customer_documents WHERE id = ?').get(img.id), 'الأصل محفوظ');
+    // تحرير النسخة المعدّلة مرة أخرى لا يكرر اللاحقة
+    const r2 = await manager.post(`/api/admin/customers/${firstId}/documents/${r.body.id}/edited`, { document: { name: 'e.jpg', data: JPG } });
+    assert.doesNotMatch((await srv.db.prepare('SELECT label FROM customer_documents WHERE id = ?').get(r2.body.id)).label, /معدّلة.*معدّلة/);
+    const ev = await srv.db.prepare("SELECT note FROM customer_events WHERE application_id = ? AND action = 'document_edited'").get(firstId);
+    assert.match(ev.note, /تدوير 90°، قص/);
+  });
+
   await t.test('CSRF مطلوب لعمليات التعديل', async () => {
     const r = await manager.patch('/api/admin/customers/' + firstId, { status: 'archived' }, { headers: { 'x-csrf-token': 'forged' } });
     assert.equal(r.status, 403);
