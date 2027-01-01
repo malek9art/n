@@ -106,8 +106,10 @@
   }
   var lastReceipt = null;
   function done(msg, r) {
-    if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
-    else UI.toast(msg, 'success');
+    if (!lastReceipt) { // الإيصال داخل الصفحة يغني عن التنبيه
+      if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
+      else UI.toast(msg, 'success');
+    }
     var w = r && r.result && r.result.ceiling_warning;
     if (w) UI.toast('تنبيه: تجاوزت إيداعات اليوم سقف هذا الحساب البنكي بمقدار ' + money(w.over_by) + '.', 'error');
     page();
