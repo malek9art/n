@@ -79,6 +79,7 @@ function overflowProbe() {
       await p.goto(srv.base + '/admin/report.html?scope=customers');
       await p.waitForTimeout(800);
       // بوابة الموظف
+      await ctx.addInitScript(() => localStorage.setItem('emp.quick.skip', String(Date.now())));
       const e = await ctx.newPage();
       watch(e, 'portal' + width);
       await e.goto(srv.base + '/employee');

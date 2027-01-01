@@ -379,6 +379,10 @@ async function fillAccountForm(p, tag) {
       await p.waitForSelector('.form-error:not([hidden])');
       await p.fill('#empPw', 'Demo-Pass-2026');
       await p.click('button[type=submit]');
+      log('portal: عرض تفعيل الدخول السريع بعد الدخول بكلمة المرور ثم «ليس الآن»');
+      await p.waitForSelector('.quick-card .pin-pad');
+      await shot(p, 'portal-quick-offer');
+      await p.click('.quick-card >> text=ليس الآن');
       await p.waitForSelector('.emp-hello');
       await p.waitForSelector('.emp-tabs:not([hidden])');
       assert.ok(await p.isVisible('.emp-card >> text=طلباتي'));
@@ -737,6 +741,52 @@ async function fillAccountForm(p, tag) {
       await dc.close();
     }
 
+    // ───────── الدخول السريع: رمز سري على جهاز موثوق ─────────
+    {
+      log('quick login: تفعيل الرمز السري بعد الدخول بكلمة المرور');
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar' });
+      const p = await ctx.newPage();
+      watch(p, 'quick-login');
+      await p.goto(srv.base + '/employee');
+      await p.waitForSelector('#empNum');
+      await p.fill('#empNum', 'EMP1001');
+      await p.fill('#empPw', 'Demo-Pass-2026');
+      await p.click('button[type=submit]');
+      await p.waitForSelector('.quick-card .pin-pad');
+      const tap = async (pin) => { for (const d of pin) await p.click(`.pin-key:text-is("${d}")`); await p.click('.pin-ok'); };
+      await tap('1234');
+      await p.waitForSelector('.quick-card .form-error:not([hidden]) >> text=متسلسل');
+      await tap('2580');
+      await p.waitForSelector('text=أعد إدخال الرمز للتأكيد');
+      await tap('2580');
+      await p.waitForSelector('.emp-tabs:not([hidden])');
+      log('quick login: الدخول بالرمز بعد انتهاء الجلسة');
+      const keep = (await ctx.cookies()).filter((c) => c.name !== 'hs_portal');
+      await ctx.clearCookies(); await ctx.addCookies(keep);
+      await p.goto(srv.base + '/employee');
+      await p.waitForSelector('.quick-card .pin-pad');
+      assert.match(await p.textContent('.quick-card h2'), /نور/);
+      await shot(p, 'quick-login');
+      await tap('9999');
+      await p.waitForSelector('.quick-card .form-error:not([hidden]) >> text=المتبقي');
+      await p.keyboard.type('2580'); await p.keyboard.press('Enter');
+      await p.waitForSelector('.emp-tabs:not([hidden])');
+      log('quick login: قائمة الأجهزة في حسابي');
+      await p.goto(srv.base + '/employee#/profile');
+      await p.waitForSelector('.emp-dev >> text=(هذا الجهاز)');
+      await shot(p, 'quick-devices');
+      log('quick login: «ليس حسابي» يلغي الدخول السريع');
+      await ctx.clearCookies(); await ctx.addCookies(keep);
+      await p.goto(srv.base + '/employee');
+      await p.click('.quick-card >> text=ليس حسابي');
+      await p.click('.modal-foot .btn-danger');
+      await p.waitForSelector('#empNum');
+      await p.reload();
+      await p.waitForSelector('#empNum');
+      assert.equal(await p.$('.quick-card'), null, 'لم يعد الجهاز موثوقاً');
+      await ctx.close();
+    }
+
     // ───────── بوابة المندوب (المرحلة الرابعة) ─────────
     {
       log('agent portal: ربط موظف بمندوب لديه طلب عهدة وارد');
@@ -747,6 +797,7 @@ async function fillAccountForm(p, tag) {
       const balOf = async () => (await srv.db.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get('AGT_' + req.to_user_id)).balance;
       for (const [label, viewport] of [['mobile', { width: 390, height: 844 }], ['desktop', { width: 1366, height: 900 }]]) {
         const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        await ctx.addInitScript(() => localStorage.setItem('emp.quick.skip', String(Date.now())));
         const p = await ctx.newPage();
         watch(p, 'agent-portal-' + label);
         await p.goto(srv.base + '/employee');
@@ -757,7 +808,7 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.emp-tabs:not([hidden]) .emp-tab[href="#/agent"]');
         await p.click('.emp-tab[href="#/agent"]');
         await p.waitForSelector('.ag-hero');
-        await p.waitForSelector('.ag-notif, .emp-empty');
+        await p.waitForSelector('.ag-subtabs [data-sub="today"].active');
         assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'بوابة المندوب بلا تمرير أفقي');
         await shot(p, 'agent-portal-' + label);
         if (label !== 'mobile') { await ctx.close(); continue; }
@@ -773,7 +824,22 @@ async function fillAccountForm(p, tag) {
         await shot(p, 'agent-portal-collection');
         await p.click('.modal-foot .btn-primary');
         await p.waitForSelector('.modal', { state: 'detached' });
+        await p.waitForSelector('.ag-receipt >> text=سُجّلت العملية بنجاح');
+        await shot(p, 'agent-portal-receipt');
+        await p.click('.ag-subtab[data-sub="statement"]');
         await p.waitForSelector('.ag-line >> text=تحصيل من عميل: عميل تجريبي — لصالح الشركة');
+        await shot(p, 'agent-portal-statement');
+        await p.click('.ag-seg-btn[data-mode="out"]');
+        assert.equal(await p.locator('.ag-line >> text=تحصيل من عميل: عميل تجريبي — لصالح الشركة').count(), 0, 'تصفية الصادر تخفي التحصيل');
+        log('agent portal: إخفاء الرصيد');
+        await p.click('.ag-hero .ag-eye[aria-label="إخفاء الرصيد"]');
+        assert.match(await p.textContent('.ag-hero-amount'), /•/);
+        await p.click('.ag-hero .ag-eye[aria-label="إظهار الرصيد"]');
+        assert.match(await p.textContent('.ag-hero-amount'), /\d/);
+        log('agent portal: الإشعارات في تبويبها');
+        await p.click('.ag-subtab[data-sub="notifs"]');
+        await p.waitForSelector('.ag-notif, .emp-empty');
+        await p.click('.ag-subtab[data-sub="today"]');
         assert.equal(Math.round((await balOf()) * 100), Math.round((before + 1500) * 100), 'أُضيف التحصيل للعهدة');
 
         log('agent portal: تعديل التحصيل ثم إلغاؤه من «عمليات اليوم»');
