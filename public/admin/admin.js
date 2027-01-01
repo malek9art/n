@@ -162,8 +162,9 @@
     app.appendChild(el('div', { class: 'login-page' }, [
       el('div', { class: 'login-form-wrap' }, form),
       el('div', { class: 'login-art' }, [
-        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;opacity:.7;letter-spacing:.06em' })])]),
+        el('div', { class: 'brand' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 44, height: 44 }), el('div', null, [el('strong', { text: 'أبو حذيفة للصرافة والتحويلات', style: 'display:block' }), el('span', { text: 'ABU HUDHAIFA EXCHANGE & REMITTANCES', style: 'font-size:11px;letter-spacing:.06em' })])]),
         el('div', null, [
+          el('span', { class: 'login-eyebrow' }, [icon('shield', 15), 'لوحة التحكم الداخلية']),
           el('h1', { text: 'منصة واحدة لإدارة العملاء والموظفين والعهد.' }),
           el('p', { text: 'فتح حسابات العملاء ومراجعتها، وشؤون الموظفين والحضور والرواتب، والعهد والأصول، واستبيانات رضا الموظفين — بصلاحيات منفصلة لكل قسم.' }),
           el('div', { class: 'login-feats' }, [
@@ -172,7 +173,7 @@
             el('div', null, [icon('shield', 18), 'صلاحيات حسب الدور وسجل تدقيق لكل عملية']),
           ]),
         ]),
-        el('span', { style: 'font-size:12px;opacity:.6', text: 'نظام داخلي — جميع البيانات سرية' }),
+        el('span', { class: 'login-foot', text: 'نظام داخلي — جميع البيانات سرية' }),
       ]),
     ]));
     user.focus();
