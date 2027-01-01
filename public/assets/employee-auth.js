@@ -173,7 +173,7 @@
       pwInput = el('input', { class: 'input', id: 'enrPw', type: 'password', autocomplete: 'current-password', dir: 'ltr' });
       pwField = el('div', { class: 'field' }, [el('label', { class: 'label', for: 'enrPw', text: 'كلمة المرور الحالية (للتأكيد)' }), pwInput]);
     }
-    var holder = el('div');
+    var holder = el('div', { class: 'pin-holder' });
     function setStep(n) {
       step.textContent = n === 1 ? 'اختر رمزاً سرياً من 4 إلى 6 أرقام لتدخل به من هذا الجهاز.' : 'أعد إدخال الرمز للتأكيد.';
     }

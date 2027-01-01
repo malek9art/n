@@ -48,7 +48,7 @@ function createDevices({ db, config }) {
   function clearDeviceCookie(res) { setCookie(res, cookieString(DEVICE_COOKIE, '', cookieOpts(0))); }
 
   /** الجهاز الموثوق من الكوكي مع حالة الحساب؛ null إن لم يكن صالحاً */
-  async function current(req) {
+  async function current(req, { ignoreVersion = false } = {}) {
     const raw = parseCookies(req.headers.cookie)[DEVICE_COOKIE];
     if (!raw || raw.length > 200) return null;
     const i = raw.indexOf('.');
@@ -60,7 +60,7 @@ function createDevices({ db, config }) {
     if (!d || d.revoked_at) return null;
     const a = Buffer.from(sha256(token)), b = Buffer.from(d.token_hash);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-    if (!d.is_active || !d.is_enabled || d.session_version !== d.acc_sv) return null;
+    if (!d.is_active || !d.is_enabled || (!ignoreVersion && d.session_version !== d.acc_sv)) return null;
     const pk = await db.prepare('SELECT COUNT(*) AS n FROM employee_passkeys WHERE device_id = ?').get(id);
     return { ...d, passkeys: Number(pk.n) };
   }
@@ -200,7 +200,7 @@ function createDevices({ db, config }) {
   }
   /** بعد تغيير كلمة المرور من الموظف نفسه: يبقى الجهاز الحالي فقط */
   async function keepOnly(req, empId, newSv) {
-    const d = await current(req).catch(() => null);
+    const d = await current(req, { ignoreVersion: true }).catch(() => null);
     const rows = await db.prepare('SELECT id FROM employee_devices WHERE employee_id = ? AND revoked_at IS NULL').all(empId);
     for (const r of rows) if (!d || r.id !== d.id) await revoke(empId, r.id);
     if (d && d.employee_id === empId) await db.prepare('UPDATE employee_devices SET session_version = ? WHERE id = ?').run(newSv, d.id);
