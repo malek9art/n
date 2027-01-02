@@ -20,6 +20,155 @@
   var FD_BADGE = { pending: 'badge-warning', refunded: 'badge-success', rejected: 'badge-danger' };
   var data = null;
 
+
+  // ───────── البحث الذكي (شركة، عميل مدين، حساب بنكي، زميل) + المفضلة ─────────
+  // يطابق العربية بمرونة: يتجاهل التشكيل والتطويل و«ال»، ويوحّد أ/إ/آ وة/ه وى/ي، ويقبل الأرقام العربية،
+  // ويبحث في الاسم ورقم الحساب والمنطقة، ويسامح الأخطاء البسيطة عند عدم وجود تطابق مباشر.
+  var favs = { company: [], debtor: [], bank: [] };
+  function norm(s) {
+    return String(s == null ? '' : s).toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+      .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+      .replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); })
+      .replace(/[۰-۹]/g, function (d) { return String(d.charCodeAt(0) - 1776); })
+      .replace(/[^0-9a-z\u0621-\u064A\u066E-\u06D3]+/g, ' ').trim();
+  }
+  function words(s) { return s ? s.split(' ').map(function (w) { return w.length > 3 && w.indexOf('ال') === 0 ? w.slice(2) : w; }) : []; }
+  function subseq(q, h) { var i = 0; for (var j = 0; j < h.length && i < q.length; j++) if (h[j] === q[i]) i++; return i === q.length; }
+  function isFav(kind, id) { return !!(kind && favs[kind] && favs[kind].indexOf(String(id)) >= 0); }
+  /** درجة المطابقة (0 = لا تطابق) */
+  function score(item, q) {
+    if (!item._n) { item._n = norm(item.label); item._h = norm([item.label, item.sub, item.extra].join(' ')); item._w = words(item._h); }
+    var toks = words(norm(q)); var total = 0;
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i]; var best = 0;
+      for (var k = 0; k < item._w.length; k++) {
+        var w = item._w[k];
+        if (w === t) { best = 60; break; }
+        if (w.indexOf(t) === 0) best = Math.max(best, 45);
+        else if (/^\d+$/.test(t) && t.length >= 3 && w.slice(-t.length) === t) best = Math.max(best, 40); // آخر أرقام الحساب
+        else if (w.indexOf(t) > 0) best = Math.max(best, 20);
+      }
+      if (!best && item._h.replace(/ /g, '').indexOf(t) >= 0) best = 15;
+      if (!best) return 0;
+      total += best;
+    }
+    if (item._n.indexOf(norm(q)) === 0) total += 40;
+    return total;
+  }
+  function fuzzy(item, q) { var c = norm(q).replace(/ /g, ''); return c.length >= 3 && subseq(c, item._h.replace(/ /g, '')) ? 5 : 0; }
+
+  function picker(f, hidden) {
+    var kind = f.kind || null; var items = f.items || [];
+    var listId = 'agp-list-' + f.name; var active = -1; var shown = []; var tab = 'all';
+    var search = el('input', { class: 'input ag-pick-q', id: 'agf-' + f.name, type: 'search', autocomplete: 'off', enterkeyhint: 'search',
+      role: 'combobox', 'aria-expanded': 'true', 'aria-controls': listId, 'aria-autocomplete': 'list', placeholder: f.placeholder || 'ابحث بالاسم أو الرقم…' });
+    var list = el('div', { class: 'ag-pick-list', id: listId, role: 'listbox', 'aria-label': f.label });
+    var count = el('span', { class: 'ag-pick-count', 'aria-live': 'polite' });
+    var favTab = kind ? el('button', { type: 'button', class: 'ag-pick-tab', 'aria-pressed': 'false', onclick: function () { setTab(tab === 'fav' ? 'all' : 'fav'); } }, [icon('star', 14), el('span', { text: ' المفضلة' })]) : null;
+    var tools = el('div', { class: 'ag-pick-tools' }, [favTab, count]);
+    var sel = el('div', { class: 'ag-pick-sel', hidden: true });
+    var box = el('div', { class: 'ag-pick' }, [el('div', { class: 'ag-pick-search' }, [icon('search', 16, 'ag-pick-ic'), search]), tools, list, sel]);
+    hidden.focus = function () { if (!sel.hidden) change(); search.focus(); };
+    function byId(id) { for (var i = 0; i < items.length; i++) if (String(items[i].id) === String(id)) return items[i]; return null; }
+    function setTab(t) { tab = t; if (favTab) { favTab.setAttribute('aria-pressed', t === 'fav' ? 'true' : 'false'); favTab.classList.toggle('on', t === 'fav'); } render(); }
+    function star(it) {
+      if (!kind) return null;
+      var on = isFav(kind, it.id);
+      return el('button', { type: 'button', class: 'ag-pick-star' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
+        'aria-label': (on ? 'إزالة ' : 'إضافة ') + it.label + (on ? ' من المفضلة' : ' إلى المفضلة'),
+        onclick: function (e) { e.stopPropagation(); toggleFav(it); } }, [icon('star', 18)]);
+    }
+    function toggleFav(it) {
+      var on = !isFav(kind, it.id); var prev = favs[kind].slice();
+      favs[kind] = on ? favs[kind].concat([String(it.id)]) : favs[kind].filter(function (x) { return x !== String(it.id); });
+      render(); if (!sel.hidden) showSel(it);
+      P.api('/agent/favorites', { method: 'POST', body: { kind: kind, id: it.id, on: on } }).then(function (r) {
+        if (r && r.favorites) favs = r.favorites;
+        UI.toast(on ? 'أُضيف إلى المفضلة.' : 'أُزيل من المفضلة.', 'success');
+      }).catch(function (e) { favs[kind] = prev; render(); if (!sel.hidden) showSel(it); UI.toast(e.message, 'error'); });
+    }
+    function row(it, i) {
+      return el('div', { class: 'ag-pick-opt' + (i === active ? ' active' : ''), role: 'option', id: listId + '-' + i, 'aria-selected': i === active ? 'true' : 'false',
+        onclick: function () { choose(it); } }, [
+        el('div', { class: 'ag-pick-txt' }, [el('strong', { text: it.label }), it.sub ? el('span', { text: it.sub }) : null]),
+        star(it),
+      ]);
+    }
+    function head(t) { return el('div', { class: 'ag-pick-head', role: 'presentation', text: t }); }
+    function render() {
+      var q = search.value.trim(); list.textContent = ''; shown = [];
+      var pool = tab === 'fav' ? items.filter(function (it) { return isFav(kind, it.id); }) : items;
+      if (favTab) favTab.lastChild.textContent = ' المفضلة' + (favs[kind].length ? ' (' + items.filter(function (it) { return isFav(kind, it.id); }).length + ')' : '');
+      if (q) {
+        var scored = pool.map(function (it) { var s = score(it, q); return { it: it, s: s ? s + (isFav(kind, it.id) ? 15 : 0) + Math.min(it.uses || 0, 10) : 0 }; })
+          .filter(function (x) { return x.s > 0; });
+        var fuzzyHit = false;
+        if (!scored.length) { scored = pool.map(function (it) { return { it: it, s: fuzzy(it, q) }; }).filter(function (x) { return x.s > 0; }); fuzzyHit = scored.length > 0; }
+        scored.sort(function (a, b) { return b.s - a.s || a.it.label.localeCompare(b.it.label, 'ar'); });
+        shown = scored.slice(0, 40).map(function (x) { return x.it; });
+        if (fuzzyHit) list.appendChild(head('لا تطابق تام — أقرب النتائج'));
+        shown.forEach(function (it, i) { list.appendChild(row(it, i)); });
+        count.textContent = scored.length ? scored.length + ' نتيجة' : '';
+        if (!scored.length) list.appendChild(el('div', { class: 'ag-pick-empty', text: 'لا توجد نتيجة لـ «' + q + '». جرّب جزءاً من الاسم أو آخر أرقام الحساب.' }));
+      } else {
+        var fav = kind ? pool.filter(function (it) { return isFav(kind, it.id); }) : [];
+        var freq = tab === 'fav' ? [] : pool.filter(function (it) { return (it.uses || 0) > 0 && !isFav(kind, it.id); }).slice(0, 5);
+        var seen = {}; fav.concat(freq).forEach(function (it) { seen[it.id] = 1; });
+        var rest = tab === 'fav' ? [] : pool.filter(function (it) { return !seen[it.id]; });
+        var add = function (title, arr) { if (!arr.length) return; if (title) list.appendChild(head(title)); arr.forEach(function (it) { list.appendChild(row(it, shown.length)); shown.push(it); }); };
+        add(fav.length && (freq.length || rest.length) ? 'المفضلة' : null, fav);
+        add('الأكثر استخداماً', freq);
+        add(fav.length || freq.length ? 'الكل' : null, rest.slice(0, 60));
+        count.textContent = items.length > 8 ? items.length + ' عنصر' : '';
+        if (tab === 'fav' && !fav.length) list.appendChild(el('div', { class: 'ag-pick-empty', text: 'لا توجد عناصر مفضلة بعد. اضغط النجمة بجانب أي عنصر لإضافته.' }));
+        if (rest.length > 60) list.appendChild(el('div', { class: 'ag-pick-empty', text: 'اكتب للبحث في بقية العناصر (' + (rest.length - 60) + ').' }));
+      }
+      if (active >= shown.length) active = shown.length - 1;
+      search.setAttribute('aria-activedescendant', active >= 0 ? listId + '-' + active : '');
+    }
+    function showSel(it) {
+      sel.textContent = '';
+      sel.appendChild(el('div', { class: 'ag-pick-txt' }, [el('strong', { text: it.label }), it.sub ? el('span', { text: it.sub }) : null]));
+      sel.appendChild(star(it));
+      sel.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'تغيير', onclick: change }));
+    }
+    function choose(it) {
+      hidden.value = it.id; active = -1;
+      showSel(it); sel.hidden = false;
+      box.querySelector('.ag-pick-search').hidden = true; tools.hidden = true; list.hidden = true; search.setAttribute('aria-expanded', 'false');
+      hidden.dispatchEvent(new Event('change'));
+    }
+    function change() {
+      hidden.value = ''; sel.hidden = true;
+      box.querySelector('.ag-pick-search').hidden = false; tools.hidden = false; list.hidden = false; search.setAttribute('aria-expanded', 'true');
+      search.value = ''; render(); hidden.dispatchEvent(new Event('change'));
+      window.setTimeout(function () { search.focus(); }, 0);
+    }
+    search.addEventListener('input', function () { active = shown.length && search.value.trim() ? 0 : -1; render(); });
+    search.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); if (!shown.length) return;
+        active = e.key === 'ArrowDown' ? Math.min(shown.length - 1, active + 1) : Math.max(0, active - 1); render();
+        var a = document.getElementById(listId + '-' + active); if (a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault(); if (active >= 0 && shown[active]) choose(shown[active]); else if (shown.length === 1) choose(shown[0]);
+      } else if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; render(); }
+    });
+    render();
+    var pre = f.value != null && f.value !== '' ? byId(f.value) : (items.length === 1 ? items[0] : null);
+    if (pre) window.setTimeout(function () { choose(pre); }, 0);
+    return box;
+  }
+  function pickItems(kind, list) {
+    return list.map(function (x) {
+      if (kind === 'company') return { id: x.id, label: x.name, sub: '', uses: x.uses || 0 };
+      if (kind === 'bank') return { id: x.id, label: x.name, sub: x.account_number ? 'رقم الحساب ' + x.account_number : '', extra: x.account_number || '', uses: x.uses || 0 };
+      if (kind === 'debtor') return { id: x.id, label: x.name, sub: 'المتبقي ' + money(x.debt) + (x.region ? ' · ' + x.region : ''), extra: x.region || '', uses: 0 };
+      return { id: x.id, label: x.name, sub: '', uses: x.uses || 0 };
+    });
+  }
+
   // ───────── نموذج عام داخل نافذة ─────────
   // fields: [{ name, label, type: text|number|select|date|time|textarea, options:[{value,label}], required, hint, value, dir, show(values) }]
   function formDialog(title, intro, fields, submit) {
@@ -30,7 +179,11 @@
     var body = el('form', { class: 'emp-form', novalidate: true, onsubmit: function (e) { e.preventDefault(); } }, [intro ? el('p', { class: 'subtle', text: intro }) : null]);
     fields.forEach(function (f) {
       var id = 'agf-' + f.name; var input;
-      if (f.type === 'select') {
+      var pick = null;
+      if (f.type === 'pick') {
+        input = el('input', { type: 'hidden', id: id + '-v', name: f.name });
+        pick = picker(f, input);
+      } else if (f.type === 'select') {
         input = el('select', { class: 'select', id: id, name: f.name }, [el('option', { value: '', text: f.placeholder || '— اختر —' })].concat((f.options || []).map(function (o) {
           return el('option', { value: o.value, text: o.label });
         })));
@@ -40,10 +193,10 @@
         input = el('input', { class: 'input', id: id, name: f.name, type: f.type === 'number' ? 'text' : f.type || 'text', inputmode: f.type === 'number' ? 'decimal' : null,
           dir: f.dir || (f.type === 'number' || f.type === 'date' || f.type === 'time' ? 'ltr' : null), maxlength: f.max || 120, autocomplete: 'off' });
       }
-      if (f.value != null) input.value = f.value;
+      if (f.value != null && !pick) input.value = f.value;
       inputs[f.name] = input;
       var hint = f.hint ? el('span', { class: 'hint', text: typeof f.hint === 'function' ? '' : f.hint }) : null;
-      wraps[f.name] = el('div', { class: 'field' }, [el('label', { class: 'label', for: id }, [f.label, f.required ? el('span', { class: 'req', text: ' *' }) : null]), input, hint]);
+      wraps[f.name] = el('div', { class: 'field' + (pick ? ' field-pick' : '') }, [el('label', { class: 'label', for: id }, [f.label, f.required ? el('span', { class: 'req', text: ' *' }) : null]), pick ? input : null, pick || input, hint]);
       wraps[f.name]._hint = hint;
       body.appendChild(wraps[f.name]);
     });
@@ -67,7 +220,7 @@
         for (var i = 0; i < fields.length; i++) {
           var f = fields[i];
           if (f.show && !f.show(v)) { v[f.name] = ''; continue; }
-          if (f.required && !v[f.name]) { err.textContent = 'أكمل حقل «' + f.label + '».'; err.hidden = false; inputs[f.name].focus(); return false; }
+          if (f.required && !v[f.name]) { err.textContent = f.type === 'pick' ? 'اختر من «' + f.label + '».' : 'أكمل حقل «' + f.label + '».'; err.hidden = false; inputs[f.name].focus(); return false; }
           if (f.type === 'number' && v[f.name]) {
             var n = Number(v[f.name].replace(/,/g, '').replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); }));
             if (!(n > 0)) { err.textContent = 'أدخل مبلغاً صحيحاً أكبر من صفر.'; err.hidden = false; inputs[f.name].focus(); return false; }
@@ -116,7 +269,6 @@
   }
   function post(path, body) { return P.api(path, { method: 'POST', body: body }); }
   function txSend(type, build) { return function (v, key) { var b = build(v); b.type = type; b.key = key; return post('/agent/tx', b); }; }
-  function opts(list, label) { return list.map(function (x) { return { value: x.id, label: label(x) }; }); }
 
   // ───────── العمليات ─────────
   var ACTIONS = [
@@ -130,9 +282,9 @@
       var debtOf = function (id) { var d = debs.filter(function (x) { return x.id === id; })[0]; return d ? d.debt : null; };
       formDialog('تسجيل تحصيل', 'يُضاف المبلغ إلى عهدتك.', [
         { name: 'kind', label: 'نوع التحصيل', type: 'select', options: kinds, value: pre ? 'debtor' : kinds[0].value, required: true },
-        { name: 'company_id', label: 'الشركة', type: 'select', options: opts(comps, function (c) { return c.name; }), required: true, show: function (v) { return v.kind === 'company'; } },
+        { name: 'company_id', label: 'الشركة', type: 'pick', kind: 'company', items: pickItems('company', comps), placeholder: 'ابحث عن الشركة…', required: true, show: function (v) { return v.kind === 'company'; } },
         { name: 'customer_name', label: 'اسم العميل', show: function (v) { return v.kind === 'company'; } },
-        { name: 'debtor_id', label: 'العميل المدين', type: 'select', options: opts(debs, function (d) { return d.name + ' — المتبقي ' + money(d.debt); }), value: pre, required: true, show: function (v) { return v.kind === 'debtor'; } },
+        { name: 'debtor_id', label: 'العميل المدين', type: 'pick', kind: 'debtor', items: pickItems('debtor', debs), placeholder: 'ابحث باسم العميل أو المنطقة…', value: pre, required: true, show: function (v) { return v.kind === 'debtor'; } },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], {
@@ -145,7 +297,7 @@
       if (!banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
       var bankOf = function (id) { return banks.filter(function (b) { return b.id === id; })[0]; };
       formDialog('تسجيل إيداع بنكي', 'يُخصم المبلغ من عهدتك.', [
-        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true,
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'pick', kind: 'bank', items: pickItems('bank', banks), placeholder: 'ابحث باسم البنك أو آخر أرقام الحساب…', required: true,
           hint: function (v) { var b = bankOf(v.bank_account_id); return b && b.ceiling > 0 ? 'سقف اليوم ' + money(b.ceiling) + ' · المُودَع اليوم ' + money(b.used_today) + ' · المتبقي ' + money(Math.max(0, b.ceiling - b.used_today)) : ''; } },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
@@ -158,7 +310,7 @@
       var banks = data.banks.filter(function (b) { return b.has_company; });
       if (!banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
       formDialog('تسجيل سحب بنكي', 'يُضاف المبلغ إلى عهدتك.', [
-        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true },
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'pick', kind: 'bank', items: pickItems('bank', banks), placeholder: 'ابحث باسم البنك أو آخر أرقام الحساب…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], { send: txSend('bank_withdrawal', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }) })
@@ -177,7 +329,7 @@
     { id: 'delivery', label: 'تسليم لزميل', ic: 'users', sub: 'تسليم عهدة مباشرة لمستخدم آخر', run: function () {
       if (!data.users.length) return UI.toast('لا يوجد مستخدمون متاحون للتسليم.', 'error');
       formDialog('تسليم عهدة لزميل', 'يُخصم المبلغ من عهدتك ويُضاف لعهدة المستلم فوراً، ويصله إشعار.', [
-        { name: 'to_user_id', label: 'المستلم', type: 'select', options: opts(data.users, function (u) { return u.name; }), required: true },
+        { name: 'to_user_id', label: 'المستلم', type: 'pick', items: pickItems('user', data.users), placeholder: 'ابحث باسم الزميل…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], { send: txSend('delivery', function (v) { return { to_user_id: v.to_user_id, amount: v.amount, details: v.details }; }) })
@@ -186,7 +338,7 @@
     { id: 'request', label: 'طلب عهدة', ic: 'inbox', sub: 'اطلب مبلغاً من زميل (يقبله أو يرفضه)', run: function () {
       if (!data.users.length) return UI.toast('لا يوجد مستخدمون متاحون.', 'error');
       formDialog('طلب عهدة من زميل', 'يصل الطلب إلى الزميل، وعند قبوله يُحوَّل المبلغ من عهدته إلى عهدتك.', [
-        { name: 'to_user_id', label: 'المطلوب منه', type: 'select', options: opts(data.users, function (u) { return u.name; }), required: true },
+        { name: 'to_user_id', label: 'المطلوب منه', type: 'pick', items: pickItems('user', data.users), placeholder: 'ابحث باسم الزميل…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'reason', label: 'السبب', type: 'textarea' },
       ], { noRetry: true, send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
@@ -203,7 +355,7 @@
     { id: 'failed', label: 'إيداع فاشل', ic: 'alert', sub: 'بلّغ عن إيداع لم يصل للحساب', run: function () {
       if (!data.banks.length) return UI.toast('لا توجد حسابات بنكية متاحة لك.', 'error');
       formDialog('بلاغ إيداع فاشل', 'يصل البلاغ إلى الإدارة لمتابعته مع البنك. لا يتغير رصيدك حتى يُسترد المبلغ.', [
-        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'select', options: opts(data.banks, function (b) { return b.name + (b.account_number ? ' — ' + b.account_number : ''); }), required: true },
+        { name: 'bank_account_id', label: 'الحساب البنكي', type: 'pick', kind: 'bank', items: pickItems('bank', data.banks), placeholder: 'ابحث باسم البنك أو آخر أرقام الحساب…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'date', label: 'تاريخ الإيداع', type: 'date', value: data.date, required: true },
         { name: 'time', label: 'الوقت', type: 'time' },
@@ -546,7 +698,7 @@
         if (P.state.me.agent) P.refreshMe();
         return;
       }
-      data = r; loadedAt = Date.now();
+      data = r; loadedAt = Date.now(); if (r.favorites) favs = r.favorites;
       view = { r: r, canWrite: r.mode !== 'off' };
       draw(!!params && params.keep);
     }).catch(function (e) {

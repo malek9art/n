@@ -8,6 +8,7 @@ const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
 const OPS = require('../lib/agent-ops');
 const MD = require('../lib/agent-master');
+const YC = require('../lib/agent-yearclose');
 
 function registerAgentMasterRoutes(router, { db, need, wrap, bad, HttpError }) {
   const can = (a, perm) => require('./admin').can(a, perm);
@@ -202,6 +203,33 @@ function registerAgentMasterRoutes(router, { db, need, wrap, bad, HttpError }) {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="agents-archive-${from}_${to}.xlsx"`);
     res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+  }));
+  // ═════ الإقفال السنوي (للمالك فقط، وبحساب «مدير النظام» المربوط) ═════
+  const yc = async (fn) => {
+    try { return await fn(); } catch (e) {
+      if (e instanceof OPS.OpError) throw new HttpError(e.status || 400, e.message);
+      throw e;
+    }
+  };
+  router.get('/agents/year-close', need('manage_admins'), wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await yc(() => YC.preview(db, req.admin.id, req.query.year)));
+  }));
+  // ملف الأرشيف يُنزَّل لجهاز المدير فقط ولا يُحفظ في الخادم
+  router.post('/agents/year-close/archive', need('manage_admins'), wrap(async (req, res) => {
+    const a = await yc(() => YC.buildArchive(db, req.admin.id, req.body && req.body.year, req.admin.full_name || req.admin.username));
+    await audit(db, req, 'agents_year_archive', { entityType: 'agents', details: { year: Number(req.body.year), archive: a.id, sha256: a.sha256, bytes: a.bytes, counts: a.counts, mode: a.mode } });
+    res.set('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${a.filename}"`);
+    res.setHeader('X-Archive-Id', a.id);
+    res.setHeader('X-Archive-Sha256', a.sha256);
+    res.send(a.buf);
+  }));
+  router.post('/agents/year-close/execute', need('manage_admins'), wrap(async (req, res) => {
+    const out = await yc(() => YC.close(db, req.admin.id, req.body && req.body.year, req.body || {}));
+    await audit(db, req, 'agents_year_close', { entityType: 'agents', details: { year: out.result.year, operator: out.operator, mode: out.mode, options: out.options, result: out.result } });
+    res.json({ ok: true, mode: out.mode, result: out.result });
   }));
 }
 

@@ -3,6 +3,7 @@
    التشغيل: npm run test:ui  — يستخدم قاعدة بيانات تجريبية مؤقتة ولا يلمس البيانات الحقيقية. */
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { startServer, buildAnswers } = require('./helpers');
@@ -825,7 +826,21 @@ async function fillAccountForm(p, tag) {
         await p.click('.ag-action[data-action="collection"]');
         await p.waitForSelector('.modal #agf-kind');
         await p.selectOption('#agf-kind', 'company');
-        await p.selectOption('#agf-company_id', { index: 1 });
+        // البحث الذكي: جزء من الاسم بلا «ال» وبهمزة مختلفة يجد الشركة
+        const comp = await srv.db.prepare('SELECT id, name FROM ag_companies ORDER BY name LIMIT 1').get();
+        const part = comp.name.split(/\s+/).map((w) => w.replace(/^ال/, '')).sort((a, b) => b.length - a.length)[0].slice(0, 3).replace(/ا/g, 'أ');
+        await p.fill('#agf-company_id', part);
+        await p.waitForSelector('#agp-list-company_id .ag-pick-opt');
+        await shot(p, 'agent-portal-search');
+        // المفضلة: النجمة تحفظ في الخادم
+        await p.locator('#agp-list-company_id .ag-pick-opt', { hasText: comp.name }).first().locator('.ag-pick-star').click();
+        await p.waitForFunction(() => document.querySelector('.ag-pick-star.on'));
+        const emp1 = await srv.db.prepare("SELECT employee_id FROM agent_links WHERE agent_id = ?").get(req.to_user_id);
+        for (let i = 0; i < 20 && !(await srv.db.prepare("SELECT 1 AS x FROM agent_favorites WHERE employee_id = ? AND kind = 'company' AND ref_id = ?").get(emp1.employee_id, comp.id)); i++) await p.waitForTimeout(150);
+        assert.ok(await srv.db.prepare("SELECT 1 AS x FROM agent_favorites WHERE employee_id = ? AND kind = 'company' AND ref_id = ?").get(emp1.employee_id, comp.id), 'حُفظت المفضلة');
+        await p.locator('#agp-list-company_id .ag-pick-opt', { hasText: comp.name }).first().click();
+        await p.waitForSelector('.field:not([hidden]) .ag-pick-sel:not([hidden])');
+        assert.equal(await p.inputValue('#agf-company_id-v'), comp.id);
         await p.fill('#agf-customer_name', 'عميل تجريبي');
         await p.fill('#agf-amount', '1500');
         await shot(p, 'agent-portal-collection');
@@ -878,7 +893,14 @@ async function fillAccountForm(p, tag) {
         log('agent portal: إيداع يتجاوز السقف يطلب تأكيداً');
         await p.click('.ag-action[data-action="deposit"]');
         await p.waitForSelector('.modal #agf-bank_account_id');
-        await p.selectOption('#agf-bank_account_id', { index: 1 });
+        // آخر أرقام الحساب بالأرقام العربية تكفي للعثور عليه
+        const bank = await srv.db.prepare("SELECT id, account_number FROM ag_bank_accounts WHERE company_id IS NOT NULL AND account_number IS NOT NULL AND length(account_number) >= 4 ORDER BY name LIMIT 1").get();
+        const last4 = String(bank.account_number).slice(-4).replace(/\d/g, (d) => String.fromCharCode(1632 + Number(d)));
+        await p.fill('#agf-bank_account_id', last4);
+        await p.waitForSelector('#agp-list-bank_account_id .ag-pick-opt');
+        await p.keyboard.press('Enter');
+        await p.waitForSelector('.ag-pick-sel:not([hidden])');
+        assert.equal(await p.inputValue('#agf-bank_account_id-v'), bank.id);
         await p.fill('#agf-amount', '999999');
         await p.click('.modal-foot .btn-primary');
         await p.waitForSelector('.modal .ag-warn:not([hidden])');
@@ -905,7 +927,7 @@ async function fillAccountForm(p, tag) {
       await srv.db.prepare('DELETE FROM agent_operators WHERE admin_id = ? OR ag_user_id = ?').run(own.id, adm.id);
       await srv.db.prepare('INSERT INTO agent_operators (admin_id, ag_user_id) VALUES (?, ?)').run(own.id, adm.id);
       for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
-        const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        const ctx = await browser.newContext({ viewport, locale: 'ar', acceptDownloads: true });
         const p = await ctx.newPage();
         watch(p, 'agents-p5b-' + label);
         await p.goto(srv.base + '/');
@@ -1007,8 +1029,9 @@ async function fillAccountForm(p, tag) {
         assert.equal(await srv.db.prepare('SELECT 1 AS ok FROM ag_failed_deposits WHERE id = ?').get(fdRow.id), undefined);
         await ctx.close();
       }
+      let ycFile = null;
       for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
-        const ctx = await browser.newContext({ viewport, locale: 'ar' });
+        const ctx = await browser.newContext({ viewport, locale: 'ar', acceptDownloads: true });
         const p = await ctx.newPage();
         watch(p, 'agents-md-' + label);
         await p.goto(srv.base + '/');
@@ -1074,6 +1097,39 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.modal', { state: 'detached' });
         await p.waitForSelector('#page >> text=آخر يوم مُقفل: ' + day);
         await shot(p, 'agents-journal-' + label);
+
+        if (label === 'desktop') {
+          log('year-close: تنزيل الأرشيف والتحقق منه ثم الإقفال');
+          await p.goto(srv.base + '/#/agents-yearclose');
+          await p.waitForSelector('#yc-download');
+          assert.ok(await p.locator('#yc-execute').isDisabled(), 'الإقفال معطّل قبل الأرشيف');
+          await shot(p, 'agents-yearclose');
+          const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#yc-download')]);
+          ycFile = path.join(os.tmpdir(), 'yc-' + Date.now() + '-' + dl.suggestedFilename());
+          await dl.saveAs(ycFile);
+          assert.match(dl.suggestedFilename(), /^agents-archive-\d{4}-\d+\.json\.gz$/);
+          await p.locator('.yc-step >> nth=1 >> input[type=file]').setInputFiles(ycFile);
+          await p.waitForSelector('.yc-ok');
+          const yr = (await p.locator('#yc-confirm').getAttribute('placeholder')).trim();
+          await p.fill('#yc-confirm', yr);
+          assert.ok(!(await p.locator('#yc-execute').isDisabled()));
+          await shot(p, 'agents-yearclose-ready');
+          await p.click('#yc-execute');
+          await p.click('.modal-foot .btn-danger');
+          await p.waitForSelector('.yc-done');
+          assert.equal((await srv.db.prepare('SELECT COUNT(*) AS n FROM ag_transactions WHERE date < ?').get(yr.replace(/\D/g, '') * 1 + 1 + '-01-01')).n * 1, 0);
+          await shot(p, 'agents-yearclose-done');
+        }
+        log('archive viewer: فتح الملف محلياً');
+        await p.goto(srv.base + '/#/agents-archive');
+        await p.locator('.yc-open input[type=file]').setInputFiles(ycFile);
+        await p.waitForSelector('.yc-head');
+        await p.waitForSelector('#page tbody tr');
+        const rows = await p.locator('#page tbody tr').count();
+        assert.ok(rows > 0);
+        await p.click('.yc-tabs [data-tab=ledger]');
+        await p.waitForSelector('#page tbody tr');
+        await shot(p, 'agents-archive-' + label);
         await ctx.close();
       }
     }

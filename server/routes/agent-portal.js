@@ -33,8 +33,15 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
     if (!link) return res.json({ linked: false });
     if (!link.active) return res.json({ linked: true, active: false, agent: { name: link.name } });
     res.set('Cache-Control', 'no-store');
-    const [mode, snap, cm] = await Promise.all([AP.mode(db), AP.snapshot(db, link), CH.mode(db)]);
-    res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap });
+    const [mode, snap, cm, favorites] = await Promise.all([AP.mode(db), AP.snapshot(db, link), CH.mode(db), AP.favorites(db, req.emp.id)]);
+    res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap, favorites });
+  }));
+
+  // المفضلة: { kind: company|debtor|bank, id, on }
+  router.post('/agent/favorites', ready, writeGuard(async (req, res) => {
+    const link = await AP.linkOf(db, req.emp.id);
+    if (!link || !link.active) return fail(res, 403, 'حسابك غير مربوط بحساب مندوب نشط.');
+    res.json({ ok: true, favorites: await AP.setFavorite(db, req.emp.id, link, req.body || {}) });
   }));
 
   router.post('/agent/tx', ready, writeGuard(async (req, res) => {
