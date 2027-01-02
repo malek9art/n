@@ -34,7 +34,7 @@ async function mode(db) {
   cached = m; cachedAt = Date.now();
   return m;
 }
-function resetMode() { cached = null; }
+function resetMode() { cached = null; b2Cached = null; }
 
 const csv = (v) => (v == null ? [] : String(v).replace(/[{}"]/g, '').split(',').map((x) => x.trim()).filter(Boolean));
 const parseJsonArr = (v) => { try { const a = typeof v === 'string' ? JSON.parse(v || '[]') : v; return Array.isArray(a) ? a.map(String) : []; } catch { return []; } };
@@ -168,6 +168,38 @@ function cleanAgent(b, isNew) {
   } else if (b.is_active != null) out.is_active = !!b.is_active;
   return out;
 }
+const NOTIF_TYPES = ['info', 'warning', 'success', 'error'];
+function cleanNotify(b) {
+  const out = { title: str(b.title, 120), body: str(b.body, 1000), type: NOTIF_TYPES.includes(b.type) ? b.type : 'info' };
+  if (!out.title) throw new OpError('العنوان مطلوب');
+  if (!out.body) throw new OpError('النص مطلوب');
+  if (b.target === 'all') out.target = 'all';
+  else {
+    out.target = ids(b.target, 'المناديب');
+    if (!out.target.length) throw new OpError('اختر مندوباً واحداً على الأقل');
+  }
+  return out;
+}
+function cleanFd(b) {
+  const out = { agent_id: str(b.agent_id, 64), bank_account_id: str(b.bank_account_id, 64), amount: num(b.amount, { name: 'المبلغ', min: 0 }),
+    date: str(b.date, 10), time: str(b.time, 8) || null, account_number: str(b.account_number, 60) || null,
+    branch_name: str(b.branch_name, 100) || null, region: str(b.region, 100) || null };
+  if (!out.bank_account_id) throw new OpError('الحساب البنكي مطلوب');
+  if (!(out.amount > 0)) throw new OpError('المبلغ مطلوب وأكبر من صفر');
+  if (!AG.isDate(out.date)) throw new OpError('التاريخ مطلوب');
+  if (out.date > AG.today()) throw new OpError('لا يمكن تسجيل إيداع بتاريخ مستقبلي');
+  if (!out.agent_id) throw new OpError('يجب تحديد المندوب');
+  if (out.time && !/^\d{2}:\d{2}(:\d{2})?$/.test(out.time)) throw new OpError('الوقت غير صالح');
+  return out;
+}
+function cleanPassword(v) {
+  const p = v == null ? '' : String(v);
+  if (p.length < 8) throw new OpError('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+  if (p.length > 72) throw new OpError('كلمة المرور طويلة جداً');
+  if (!/[A-Za-z\u0600-\u06FF]/.test(p) || !/\d/.test(p)) throw new OpError('كلمة المرور يجب أن تحتوي على حروف وأرقام');
+  return p;
+}
+
 function cleanBank(b) {
   const out = { name: str(b.name, 100), account_number: str(b.account_number, 60) || null, company_id: str(b.company_id, 64) || null,
     financial_ceiling: num(b.financial_ceiling, { name: 'السقف المالي', min: 0 }), reset_time: str(b.reset_time, 8) || '00:00' };
@@ -400,6 +432,82 @@ const demo = {
       return { success: true, duplicate: false, transaction_id: j.key, voucher: v, amount: j.total };
     });
   },
+  async notify(db, op, n) {
+    return tx(db, async (t) => {
+      if (n.target !== 'all') await demoCheck(t, 'agent', n.target);
+      const id = uid();
+      await t.prepare('INSERT INTO ag_demo_notifications (id, title, body, type, target, read_by, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, n.title, n.body, n.type, JSON.stringify(n.target), '[]', JSON.stringify({ sender_id: op, type: 'admin_broadcast' }), nowIso());
+      return { success: true, id, recipients: n.target === 'all' ? null : n.target.length };
+    });
+  },
+  async fdSave(db, op, id, d) {
+    return tx(db, async (t) => {
+      if (!await t.prepare("SELECT 1 AS ok FROM ag_users WHERE id = ? AND role = 'agent'").get(d.agent_id)) throw new OpError('المندوب غير موجود');
+      const bank = await t.prepare('SELECT account_number FROM ag_bank_accounts WHERE id = ?').get(d.bank_account_id);
+      if (!bank) throw new OpError('الحساب البنكي غير موجود');
+      const acc = d.account_number || bank.account_number || null;
+      if (!id) {
+        const nid = uid();
+        await t.prepare(`INSERT INTO ag_failed_deposits (id, date, time, bank_account_id, account_number, amount, agent_id, status, refund_amount, branch_name, region, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)`).run(nid, d.date, d.time, d.bank_account_id, acc, d.amount, d.agent_id, d.branch_name, d.region, nowIso());
+        return { success: true, id: nid, created: true };
+      }
+      const f = await t.prepare('SELECT status, refund_amount FROM ag_failed_deposits WHERE id = ?').get(id);
+      if (!f) throw new OpError('الإيداع الفاشل غير موجود', 404);
+      if ((Number(f.refund_amount) || 0) > 0 || f.status === 'refunded') throw new OpError('لا يمكن تعديل إيداع بدأ استرداده — البيانات المالية مرتبطة بقيود الاسترداد');
+      await t.prepare('UPDATE ag_failed_deposits SET date = ?, time = ?, bank_account_id = ?, account_number = ?, amount = ?, agent_id = ?, branch_name = ?, region = ? WHERE id = ?')
+        .run(d.date, d.time, d.bank_account_id, acc, d.amount, d.agent_id, d.branch_name, d.region, id);
+      return { success: true, id, created: false };
+    });
+  },
+  async fdDelete(db, op, id) {
+    return tx(db, async (t) => {
+      const f = await t.prepare('SELECT status, refund_amount FROM ag_failed_deposits WHERE id = ?').get(id);
+      if (!f) throw new OpError('الإيداع الفاشل غير موجود', 404);
+      if ((Number(f.refund_amount) || 0) > 0) throw new OpError('لا يمكن حذف إيداع عليه استرداد — يبقى في السجل للمراجعة');
+      if (!['pending', 'rejected', 'claimed'].includes(f.status)) throw new OpError('لا يمكن حذف إيداع في مرحلة «إجراءات البنك» — غيّر حالته أولاً');
+      await t.prepare('DELETE FROM ag_failed_deposits WHERE id = ?').run(id);
+      return { success: true };
+    });
+  },
+  async expenseRename(db, op, id, name) {
+    return tx(db, async (t) => {
+      if (await t.prepare('SELECT 1 AS ok FROM ag_expense_accounts WHERE LOWER(TRIM(name)) = LOWER(?) AND id <> ?').get(name, id)) throw new OpError('يوجد نوع مصروف بنفس الاسم');
+      const r = await t.prepare('UPDATE ag_expense_accounts SET name = ? WHERE id = ?').run(name, id);
+      if (!r.changes) throw new OpError('نوع المصروف غير موجود', 404);
+      return { success: true, id };
+    });
+  },
+  async agentDelete(db, op, id) {
+    return tx(db, async (t) => {
+      if (!await t.prepare("SELECT 1 AS ok FROM ag_users WHERE id = ? AND role = 'agent'").get(id)) throw new OpError('حساب المندوب غير موجود', 404);
+      const acc = 'AGT_' + id;
+      if (await t.prepare('SELECT 1 AS ok FROM ag_transactions WHERE agent_id = ? OR from_agent_id = ? OR to_agent_id = ? OR executed_by = ?').get(id, id, id, id)
+        || await t.prepare('SELECT 1 AS ok FROM ag_ledger WHERE account_id = ?').get(acc)
+        || await t.prepare('SELECT 1 AS ok FROM ag_failed_deposits WHERE agent_id = ?').get(id)) {
+        throw new OpError('لا يمكن حذف مندوب له عمليات مسجّلة — أوقف الحساب بدلاً من ذلك ليبقى سجله');
+      }
+      const b = await t.prepare('SELECT balance FROM ag_balances WHERE account_id = ?').get(acc);
+      if (b && Math.abs(Number(b.balance) || 0) >= 0.01) throw new OpError('لا يمكن حذف مندوب رصيده غير صفري — أوقف الحساب بدلاً من ذلك');
+      for (const d of await t.prepare('SELECT assigned_agents FROM ag_debtors').all()) {
+        if (parseJsonArr(d.assigned_agents).includes(id)) throw new OpError('المندوب مُعيَّن لعملاء مدينين — أزل التعيين أولاً أو أوقف الحساب');
+      }
+      for (const l of await t.prepare('SELECT id, allowed_users FROM ag_user_limits').all()) {
+        const list = csv(l.allowed_users);
+        if (list.includes(id)) await t.prepare('UPDATE ag_user_limits SET allowed_users = ? WHERE id = ?').run(setCsv(list.filter((x) => x !== id)), l.id);
+      }
+      await t.prepare('DELETE FROM ag_user_limits WHERE id = ?').run(id);
+      await t.prepare('DELETE FROM ag_balances WHERE account_id = ?').run(acc);
+      await t.prepare('DELETE FROM agent_links WHERE agent_id = ?').run(id);
+      await t.prepare('DELETE FROM ag_users WHERE id = ?').run(id);
+      return { success: true };
+    });
+  },
+  async agentPassword(db, op, id) {
+    if (!await db.prepare("SELECT 1 AS ok FROM ag_users WHERE id = ? AND role = 'agent'").get(id)) throw new OpError('حساب المندوب غير موجود', 404);
+    return { success: true, demo: true };
+  },
   async close(db, op, date) {
     return tx(db, async (t) => {
       if (await t.prepare('SELECT 1 AS ok FROM ag_daily_closings WHERE date = ?').get(date)) throw new OpError(`فشل الإقفال اليومي: تم إقفال هذا اليوم مسبقاً: ${date}`);
@@ -421,7 +529,22 @@ const LIVE_SQL = {
   remove: 'SELECT ag_md_delete(?, ?, ?::uuid) AS r',
   journal: 'SELECT ag_md_journal(?, ?::jsonb) AS r',
   close: 'SELECT ag_md_daily_close(?, ?::date) AS r',
+  notify: 'SELECT ag_md_notify(?, ?, ?, ?, ?::jsonb) AS r',
+  fdSave: 'SELECT ag_md_fd_save(?, ?::uuid, ?::jsonb) AS r',
+  fdDelete: 'SELECT ag_md_fd_delete(?, ?::uuid) AS r',
+  expenseRename: 'SELECT ag_md_expense_rename(?, ?::uuid, ?) AS r',
+  agentDelete: 'SELECT ag_md_agent_delete(?, ?::uuid) AS r',
+  agentPassword: 'SELECT ag_md_agent_password(?, ?::uuid, ?) AS r',
 };
+const BATCH2_OPS = ['notify', 'fdSave', 'fdDelete', 'expenseRename', 'agentDelete', 'agentPassword'];
+const ADMIN_ONLY = { agentDelete: 'حذف حساب مندوب', agentPassword: 'تغيير كلمة مرور مندوب' };
+let b2Cached = null;
+async function batch2Ready(db) {
+  if (b2Cached) return true;
+  const f = await db.prepare("SELECT to_regprocedure('ag_md_notify(integer,text,text,text,jsonb)') IS NOT NULL AS ok").get();
+  b2Cached = !!(f && (f.ok === true || f.ok === 't'));
+  return b2Cached;
+}
 async function live(db, op, params) {
   try {
     const row = await db.prepare(LIVE_SQL[op]).get(...params);
@@ -437,7 +560,8 @@ async function live(db, op, params) {
 }
 const liveId = (v) => { if (v != null && !UUID_RE.test(String(v))) throw new OpError('معرّف غير صالح'); return v == null ? null : String(v); };
 
-/** نقطة الدخول الوحيدة للكتابة. op: agentSave|bankSave|companySave|debtorSave|expenseCreate|remove|journal|close */
+/** نقطة الدخول الوحيدة للكتابة. op: agentSave|bankSave|companySave|debtorSave|expenseCreate|remove|journal|close
+    |notify|fdSave|fdDelete|expenseRename|agentDelete|agentPassword (الدفعة الثانية) */
 async function run(db, adminId, op, args) {
   const m = await mode(db);
   if (m === 'off') throw new OpError('إدارة البيانات الأساسية غير مفعّلة بعد على قاعدة البيانات', 503);
@@ -448,6 +572,8 @@ async function run(db, adminId, op, args) {
     if (operator.role !== 'admin') throw new OpError('الإقفال اليومي مسموح لحساب «مدير النظام» فقط', 403);
     if (!AG.isDate(args.date) || args.date > AG.today()) throw new OpError('لا يمكن إقفال يوم لم ينتهِ بعد');
   }
+  if (ADMIN_ONLY[op] && operator.role !== 'admin') throw new OpError(`«${ADMIN_ONLY[op]}» مسموح لحساب «مدير النظام» فقط كما في التطبيق القديم`, 403);
+  if (m === 'live' && BATCH2_OPS.includes(op) && !await batch2Ready(db)) throw new OpError('هذه الوظيفة غير مفعّلة بعد على قاعدة البيانات', 503);
   let result;
   if (m === 'live') {
     const id = liveId(args.id);
@@ -460,6 +586,12 @@ async function run(db, adminId, op, args) {
       remove: () => [adminId, args.kind, id],
       journal: () => [adminId, JSON.stringify(args.data)],
       close: () => [adminId, args.date],
+      notify: () => { if (args.data.target !== 'all') args.data.target.forEach(liveId); return [adminId, args.data.title, args.data.body, args.data.type, JSON.stringify(args.data.target)]; },
+      fdSave: () => { liveId(args.data.agent_id); liveId(args.data.bank_account_id); return [adminId, id, JSON.stringify(args.data)]; },
+      fdDelete: () => [adminId, id],
+      expenseRename: () => [adminId, id, args.name],
+      agentDelete: () => [adminId, id],
+      agentPassword: () => [adminId, id, args.password],
     }[op]();
     if (op === 'agentSave') { [...args.data.allowed_companies, ...args.data.allowed_banks, ...args.data.allowed_users].forEach(liveId); }
     if (op === 'debtorSave') args.data.assigned_agents.forEach(liveId);
@@ -473,9 +605,15 @@ async function run(db, adminId, op, args) {
             : op === 'expenseCreate' ? await demo.expenseCreate(db, o, args.name)
               : op === 'remove' ? await demo.remove(db, o, args.kind, args.id)
                 : op === 'journal' ? await demo.journal(db, o, args.data)
-                  : await demo.close(db, o, args.date);
+                  : op === 'notify' ? await demo.notify(db, o, args.data)
+                    : op === 'fdSave' ? await demo.fdSave(db, o, args.id, args.data)
+                      : op === 'fdDelete' ? await demo.fdDelete(db, o, args.id)
+                        : op === 'expenseRename' ? await demo.expenseRename(db, o, args.id, args.name)
+                          : op === 'agentDelete' ? await demo.agentDelete(db, o, args.id)
+                            : op === 'agentPassword' ? await demo.agentPassword(db, o, args.id)
+                              : await demo.close(db, o, args.date);
   }
   return { mode: m, operator, result };
 }
 
-module.exports = { mode, resetMode, snapshot, chart, closings, journals, run, cleanAgent, cleanBank, cleanDebtor, cleanJournal, SYSTEM_ACCOUNTS, GROUP_LABEL };
+module.exports = { mode, resetMode, cleanNotify, cleanFd, cleanPassword, snapshot, chart, closings, journals, run, cleanAgent, cleanBank, cleanDebtor, cleanJournal, SYSTEM_ACCOUNTS, GROUP_LABEL };

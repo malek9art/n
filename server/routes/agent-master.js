@@ -89,11 +89,54 @@ function registerAgentMasterRoutes(router, { db, need, wrap, bad, HttpError }) {
     res.status(201).json(await exec(req, 'expenseCreate', { name }, 'agent_expense_type_created', { name }));
   }));
 
+  // حذف آمن لحساب مندوب (بلا أي أثر) — وإلا يُطلب إيقافه
+  router.delete('/agents/md/agents/:id', need('manage_agents'), wrap(async (req, res) => {
+    const target = id(req.params.id);
+    res.json(await exec(req, 'agentDelete', { id: target }, 'agent_account_deleted', { agent_id: target }));
+  }));
   router.delete('/agents/md/:kind/:id', need('manage_agents'), wrap(async (req, res) => {
     const kind = { banks: 'bank', companies: 'company', debtors: 'debtor', expenses: 'expense' }[req.params.kind];
     if (!kind) throw bad('نوع غير صالح');
     const target = id(req.params.id);
     res.json(await exec(req, 'remove', { kind, id: target }, 'agent_master_deleted', { kind: KIND_LABEL[kind], id: target }));
+  }));
+
+  router.put('/agents/md/expenses/:id', need('manage_agents'), wrap(async (req, res) => {
+    const name = String((req.body && req.body.name) || '').trim().slice(0, 60);
+    if (!name) throw bad('اسم نوع المصروف مطلوب');
+    res.json(await exec(req, 'expenseRename', { id: id(req.params.id), name }, 'agent_expense_type_renamed', { expense_id: req.params.id, name }));
+  }));
+
+  // ═════ الدفعة الثانية: وظائف الإدارة الناقصة مقارنة بالتطبيق القديم ═════
+  const cleaned = (fn, b) => { try { return fn(b || {}); } catch (e) { if (e instanceof OPS.OpError) throw bad(e.message); throw e; } };
+
+  // كلمة مرور المندوب في التطبيق القديم — لا تُسجَّل في أي سجل
+  router.post('/agents/md/agents/:id/password', need('manage_agents'), wrap(async (req, res) => {
+    const target = id(req.params.id);
+    const password = cleaned((b) => MD.cleanPassword(b.password), req.body);
+    if (!req.body || req.body.password_confirm !== password) throw bad('تأكيد كلمة المرور غير مطابق');
+    res.json(await exec(req, 'agentPassword', { id: target, password }, 'agent_password_reset', { agent_id: target }));
+  }));
+
+  // إشعار للمناديب (للكل أو لمحددين)
+  router.post('/agents/notify', need('operate_agents'), wrap(async (req, res) => {
+    const data = cleaned(MD.cleanNotify, req.body);
+    res.status(201).json(await exec(req, 'notify', { data }, 'agent_notification_sent',
+      { title: data.title, type: data.type, target: data.target === 'all' ? 'all' : data.target.length }));
+  }));
+
+  // الإيداعات الفاشلة: إضافة وتعديل وحذف آمن
+  router.post('/agents/failed', need('operate_agents'), wrap(async (req, res) => {
+    const data = cleaned(MD.cleanFd, req.body);
+    res.status(201).json(await exec(req, 'fdSave', { id: null, data }, 'agent_failed_deposit_created', { amount: data.amount, date: data.date, agent_id: data.agent_id }));
+  }));
+  router.put('/agents/failed/:id', need('operate_agents'), wrap(async (req, res) => {
+    const data = cleaned(MD.cleanFd, req.body);
+    res.json(await exec(req, 'fdSave', { id: id(req.params.id), data }, 'agent_failed_deposit_updated', { fd_id: req.params.id, amount: data.amount, date: data.date }));
+  }));
+  router.delete('/agents/failed/:id', need('operate_agents'), wrap(async (req, res) => {
+    const target = id(req.params.id);
+    res.json(await exec(req, 'fdDelete', { id: target }, 'agent_failed_deposit_deleted', { fd_id: target }));
   }));
 
   // ═════ القيود اليدوية والإقفال اليومي ═════
