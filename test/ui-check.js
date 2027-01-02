@@ -67,6 +67,13 @@ async function fillAccountForm(p, tag) {
 (async () => {
   const srv = await startServer();
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  // شريط «ثبّت التطبيق» يغطي أسفل الصفحة؛ يُفحص في test:pwa، فنؤجّله هنا في كل جلسة
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (o) => {
+    const c = await newContext(o);
+    await c.addInitScript(() => { for (const k of ['emp', 'admin']) localStorage.setItem('pwa_dismiss_' + k, String(Date.now())); });
+    return c;
+  };
   const errors = [];
   const watch = (p, tag) => {
     p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`));
