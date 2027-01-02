@@ -354,8 +354,8 @@
               el('td', { class: 'num', text: dtm(u.last_login) }), el('td', null, signed(u.balance)),
               el('td', null, u.role === 'agent' ? empChip(u) : el('span', { class: 'subtle', text: '—' })),
               el('td', null, u.role !== 'agent' || !u.employee ? el('span', { class: 'subtle', text: '—' })
-                : u.opening_ack ? el('span', { title: 'أكّد إضافة رصيد عهدته الافتتاحي في مجموعة الواتساب' }, [stBadge('badge-success', 'أكّد'), el('div', { class: 'subtle num', text: dtm(u.opening_ack) })])
-                  : stBadge('badge-warning', 'لم يؤكّد')),
+                : u.opening_ack ? el('span', { title: 'سجّل رصيد عهدته الافتتاحي كما في صندوقه على الواتساب' }, [el('strong', { class: 'num', text: money(u.opening_ack.amount) + ' ر.س' }), el('div', { class: 'subtle num', text: dtm(u.opening_ack.at) })])
+                  : stBadge('badge-warning', 'لم يسجّل')),
               el('td', null, linkBtn),
             ]));
           });

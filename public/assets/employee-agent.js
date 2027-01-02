@@ -654,34 +654,65 @@
     return bar;
   }
 
-  // ───────── التنبيه الملزم (رصيد العهدة الافتتاحي) ─────────
-  // لا تُفعَّل أزرار العمليات حتى يقرّ المندوب مرة واحدة؛ والخادم يرفض أي عملية قبل الإقرار أيضاً.
+  // ───────── الرصيد الافتتاحي الملزم ─────────
+  // يُدخل المندوب رصيد عهدته كما في آخر رسالة في صندوقه على الواتساب، مرة واحدة، قبل أي عملية.
+  // لا تُفعَّل أزرار العمليات قبل ذلك، والخادم يرفض أي عملية أيضاً.
   var noticeShown = false;
-  function ackNotice(n, btn) {
-    if (btn) UI.setBusy(btn, true);
-    return P.api('/agent/notice/ack', { method: 'POST', body: { key: n.key } }).then(function () {
-      UI.toast('شكراً. يمكنك الآن تسجيل عملياتك.', 'success');
-      page({ keep: true });
-      return true;
-    }).catch(function (e) { if (btn) UI.setBusy(btn, false); UI.toast(e.message, 'error'); return false; });
+  function openingInput(n, id) {
+    return el('input', { class: 'input num ag-opening-input', id: id, type: 'text', inputmode: 'decimal', autocomplete: 'off', dir: 'ltr', placeholder: '0.00', 'aria-label': n.field });
+  }
+  function parseAmount(v) {
+    var t = String(v || '').replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); }).replace(/٫/g, '.').replace(/[,،٬\s]/g, '');
+    if (!t || !/^\d+(\.\d{1,2})?$/.test(t)) return null;
+    return Number(t);
+  }
+  function submitOpening(n, inp, err, btn) {
+    err.hidden = true;
+    var amt = parseAmount(inp.value);
+    if (amt == null) { err.textContent = 'أدخل المبلغ بالأرقام كما في رسالة صندوقك (مثل 2500 أو 0).'; err.hidden = false; inp.focus(); return Promise.resolve(false); }
+    return UI.confirm('تأكيد الرصيد الافتتاحي', 'سيُسجَّل رصيدك الافتتاحي ' + money(amt) + ' في عهدتك. لا يمكنك تعديله بعد التسجيل إلا عن طريق الإدارة. هل المبلغ مطابق لآخر رسالة في صندوقك؟', 'نعم، سجّل').then(function (ok) {
+      if (!ok) return false;
+      if (btn) UI.setBusy(btn, true);
+      return P.api('/agent/opening', { method: 'POST', body: { key: n.key, amount: amt } }).then(function () {
+        UI.toast('تم تسجيل رصيدك الافتتاحي ' + money(amt) + '. يمكنك الآن تسجيل عملياتك.', 'success');
+        page({ keep: true });
+        return true;
+      }).catch(function (e) {
+        if (btn) UI.setBusy(btn, false);
+        err.textContent = e.message; err.hidden = false;
+        if (/من قبل/.test(e.message)) page({ keep: true });
+        return false;
+      });
+    });
+  }
+  function openingForm(n, idp) {
+    var inp = openingInput(n, idp + '-amount');
+    var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
+    var btn = el('button', { type: 'button', class: 'btn btn-primary', id: idp + '-save' }, [icon('check', 16), el('span', { text: n.confirm })]);
+    btn.addEventListener('click', function () { submitOpening(n, inp, err, btn); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+    return { inp: inp, btn: btn, node: el('div', { class: 'ag-opening-form' }, [
+      el('label', { class: 'label', for: inp.id, text: n.field }),
+      el('div', { class: 'ag-opening-row' }, [inp, el('span', { class: 'subtle', text: 'ر.س' })]),
+      err, btn,
+    ]) };
   }
   function noticeDialog(n) {
     UI.modal({ title: n.title, body: el('div', { class: 'ag-notice-body' }, [
       el('span', { class: 'icon-badge ag-notice-ic' }, icon('wallet', 22)),
       el('p', { class: 'ag-notice-text', text: n.text }),
-    ]), actions: [
-      { label: n.confirm, class: 'btn-primary', value: 'ack' },
-      { label: 'لاحقاً', class: 'btn-ghost', value: null },
-    ] }).then(function (v) { if (v === 'ack') ackNotice(n); });
+    ]), actions: [{ label: 'أدخل الرصيد', class: 'btn-primary', value: 'go' }] }).then(function () {
+      var inp = document.getElementById('ag-open-amount');
+      if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+    });
   }
   function noticeCard(n) {
-    var btn = el('button', { type: 'button', class: 'btn btn-primary', id: 'ag-notice-ack' }, [icon('check', 16), el('span', { text: n.confirm })]);
-    btn.addEventListener('click', function () { ackNotice(n, btn); });
+    var f = openingForm(n, 'ag-open');
     return el('div', { class: 'card card-pad ag-notice', role: 'alert' }, [
       el('div', { class: 'ag-notice-head' }, [el('span', { class: 'icon-badge ag-notice-ic' }, icon('wallet', 20)), el('strong', { text: n.title })]),
       el('p', { class: 'ag-notice-text', text: n.text }),
-      el('p', { class: 'subtle', text: 'تسجيل العمليات متوقف حتى تؤكّد.' }),
-      btn,
+      f.node,
+      el('p', { class: 'subtle', text: 'تسجيل العمليات متوقف حتى تسجّل رصيدك الافتتاحي.' }),
     ]);
   }
 

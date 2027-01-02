@@ -383,3 +383,7 @@ a.emp-row:hover strong { color: var(--turq-600); }
 .ag-notice .btn { align-self: flex-start; }
 .ag-notice-body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .ag-notice-ic { color: var(--warning, #b7791f); }
+.ag-opening-form { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: start; }
+.ag-opening-row { display: flex; align-items: center; gap: 8px; }
+.ag-opening-input { font-size: 20px; font-weight: 700; text-align: center; flex: 1; min-width: 0; }
+.ag-opening-form .btn { align-self: stretch; justify-content: center; }

@@ -57,7 +57,7 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
 
   router.get('/agents/users', need('view_agents'), wrap(async (req, res) => {
     const [items, acks] = await Promise.all([AG.users(db), AP.noticeAcks(db)]);
-    const acked = new Map(acks.map((a) => [Number(a.employee_id), a.acked_at]));
+    const acked = new Map(acks.map((a) => [Number(a.employee_id), { at: a.acked_at, amount: a.amount == null ? null : Math.round(Number(a.amount) * 100) / 100 }]));
     for (const u of items) u.opening_ack = u.employee ? (acked.get(Number(u.employee.id)) || null) : null;
     res.json({ items, currency: AG.CURRENCY });
   }));

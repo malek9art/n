@@ -418,29 +418,55 @@ async function setFavorite(db, empId, link, body) {
   return favorites(db, empId);
 }
 
-// ───────── التنبيه الملزم عند فتح البوابة ─────────
-// بعد تصفير عمليات المناديب: يُطلب من كل مندوب إضافة رصيد عهدته افتتاحياً في مجموعة الواتساب
-// قبل تسجيل أي عملية. لا تُقبل أي عملية من البوابة حتى يقرّ المندوب بذلك مرة واحدة (يُحفظ إقراره بتاريخه).
+// ───────── الرصيد الافتتاحي الملزم عند فتح البوابة ─────────
+// بعد تصفير عمليات المناديب: يُدخل كل مندوب رصيد عهدته الافتتاحي كما في آخر رسالة في صندوقه على
+// مجموعة الواتساب، قبل تسجيل أي عملية. يُسجَّل مرة واحدة كقيد (مدين عهدته / دائن الأرصدة الافتتاحية).
 const OPENING_NOTICE = {
   key: 'opening-2027',
-  title: 'قبل أن تبدأ',
+  title: 'رصيدك الافتتاحي',
   text: 'يرجى إضافة الرصيد الذي في عهدتك كرصيد افتتاحي في صندوقك على مجموعة الواتس اب قبل أن تبدأ بتقييد أي عملية.',
-  confirm: 'أضفت الرصيد',
+  field: 'الرصيد الافتتاحي (كما في آخر رسالة في صندوقك على الواتساب)',
+  confirm: 'تسجيل الرصيد الافتتاحي',
 };
 async function pendingNotice(db, empId) {
   const r = await db.prepare('SELECT 1 AS x FROM agent_notice_acks WHERE employee_id = ? AND notice = ?').get(empId, OPENING_NOTICE.key);
   return r ? null : OPENING_NOTICE;
 }
-async function ackNotice(db, empId, key) {
-  if (key !== OPENING_NOTICE.key) throw new OpError('تنبيه غير معروف');
-  await db.prepare('INSERT INTO agent_notice_acks (employee_id, notice) VALUES (?, ?) ON CONFLICT (employee_id, notice) DO NOTHING').run(empId, key);
-  return true;
+function openingAmount(v) {
+  const n = Number(String(v == null ? '' : v).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[٫]/g, '.').replace(/[,،٬\s]/g, ''));
+  if (v === '' || v == null || !Number.isFinite(n) || n < 0) throw new OpError('أدخل الرصيد الافتتاحي (صفر أو أكثر)');
+  if (n > 100000000) throw new OpError('المبلغ كبير جداً — راجع الرقم');
+  return Math.round(n * 100) / 100;
+}
+/** تسجيل الرصيد الافتتاحي مرة واحدة: قيد + إقرار */
+async function setOpening(db, empId, body) {
+  const { m, link } = await ctx(db, empId); writable(m);
+  if (String((body && body.key) || '') !== OPENING_NOTICE.key) throw new OpError('تنبيه غير معروف');
+  const amount = openingAmount(body && body.amount);
+  if (m === 'live') return { mode: m, link, amount, result: await live(db, 'SELECT ag_ag_opening(?, ?, ?) AS r', [empId, OPENING_NOTICE.key, amount]) };
+  return { mode: m, link, amount, result: await tx(db, async (t) => {
+    if (await t.prepare('SELECT 1 AS x FROM agent_notice_acks WHERE employee_id = ? AND notice = ?').get(empId, OPENING_NOTICE.key)) {
+      throw new OpError('سجّلت رصيدك الافتتاحي من قبل — لتصحيحه تواصل مع الإدارة');
+    }
+    let txId = null; let v = null;
+    if (amount > 0) {
+      txId = uid(); v = 'V' + AG.today().replace(/-/g, '') + String(70000 + Math.floor(Math.random() * 9999)).padStart(5, '0');
+      const details = 'رصيد افتتاحي (من صندوق الواتساب) — ' + link.name;
+      const d = AG.today();
+      await t.prepare("INSERT INTO ag_transactions (id, type, amount, date, time, agent_id, details, is_reversed, approval_status, executed_by, created_at) VALUES (?, 'journal_entry', ?, ?, ?, ?, ?, FALSE, 'approved', ?, ?)")
+        .run(txId, amount, d, new Date().toISOString().slice(11, 19), link.agent_id, details, link.agent_id, nowIso());
+      await post(t, [{ voucher: v, date: d, account: 'AGT_' + link.agent_id, debit: amount, description: details },
+        { voucher: v, date: d, account: 'CAPITAL_OPENING', credit: amount, description: details }], txId);
+    }
+    await t.prepare('INSERT INTO agent_notice_acks (employee_id, notice, amount, transaction_id) VALUES (?, ?, ?, ?)').run(empId, OPENING_NOTICE.key, amount, txId);
+    return { success: true, amount, transaction_id: txId, voucher: v };
+  }) };
 }
 async function requireNoticeAck(db, empId) {
   if (await pendingNotice(db, empId)) throw new OpError(OPENING_NOTICE.text, 409);
 }
 async function noticeAcks(db) {
-  return db.prepare('SELECT employee_id, acked_at FROM agent_notice_acks WHERE notice = ?').all(OPENING_NOTICE.key);
+  return db.prepare('SELECT employee_id, amount, acked_at FROM agent_notice_acks WHERE notice = ?').all(OPENING_NOTICE.key);
 }
 
-module.exports = { OPENING_NOTICE, pendingNotice, ackNotice, requireNoticeAck, noticeAcks, favorites, setFavorite, FAV_KINDS, mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };
+module.exports = { OPENING_NOTICE, pendingNotice, setOpening, openingAmount, requireNoticeAck, noticeAcks, favorites, setFavorite, FAV_KINDS, mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };

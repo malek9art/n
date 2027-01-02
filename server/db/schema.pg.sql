@@ -697,6 +697,8 @@ CREATE TABLE IF NOT EXISTS agent_favorites (
 CREATE TABLE IF NOT EXISTS agent_notice_acks (
   employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   notice      TEXT NOT NULL,
+  amount      REAL,
+  transaction_id TEXT,
   acked_at    TEXT NOT NULL DEFAULT now_iso(),
   PRIMARY KEY (employee_id, notice)
 );

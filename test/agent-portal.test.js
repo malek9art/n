@@ -54,7 +54,7 @@ test('بوابة المندوب', async (t) => {
     assert.ok(JSON.stringify(s).indexOf('card_') === -1, 'لا بيانات بطاقات');
   });
 
-  await t.test('تنبيه رصيد العهدة الافتتاحي: لا عمليات قبل الإقرار', async () => {
+  await t.test('الرصيد الافتتاحي: لا عمليات قبل تسجيله، ويُسجَّل مرة واحدة كقيد', async () => {
     const s = (await p1.get('/api/portal/agent')).body;
     assert.equal(s.notice.key, 'opening-2027');
     assert.match(s.notice.text, /رصيد افتتاحي في صندوقك على مجموعة الواتس اب/);
@@ -62,15 +62,29 @@ test('بوابة المندوب', async (t) => {
     assert.equal(r.status, 409); assert.match(r.body.error, /رصيد افتتاحي/);
     assert.equal((await p1.post('/api/portal/agent/failed', {})).status, 409);
     assert.equal((await p1.post('/api/portal/agent/requests', {})).status, 409);
-    assert.equal((await p1.post('/api/portal/agent/notice/ack', { key: 'other' })).status, 400);
-    // الإدارة ترى من لم يؤكّد
+    assert.equal((await p1.post('/api/portal/agent/opening', { key: 'opening-2027', amount: -5 })).status, 400);
     let u = (await disp.get('/api/admin/agents/users')).body.items.find((x) => x.id === A.id);
     assert.equal(u.opening_ack, null);
-    assert.equal((await p1.post('/api/portal/agent/notice/ack', { key: 'opening-2027' })).status, 200);
+    const before = await bal(A.id);
+    const capBefore = Number(((await db.prepare("SELECT balance FROM ag_balances WHERE account_id = 'CAPITAL_OPENING'").get()) || { balance: 0 }).balance);
+    const ok = await p1.post('/api/portal/agent/opening', { key: 'opening-2027', amount: '٢٬٥٠٠٫٥' });
+    assert.equal(ok.status, 200, ok.text); assert.equal(ok.body.amount, 2500.5, 'أرقام عربية');
+    assert.equal(await bal(A.id), Math.round((before + 2500.5) * 100) / 100, 'أُضيف إلى عهدته');
+    const capAfter = Number((await db.prepare("SELECT balance FROM ag_balances WHERE account_id = 'CAPITAL_OPENING'").get()).balance);
+    assert.equal(Math.round((capBefore - capAfter) * 100) / 100, 2500.5, 'دائن الأرصدة الافتتاحية');
+    const txRow = await db.prepare("SELECT type, amount, agent_id FROM ag_transactions WHERE id = ?").get(ok.body.result.transaction_id);
+    assert.equal(txRow.type, 'journal_entry'); assert.equal(txRow.agent_id, A.id);
+    const again = await p1.post('/api/portal/agent/opening', { key: 'opening-2027', amount: 100 });
+    assert.equal(again.status, 400); assert.match(again.body.error, /من قبل/);
+    assert.equal(await bal(A.id), Math.round((before + 2500.5) * 100) / 100, 'لا تسجيل مزدوج');
     assert.equal((await p1.get('/api/portal/agent')).body.notice, null);
     u = (await disp.get('/api/admin/agents/users')).body.items.find((x) => x.id === A.id);
-    assert.ok(u.opening_ack, 'تاريخ الإقرار يظهر للإدارة');
-    assert.equal((await p3.post('/api/portal/agent/notice/ack', { key: 'opening-2027' })).status, 200);
+    assert.equal(u.opening_ack.amount, 2500.5); assert.ok(u.opening_ack.at);
+    // صفر مسموح (لا قيد)
+    assert.equal((await p3.post('/api/portal/agent/opening', { key: 'other', amount: 5 })).status, 400);
+    assert.equal((await p3.post('/api/portal/agent/opening', { key: 'opening-2027' })).status, 400, 'المبلغ مطلوب');
+    const z = await p3.post('/api/portal/agent/opening', { key: 'opening-2027', amount: 0 });
+    assert.equal(z.status, 200); assert.equal(z.body.result.transaction_id, null);
   });
 
   await t.test('تحصيل لشركة / لمدين مسند + منع غير المسند + منع التكرار', async () => {

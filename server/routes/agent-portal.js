@@ -49,12 +49,10 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
     res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap, favorites, notice });
   }));
 
-  // إقرار المندوب بالتنبيه الملزم (مرة واحدة)
-  router.post('/agent/notice/ack', ready, writeGuard(async (req, res) => {
-    const link = await AP.linkOf(db, req.emp.id);
-    if (!link || !link.active) return fail(res, 403, 'حسابك غير مربوط بحساب مندوب نشط.');
-    await AP.ackNotice(db, req.emp.id, String((req.body && req.body.key) || ''));
-    res.json({ ok: true });
+  // الرصيد الافتتاحي (مرة واحدة): { key, amount }
+  router.post('/agent/opening', ready, writeGuard(async (req, res) => {
+    const r = await AP.setOpening(db, req.emp.id, req.body || {});
+    res.json({ ok: true, amount: r.amount, result: r.result });
   }));
 
   // المفضلة: { kind: company|debtor|bank, id, on }

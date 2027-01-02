@@ -817,18 +817,25 @@ async function fillAccountForm(p, tag) {
         await p.click('.emp-tab[href="#/agent"]');
         await p.waitForSelector('.ag-hero');
         if (label === 'mobile') {
-          log('agent portal: تنبيه رصيد العهدة الافتتاحي يمنع العمليات حتى الإقرار');
+          log('agent portal: إدخال الرصيد الافتتاحي قبل أي عملية');
           await p.waitForSelector('.modal >> text=رصيد افتتاحي في صندوقك على مجموعة الواتس اب');
-          await shot(p, 'agent-opening-notice-dialog');
-          await p.click('.modal-foot .btn-ghost');
+          await shot(p, 'agent-opening-dialog');
+          await p.click('.modal-foot .btn-primary');
           await p.waitForSelector('.modal', { state: 'detached' });
-          await p.waitForSelector('.ag-notice #ag-notice-ack');
-          assert.ok(await p.locator('.ag-action[data-action="collection"]').isDisabled(), 'العمليات معطّلة قبل الإقرار');
-          await shot(p, 'agent-opening-notice-card');
-          await p.click('#ag-notice-ack');
+          await p.waitForSelector('#ag-open-amount');
+          assert.ok(await p.locator('.ag-action[data-action="collection"]').isDisabled(), 'العمليات معطّلة قبل الرصيد الافتتاحي');
+          const openBefore = await balOf();
+          await p.fill('#ag-open-amount', 'abc');
+          await p.click('#ag-open-save');
+          await p.waitForSelector('.ag-notice .form-error:not([hidden])');
+          await p.fill('#ag-open-amount', '١٥٠٠');
+          await shot(p, 'agent-opening-card');
+          await p.click('#ag-open-save');
+          await p.waitForSelector('.modal >> text=تأكيد الرصيد الافتتاحي');
+          await p.click('.modal-foot .btn-primary');
           await p.waitForSelector('.ag-notice', { state: 'detached' });
           await p.waitForFunction(() => { const b = document.querySelector('.ag-action[data-action="collection"]'); return b && !b.disabled; });
-          assert.ok(await srv.db.prepare("SELECT 1 AS x FROM agent_notice_acks WHERE employee_id = ? AND notice = 'opening-2027'").get(emp.id), 'حُفظ الإقرار');
+          assert.equal(Math.round((await balOf() - openBefore) * 100) / 100, 1500, 'أُضيف الرصيد الافتتاحي للعهدة');
         }
         await p.waitForSelector('.ag-subtabs [data-sub="today"].active');
         assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'بوابة المندوب بلا تمرير أفقي');
