@@ -387,3 +387,15 @@ a.emp-row:hover strong { color: var(--turq-600); }
 .ag-opening-row { display: flex; align-items: center; gap: 8px; }
 .ag-opening-input { font-size: 20px; font-weight: 700; text-align: center; flex: 1; min-width: 0; }
 .ag-opening-form .btn { align-self: stretch; justify-content: center; }
+/* إيصال العملية والمشاركة */
+.ag-receipt-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--success-bg); }
+.ag-receipt-head.is-dup { background: var(--surface-2, #f1f4f8); }
+.ag-receipt-head > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ag-receipt-dlg .ag-share-text { font-size: 14px; line-height: 1.8; min-height: 180px; resize: vertical; }
+.ag-share-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ag-share-actions .btn { flex: 1 1 0; justify-content: center; min-width: 96px; }
+.ag-share-wa { background: #1fa855; border-color: #1fa855; }
+.ag-share-wa:hover { background: #188c46; border-color: #188c46; }
+.ag-op-share { padding-inline: 8px; color: var(--muted, #5b6675); }
+.quick-bio-row { flex-direction: row; justify-content: center; margin: 12px 0 2px; font-weight: 500; color: var(--muted, #5b6675); }
+.quick-bio-row .pin-bio { width: 56px; height: 56px; }

@@ -235,6 +235,7 @@
         return run.then(function (r) {
           UI.setBusy(btn, false);
           if (v.amount) lastReceipt = { title: title, amount: v.amount, at: new Date(), duplicate: !!(r && r.duplicate) };
+          if (submit.receipt) { try { shareNext = submit.receipt(v, r || {}); if (shareNext) { shareNext.duplicate = !!(r && r.duplicate); shareNext.at = new Date(); lastReceipt.share = shareNext; } } catch (x) { shareNext = null; } }
           return r || true;
         }, function (e) {
           UI.setBusy(btn, false);
@@ -258,15 +259,93 @@
     return attempt(0);
   }
   var lastReceipt = null;
+  var shareNext = null;
   function done(msg, r) {
-    if (!lastReceipt) { // الإيصال داخل الصفحة يغني عن التنبيه
+    var s = shareNext; shareNext = null;
+    if (!lastReceipt && !s) { // الإيصال داخل الصفحة يغني عن التنبيه
       if (r && r.duplicate) UI.toast('هذه العملية مسجّلة مسبقاً.', 'info');
       else UI.toast(msg, 'success');
     }
     var w = r && r.result && r.result.ceiling_warning;
     if (w) UI.toast('تنبيه: تجاوزت إيداعات اليوم سقف هذا الحساب البنكي بمقدار ' + money(w.over_by) + '.', 'error');
-    page();
+    var pr = page();
+    // بعد تحديث البيانات: نافذة «تمت العملية» مع نص جاهز للنسخ والمشاركة (رصيد العهدة بعد العملية)
+    if (s) (pr || Promise.resolve()).then(function () { receiptDialog(s); });
   }
+
+  // ───────── إيصال العملية ونصّ المشاركة (واتساب / نسخ / مشاركة الجهاز) ─────────
+  function byId(list, id) { return (list || []).filter(function (x) { return x.id === id; })[0] || null; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function hhmm(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function ymd(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  /** الإيصال: { kind, title, rows: [[رمز, عنوان, قيمة]], status, after(data) → صفوف تُحسب بعد التحديث } */
+  function receiptText(s) {
+    var d = s.at || new Date();
+    var L = [(s.duplicate ? 'ℹ️ العملية مسجّلة مسبقاً' : s.pending ? '📨 ' + s.title : '✅ تمت العملية بنجاح'), ''];
+    L.push('📌 نوع العملية: ' + s.kind);
+    s.rows.forEach(function (x) { if (x && x[2] != null && x[2] !== '') L.push(x[0] + ' ' + x[1] + ': ' + x[2]); });
+    if (s.voucher) L.push('🧾 رقم السند: ' + s.voucher);
+    L.push('📅 التاريخ: ' + ymd(d));
+    L.push('⏰ الوقت: ' + hhmm(d));
+    L.push('🧑‍💼 المندوب: ' + (data && data.agent ? data.agent.name : ''));
+    var after = s.after && data ? s.after(data).filter(function (x) { return x && x[2] != null && x[2] !== ''; }) : [];
+    if (after.length || s.status) {
+      L.push('───────────────');
+      after.forEach(function (x) { L.push(x[0] + ' ' + x[1] + ': ' + x[2]); });
+      if (s.status) L.push('⏳ الحالة: ' + s.status);
+    }
+    L.push('');
+    L.push('أبو حذيفة للصرافة والتحويلات');
+    return L.join('\n');
+  }
+  function copyText(text, box) {
+    var ok = function () { UI.toast('نُسخ النص.', 'success'); };
+    var fallback = function () { if (box) { box.focus(); box.select(); } try { document.execCommand('copy'); ok(); } catch (e) { UI.toast('انسخ النص يدوياً.', 'info'); } };
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, fallback);
+    else fallback();
+  }
+  function shareActions(text, box) {
+    var wa = el('a', { class: 'btn btn-primary ag-share-wa', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener', 'data-share-wa': '1' },
+      [icon('whatsapp', 16), el('span', { text: 'واتساب' })]);
+    var copy = el('button', { type: 'button', class: 'btn btn-secondary', 'data-share-copy': '1', onclick: function () { copyText(text, box); } }, [icon('copy', 16), el('span', { text: 'نسخ' })]);
+    var native = navigator.share ? el('button', { type: 'button', class: 'btn btn-secondary', onclick: function () {
+      navigator.share({ text: text }).catch(function () {});
+    } }, [icon('share', 16), el('span', { text: 'مشاركة' })]) : null;
+    return el('div', { class: 'ag-share-actions' }, [wa, copy, native]);
+  }
+  function shareDialog(title, text) {
+    var box = el('textarea', { class: 'textarea ag-share-text', rows: Math.min(16, text.split('\n').length + 1), readonly: true, 'aria-label': 'نص المشاركة', dir: 'rtl' });
+    box.value = text;
+    return UI.modal({ title: title, body: el('div', { class: 'emp-form' }, [box, shareActions(text, box)]),
+      actions: [{ label: 'إغلاق', class: 'btn-ghost', value: null }] });
+  }
+  function receiptDialog(s) {
+    var text = receiptText(s);
+    var box = el('textarea', { class: 'textarea ag-share-text', rows: Math.min(18, text.split('\n').length + 1), readonly: true, 'aria-label': 'نص الإيصال', dir: 'rtl' });
+    box.value = text;
+    var head = el('div', { class: 'ag-receipt-head' + (s.duplicate ? ' is-dup' : '') }, [
+      el('span', { class: 'ag-receipt-ic', 'aria-hidden': 'true' }, icon(s.pending ? 'inbox' : 'check', 20)),
+      el('span', null, [el('strong', { text: s.duplicate ? 'العملية مسجّلة مسبقاً' : s.pending ? s.title : 'تمت العملية بنجاح' }), el('span', { class: 'subtle', text: s.kind + ' · ' + money(s.amount) })]),
+    ]);
+    return UI.modal({ title: 'إيصال العملية', body: el('div', { class: 'emp-form ag-receipt-dlg' }, [head, box, shareActions(text, box),
+      el('p', { class: 'subtle', text: 'أرسله للعميل أو في مجموعة الواتساب، أو انسخه والصقه حيث تريد.' })]),
+      actions: [{ label: 'إغلاق', class: 'btn-ghost', value: null }] });
+  }
+  /** مشاركة عملية سابقة من «عمليات اليوم» */
+  function shareOp(o) {
+    var st = OP_STATUS[o.status];
+    var L = ['🧾 ' + o.label, '', '💰 المبلغ: ' + money(o.amount)];
+    if (o.target) L.push('📍 الجهة: ' + o.target);
+    if (o.details && o.details !== o.target) L.push('📝 ملاحظات: ' + o.details);
+    L.push('📅 التاريخ: ' + (data ? data.date : ymd(new Date())));
+    if (o.time) L.push('⏰ الوقت: ' + o.time);
+    L.push('🧑‍💼 المندوب: ' + (data && data.agent ? data.agent.name : ''));
+    if (st) L.push('⏳ الحالة: ' + st[0]);
+    L.push('', 'أبو حذيفة للصرافة والتحويلات');
+    shareDialog('مشاركة العملية', L.join('\n'));
+  }
+  var BAL = function (d) { return ['💵', 'رصيد عهدتك بعد العملية', signed(d.balance)]; };
+  var V = function (r) { return r && r.result ? r.result.voucher || null : null; };
   function post(path, body) { return P.api(path, { method: 'POST', body: body }); }
   function txSend(type, build) { return function (v, key) { var b = build(v); b.type = type; b.key = key; return post('/agent/tx', b); }; }
 
@@ -289,6 +368,13 @@
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], {
         warn: function (v) { var d = v.kind === 'debtor' ? debtOf(v.debtor_id) : null; return d != null && v.amount > d ? 'المبلغ (' + money(v.amount) + ') أكبر من دين العميل (' + money(d) + ').' : null; },
+        receipt: function (v, r) {
+          var c = byId(comps, v.company_id), dbt = byId(debs, v.debtor_id);
+          return { kind: v.kind === 'company' ? 'تحصيل لصالح شركة' : 'تحصيل من عميل مدين', amount: v.amount, voucher: V(r),
+            rows: [['💰', 'المبلغ', money(v.amount)], c && v.kind === 'company' ? ['🏢', 'الشركة', c.name] : null, v.kind === 'company' ? ['👤', 'العميل', v.customer_name] : null,
+              dbt && v.kind === 'debtor' ? ['👤', 'العميل', dbt.name + (dbt.region ? ' (' + dbt.region + ')' : '')] : null, ['📝', 'ملاحظات', v.details]],
+            after: function (d) { var n = v.kind === 'debtor' ? byId(d.debtors, v.debtor_id) : null; return [n ? ['💳', 'الدين المتبقي على العميل', money(n.debt)] : null, BAL(d)]; } };
+        },
         send: txSend('collection', function (v) { return v.kind === 'company' ? { company_id: v.company_id, customer_name: v.customer_name, amount: v.amount, details: v.details } : { debtor_id: v.debtor_id, amount: v.amount, details: v.details }; }),
       }).then(function (r) { if (r) done('سُجّل التحصيل.', r); });
     } },
@@ -303,6 +389,12 @@
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
       ], {
         warn: function (v) { var b = bankOf(v.bank_account_id); return b && b.ceiling > 0 && b.used_today + v.amount > b.ceiling ? 'هذا الإيداع يتجاوز السقف اليومي للحساب بمقدار ' + money(b.used_today + v.amount - b.ceiling) + '.' : null; },
+        receipt: function (v, r) {
+          var b = bankOf(v.bank_account_id);
+          return { kind: 'إيداع بنكي', amount: v.amount, voucher: V(r),
+            rows: [['💰', 'المبلغ', money(v.amount)], b ? ['🏦', 'الحساب البنكي', b.name + (b.account_number ? ' — ' + b.account_number : '')] : null, ['📝', 'ملاحظات', v.details]],
+            after: function (d) { var n = byId(d.banks, v.bank_account_id); return [n && n.ceiling > 0 ? ['📊', 'المتبقي من سقف اليوم', money(Math.max(0, n.ceiling - n.used_today))] : null, BAL(d)]; } };
+        },
         send: txSend('deposit', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }),
       }).then(function (r) { if (r) done('سُجّل الإيداع.', r); });
     } },
@@ -313,7 +405,11 @@
         { name: 'bank_account_id', label: 'الحساب البنكي', type: 'pick', kind: 'bank', items: pickItems('bank', banks), placeholder: 'ابحث باسم البنك أو آخر أرقام الحساب…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
-      ], { send: txSend('bank_withdrawal', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }) })
+      ], { receipt: function (v, r) {
+          var b = byId(banks, v.bank_account_id);
+          return { kind: 'سحب بنكي', amount: v.amount, voucher: V(r), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'المبلغ', money(v.amount)], b ? ['🏦', 'الحساب البنكي', b.name + (b.account_number ? ' — ' + b.account_number : '')] : null, ['📝', 'ملاحظات', v.details]] };
+        }, send: txSend('bank_withdrawal', function (v) { return { bank_account_id: v.bank_account_id, amount: v.amount, details: v.details }; }) })
         .then(function (r) { if (r) done('سُجّل السحب.', r); });
     } },
     { id: 'expense', label: 'مصروف', ic: 'wallet', sub: 'مصروف دفعته من عهدتك', run: function () {
@@ -323,7 +419,11 @@
         { name: 'other', label: 'اكتب نوع المصروف', required: true, max: 40, show: function (v) { return v.expense_type === 'OTHER'; } },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'التفاصيل', type: 'textarea' },
-      ], { send: txSend('expense', function (v) { return { expense_type: v.expense_type === 'OTHER' ? v.other : v.expense_type, amount: v.amount, details: v.details }; }) })
+      ], { receipt: function (v, r) {
+          var t = v.expense_type === 'OTHER' ? v.other : (data.expense_types[v.expense_type] || v.expense_type);
+          return { kind: 'مصروف', amount: v.amount, voucher: V(r), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'المبلغ', money(v.amount)], ['🗂️', 'نوع المصروف', t], ['📝', 'التفاصيل', v.details]] };
+        }, send: txSend('expense', function (v) { return { expense_type: v.expense_type === 'OTHER' ? v.other : v.expense_type, amount: v.amount, details: v.details }; }) })
         .then(function (r) { if (r) done('سُجّل المصروف.', r); });
     } },
     { id: 'delivery', label: 'تسليم لزميل', ic: 'users', sub: 'تسليم عهدة مباشرة لمستخدم آخر', run: function () {
@@ -332,7 +432,11 @@
         { name: 'to_user_id', label: 'المستلم', type: 'pick', items: pickItems('user', data.users), placeholder: 'ابحث باسم الزميل…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'details', label: 'ملاحظات', type: 'textarea' },
-      ], { send: txSend('delivery', function (v) { return { to_user_id: v.to_user_id, amount: v.amount, details: v.details }; }) })
+      ], { receipt: function (v, r) {
+          var u = byId(data.users, v.to_user_id);
+          return { kind: 'تسليم عهدة لزميل', amount: v.amount, voucher: V(r), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'المبلغ', money(v.amount)], ['🤝', 'المستلم', u ? u.name : null], ['📝', 'ملاحظات', v.details]] };
+        }, send: txSend('delivery', function (v) { return { to_user_id: v.to_user_id, amount: v.amount, details: v.details }; }) })
         .then(function (r) { if (r) done('تم التسليم.', r); });
     } },
     { id: 'request', label: 'طلب عهدة', ic: 'inbox', sub: 'اطلب مبلغاً من زميل (يقبله أو يرفضه)', run: function () {
@@ -341,7 +445,11 @@
         { name: 'to_user_id', label: 'المطلوب منه', type: 'pick', items: pickItems('user', data.users), placeholder: 'ابحث باسم الزميل…', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
         { name: 'reason', label: 'السبب', type: 'textarea' },
-      ], { noRetry: true, send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
+      ], { noRetry: true, receipt: function (v) {
+          var u = byId(data.users, v.to_user_id);
+          return { kind: 'طلب عهدة', title: 'أُرسل طلب العهدة', pending: true, amount: v.amount, status: 'بانتظار رد ' + (u ? u.name : 'الزميل'),
+            rows: [['💰', 'المبلغ المطلوب', money(v.amount)], ['🙋', 'المطلوب منه', u ? u.name : null], ['📝', 'السبب', v.reason]] };
+        }, send: function (v) { return post('/agent/requests', { to_user_id: v.to_user_id, amount: v.amount, reason: v.reason }); } })
         .then(function (r) { if (r) done('أُرسل الطلب.', null); });
     } },
     { id: 'external_handover', label: 'تسليم خارجي', ic: 'share', sub: 'تسليم عهدة لحساب تسوية العملاء أو الصندوق', run: function () {
@@ -349,7 +457,10 @@
         { name: 'destination', label: 'الجهة', type: 'select', options: [{ value: 'debtor_settlement', label: 'حساب تسوية العملاء' }, { value: 'general_fund', label: 'الصندوق الرئيسي' }], value: 'debtor_settlement', required: true },
         { name: 'party', label: 'اسم الشخص/الجهة المستلمة', required: true },
         { name: 'amount', label: 'المبلغ', type: 'number', required: true },
-      ], { send: txSend('external_handover', function (v) { return { destination: v.destination, party: v.party, amount: v.amount }; }) })
+      ], { receipt: function (v, r) {
+          return { kind: 'تسليم عهدة خارجي', amount: v.amount, voucher: V(r), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'المبلغ', money(v.amount)], ['🏛️', 'الجهة', v.destination === 'general_fund' ? 'الصندوق الرئيسي' : 'حساب تسوية العملاء'], ['👤', 'المستلم', v.party]] };
+        }, send: txSend('external_handover', function (v) { return { destination: v.destination, party: v.party, amount: v.amount }; }) })
         .then(function (r) { if (r) done('سُجّل التسليم.', r); });
     } },
     { id: 'failed', label: 'إيداع فاشل', ic: 'alert', sub: 'بلّغ عن إيداع لم يصل للحساب', run: function () {
@@ -361,7 +472,12 @@
         { name: 'time', label: 'الوقت', type: 'time' },
         { name: 'branch_name', label: 'اسم الفرع/الجهاز', max: 80 },
         { name: 'region', label: 'المنطقة', max: 80 },
-      ], { noRetry: true, send: function (v) { return post('/agent/failed', v); } })
+      ], { noRetry: true, receipt: function (v) {
+          var b = byId(data.banks, v.bank_account_id);
+          return { kind: 'بلاغ إيداع فاشل', title: 'أُرسل البلاغ للإدارة', pending: true, amount: v.amount, status: 'قيد المتابعة مع البنك',
+            rows: [['💰', 'المبلغ', money(v.amount)], b ? ['🏦', 'الحساب البنكي', b.name + (b.account_number ? ' — ' + b.account_number : '')] : null,
+              ['📅', 'تاريخ الإيداع', v.date + (v.time ? ' ' + v.time : '')], ['🏧', 'الفرع/الجهاز', v.branch_name], ['📍', 'المنطقة', v.region]] };
+        }, send: function (v) { return post('/agent/failed', v); } })
         .then(function (r) { if (r) done('أُرسل البلاغ.', null); });
     } },
   ];
@@ -370,7 +486,12 @@
     var go = function (reason) {
       UI.setBusy(btn, true);
       return post('/agent/requests/' + encodeURIComponent(t.id) + '/respond', { accept: accept, reason: reason || null })
-        .then(function () { UI.toast(accept ? 'قبلت الطلب وحُوّل المبلغ.' : 'رُفض الطلب.', 'success'); page(); })
+        .then(function (res) {
+          if (!accept) { UI.toast('رُفض الطلب.', 'success'); page(); return; }
+          shareNext = { kind: 'قبول طلب عهدة', amount: t.amount, voucher: V(res), at: new Date(), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'المبلغ المحوَّل', money(t.amount)], ['🤝', 'إلى', t.other], ['📝', 'السبب', t.reason]] };
+          done('قبلت الطلب وحُوّل المبلغ.', res);
+        })
         .catch(function (e) { UI.setBusy(btn, false); UI.toast(e.message, 'error'); });
     };
     if (accept) {
@@ -391,7 +512,11 @@
       if (!ok) return;
       UI.setBusy(btn, true);
       post('/agent/tx/' + encodeURIComponent(o.id) + '/cancel', { confirm: true })
-        .then(function () { UI.toast('أُلغيت العملية.', 'success'); page(); })
+        .then(function (res) {
+          shareNext = { kind: 'إلغاء ' + o.label, amount: o.amount, voucher: V(res), at: new Date(), after: function (d) { return [BAL(d)]; },
+            rows: [['💰', 'مبلغ العملية الملغاة', money(o.amount)], o.target ? ['📍', 'الجهة', o.target] : null, ['↩️', 'الإجراء', 'قيد عكسي يظهر في الكشف']] };
+          done('أُلغيت العملية.', res);
+        })
         .catch(function (e) { UI.setBusy(btn, false); UI.toast(e.message, 'error'); });
     });
   }
@@ -400,7 +525,10 @@
     formDialog('تعديل ' + o.label, 'تُلغى العملية الأصلية (' + money(o.amount) + ') بقيد عكسي وتُسجَّل عملية جديدة بنفس الأطراف والقيم الجديدة.', [
       { name: 'amount', label: 'المبلغ الجديد', type: 'number', value: String(o.amount), required: true },
       { name: 'details', label: party ? 'اسم الشخص/الجهة المستلمة' : 'ملاحظات', type: party ? 'text' : 'textarea', value: party ? o.target || '' : o.details || '', required: party },
-    ], { send: function (v, key) { return post('/agent/tx/' + encodeURIComponent(o.id) + '/edit', { amount: v.amount, details: v.details, key: key }); } })
+    ], { receipt: function (v, r) {
+        return { kind: 'تعديل ' + o.label, amount: v.amount, voucher: V(r), after: function (d) { return [BAL(d)]; },
+          rows: [['💰', 'المبلغ الجديد', money(v.amount)], ['↩️', 'المبلغ السابق', money(o.amount)], o.target ? ['📍', 'الجهة', o.target] : null, party ? null : ['📝', 'ملاحظات', v.details]] };
+      }, send: function (v, key) { return post('/agent/tx/' + encodeURIComponent(o.id) + '/edit', { amount: v.amount, details: v.details, key: key }); } })
       .then(function (r) { if (r) done('عُدّلت العملية.', r); });
   }
   function opsSection(r, canWrite) {
@@ -415,7 +543,9 @@
         el('span', null, [el('strong', { text: o.label + (o.target ? ' · ' + o.target : '') }),
           el('span', { class: 'subtle num', text: (o.time || '') + (o.from_request ? ' · من طلب عهدة' : '') }),
           st ? el('span', { class: 'badge ' + st[1], text: st[0] }) : null]),
-        el('b', { class: 'num', text: money(o.amount) }), acts,
+        el('b', { class: 'num', text: money(o.amount) }),
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm ag-op-share', 'data-op-share': o.id, 'aria-label': 'مشاركة العملية', title: 'مشاركة', onclick: function () { shareOp(o); } }, icon('share', 15)),
+        acts,
       ]);
     });
     var hint = r.ops.length && editable ? el('p', { class: 'subtle ag-hint', text: 'يمكنك تعديل أو إلغاء ما سجّلته أنت اليوم فقط. لما قبل ذلك تواصل مع الإدارة.' }) : null;
@@ -430,22 +560,7 @@
     lines.push('العهدة الحالية: ' + signed(r.balance));
     return lines.join('\n');
   }
-  function share(r) {
-    var text = summaryText(r);
-    var box = el('textarea', { class: 'textarea ag-share-text', rows: Math.min(10, text.split('\n').length + 1), readonly: true, 'aria-label': 'نص الملخص' });
-    box.value = text;
-    var copy = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: function () {
-      var ok = function () { UI.toast('نُسخ الملخص.', 'success'); };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, function () { box.select(); document.execCommand('copy'); ok(); });
-      else { box.select(); document.execCommand('copy'); ok(); }
-    } }, [icon('copy', 15), el('span', { text: 'نسخ' })]);
-    var wa = el('a', { class: 'btn btn-primary btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, [icon('whatsapp', 15), el('span', { text: 'واتساب' })]);
-    var native = navigator.share ? el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: function () {
-      navigator.share({ text: text }).catch(function () {});
-    } }, [icon('share', 15), el('span', { text: 'مشاركة' })]) : null;
-    UI.modal({ title: 'مشاركة ملخص اليوم', body: el('div', { class: 'emp-form' }, [box, el('div', { class: 'ag-share-actions' }, [wa, copy, native])]),
-      actions: [{ label: 'إغلاق', class: 'btn-ghost', value: null }] });
-  }
+  function share(r) { shareDialog('مشاركة ملخص اليوم', summaryText(r)); }
 
   // ───────── العملاء المدينون المسندون إليّ ─────────
   function debtorsSection(r, canWrite) {
@@ -523,7 +638,8 @@
     var card = el('div', { class: 'ag-receipt', role: 'status' }, [
       el('span', { class: 'ag-receipt-ic', 'aria-hidden': 'true' }, icon('check', 18)),
       el('span', { class: 'ag-receipt-body' }, [el('strong', { text: x.duplicate ? 'العملية مسجّلة مسبقاً' : 'سُجّلت العملية بنجاح' }), el('span', { text: x.title.replace(/^تسجيل /, '') + ' · ' + money(x.amount) })]),
-      el('a', { class: 'btn btn-ghost btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener', 'aria-label': 'مشاركة عبر واتساب' }, icon('whatsapp', 16)),
+      x.share ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-receipt-share': '1', 'aria-label': 'مشاركة الإيصال', onclick: function () { receiptDialog(x.share); } }, icon('share', 16))
+        : el('a', { class: 'btn btn-ghost btn-sm', href: 'https://wa.me/?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener', 'aria-label': 'مشاركة عبر واتساب' }, icon('whatsapp', 16)),
       el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'إغلاق', onclick: function () { card.remove(); } }, icon('x', 16)),
     ]);
     return card;
@@ -750,7 +866,7 @@
   function page(params) {
     if (params && params[0] && SUBS.some(function (t) { return t.id === params[0]; })) sub = params[0];
     if (!view) P.loading();
-    P.api('/agent').then(function (r) {
+    return P.api('/agent').then(function (r) {
       if (!r.linked || !r.active) {
         view = null;
         P.render(el('div', { class: 'emp-stack' }, [
