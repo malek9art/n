@@ -385,4 +385,37 @@ async function readAll(db, empId) {
   return demo.readAll(db, link);
 }
 
-module.exports = { mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };
+// ───────── مفضلة المندوب (في نظامنا فقط؛ لا تمس نظام المناديب) ─────────
+const FAV_KINDS = ['company', 'debtor', 'bank'];
+const FAV_MAX = 60;
+async function favorites(db, empId) {
+  const rows = await db.prepare('SELECT kind, ref_id FROM agent_favorites WHERE employee_id = ? ORDER BY created_at').all(empId);
+  const out = { company: [], debtor: [], bank: [] };
+  for (const r of rows) if (out[r.kind]) out[r.kind].push(String(r.ref_id));
+  return out;
+}
+/** إضافة/إزالة عنصر من المفضلة — يُقبل فقط ما يظهر للمندوب فعلاً في قوائمه */
+async function setFavorite(db, empId, link, body) {
+  const kind = String((body && body.kind) || '');
+  const id = String((body && body.id) || '').trim();
+  const on = !(body && (body.on === false || body.on === 'false' || body.on === 0));
+  if (!FAV_KINDS.includes(kind)) throw new OpError('نوع المفضلة غير صالح.', 400);
+  if (!id || id.length > 64) throw new OpError('العنصر غير صالح.', 400);
+  if (!on) {
+    await db.prepare('DELETE FROM agent_favorites WHERE employee_id = ? AND kind = ? AND ref_id = ?').run(empId, kind, id);
+    return favorites(db, empId);
+  }
+  const me = link.agent_id;
+  const lim = await limitsOf(db, me);
+  let ok = false;
+  if (kind === 'company') ok = !!(await db.prepare('SELECT id FROM ag_companies WHERE id = ?').get(id)) && allowed(lim.companies, id);
+  else if (kind === 'bank') ok = !!(await db.prepare('SELECT id FROM ag_bank_accounts WHERE id = ?').get(id)) && allowed(lim.banks, id);
+  else ok = !!(await db.prepare('SELECT id FROM ag_debtors WHERE id = ? AND assigned_agents LIKE ?').get(id, '%"' + me + '"%'));
+  if (!ok) throw new OpError('العنصر غير متاح لك.', 404);
+  const n = await db.prepare('SELECT COUNT(*) AS n FROM agent_favorites WHERE employee_id = ? AND kind = ?').get(empId, kind);
+  if (Number(n && n.n) >= FAV_MAX) throw new OpError('وصلت للحد الأعلى للمفضلة (' + FAV_MAX + ').', 400);
+  await db.prepare('INSERT INTO agent_favorites (employee_id, kind, ref_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').run(empId, kind, id);
+  return favorites(db, empId);
+}
+
+module.exports = { favorites, setFavorite, FAV_KINDS, mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };

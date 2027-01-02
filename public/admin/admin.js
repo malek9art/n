@@ -256,6 +256,8 @@
     { id: 'agents-master', label: 'البيانات الأساسية', icon: 'database', perm: 'view_agents', ws: 'agents' },
     { id: 'agents-journal', label: 'القيود والإقفال اليومي', icon: 'file', perm: 'journal_agents', ws: 'agents' },
     { id: 'agents-operators', label: 'مشغّلو العمليات', icon: 'key', perm: 'manage_admins', ws: 'agents' },
+    { id: 'agents-yearclose', label: 'الإقفال السنوي', icon: 'lock', perm: 'manage_admins', ws: 'agents' },
+    { id: 'agents-archive', label: 'عارض الأرشيف', icon: 'database', perm: 'manage_admins', ws: 'agents' },
     { group: 'النظام', ws: 'common' },
     { id: 'admins', label: 'المستخدمون والصلاحيات', icon: 'key', perm: 'manage_admins', ws: 'common' },
     { id: 'logs', label: 'سجل العمليات', icon: 'log', perm: 'view_logs', ws: 'common' },
@@ -2255,13 +2257,14 @@
   var KIT = {
     el: el, icon: icon, clear: clear, fmt: fmt, fmtDate: fmtDate, api: api, can: can, go: go, route: route, PAGES: PAGES,
     pageHead: pageHead, panel: panel, kpi: kpi, pctChange: pctChange, badge: badge, emptyState: emptyState, loading: loading, errorBox: errorBox, initials: initials,
-    download: download, csvCell: csvCell, me: function () { return S.me; },
+    download: download, csvCell: csvCell, me: function () { return S.me; }, csrf: function () { return S.csrf; },
   };
   if (window.AdminHR) window.AdminHR(KIT);
   if (window.AdminAttendance) window.AdminAttendance(KIT);
   if (window.AdminPayroll) window.AdminPayroll(KIT);
   if (window.AdminAssets) window.AdminAssets(KIT);
   if (window.AdminAgents) window.AdminAgents(KIT);
+  if (window.AdminAgentsYearClose) window.AdminAgentsYearClose(KIT);
 
   if (window.PwaInstall) PwaInstall.init({ app: 'لوحة التحكم', key: 'admin' });
   // ───────────── boot ─────────────

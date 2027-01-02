@@ -685,6 +685,27 @@ CREATE TABLE IF NOT EXISTS agent_operators (
   linked_by   INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
   linked_at   TEXT NOT NULL DEFAULT now_iso()
 );
+-- مفضلة المندوب في بوابته (شركات، عملاء مدينون، حسابات بنكية) — في نظامنا فقط
+CREATE TABLE IF NOT EXISTS agent_favorites (
+  employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL CHECK (kind IN ('company', 'debtor', 'bank')),
+  ref_id       TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT now_iso(),
+  PRIMARY KEY (employee_id, kind, ref_id)
+);
+-- سجل أرشيفات الإقفال السنوي لنظام المناديب (البصمة فقط؛ الملف نفسه عند المدير)
+CREATE TABLE IF NOT EXISTS ag_year_archives (
+  id           TEXT PRIMARY KEY,
+  year         INTEGER NOT NULL,
+  sha256       TEXT NOT NULL,
+  bytes        INTEGER,
+  fingerprint  TEXT NOT NULL,
+  counts       TEXT,
+  created_by   INTEGER,
+  created_at   TEXT NOT NULL DEFAULT now_iso(),
+  closed_at    TEXT,
+  close_result TEXT
+);
 
 -- ترقيات المخطط (آمنة للتكرار)
 ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT 'surveys,customers';

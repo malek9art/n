@@ -790,3 +790,43 @@ body.ie-open { overflow: hidden; }
   .jr-line .jr-acc { grid-column: 1 / -1; }
   .ag-tabbar .search { max-width: none; }
 }
+
+/* ───── الإقفال السنوي وعارض الأرشيف ───── */
+.yc-year { width: auto; min-width: 120px; }
+.yc-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.yc-plan .span-all { grid-column: 1 / -1; }
+.yc-col h4 { margin: 0 0 10px; font-size: 13.5px; color: var(--text-2); }
+.yc-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.yc-fact { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-3); min-width: 0; }
+.yc-fact span { font-size: 12px; color: var(--text-3); }
+.yc-fact strong { font-size: 15px; overflow-wrap: anywhere; }
+.yc-warn { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0; padding: 12px 14px; border-radius: 14px; background: var(--warning-bg); color: var(--warning); }
+.yc-warn svg { flex: none; margin-top: 2px; }
+.yc-warn ul { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.7; }
+.yc-warn li.is-block { color: var(--danger); font-weight: 600; }
+.yc-steps { display: grid; gap: 14px; }
+.yc-step { display: flex; flex-direction: column; gap: 10px; }
+.yc-step.is-locked { opacity: .55; pointer-events: none; }
+.yc-step.is-done { border-color: var(--success); }
+.yc-step-head { display: flex; align-items: center; gap: 10px; }
+.yc-step-head h3 { margin: 0; font-size: 16px; }
+.yc-step-n { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #fff; font-weight: 700; flex: none; }
+.yc-step.is-done .yc-step-n { background: var(--success); }
+.yc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.yc-info { font-size: 13px; color: var(--text-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.yc-info code, .yc-sha code { font-size: 12px; overflow-wrap: anywhere; }
+.yc-ok { display: flex; gap: 6px; align-items: center; color: var(--success); font-weight: 600; margin-top: 8px; }
+.yc-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px; border: 1.5px dashed var(--border); border-radius: 14px; }
+.yc-drop.on { border-color: var(--turq); background: var(--surface-3); }
+.yc-exec { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+.yc-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.6; cursor: pointer; }
+.yc-check input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.yc-done p { margin: 0; color: var(--text-2); line-height: 1.7; }
+.yc-open { margin-bottom: 16px; }
+.yc-head { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.yc-sha { margin: 0; font-size: 12.5px; }
+.yc-tabs { margin-bottom: 12px; flex-wrap: wrap; }
+.yc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.yc-filters .input, .yc-filters .select { width: auto; flex: 1 1 170px; }
+.yc-filters .muted { flex: 1 1 100%; font-size: 12.5px; }
+.yc-pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 10px; }
