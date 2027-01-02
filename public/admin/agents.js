@@ -59,10 +59,42 @@
     function opsNote(st) {
       if (st.can) return el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'التنفيذ مفعّل بهوية «' + (st.operator.name || '—') + '» في نظام المناديب' + (st.mode === 'demo' ? ' (وضع تجريبي)' : '') + '. تصل الإشعارات للمندوب كما لو نُفّذت من التطبيق.' })]);
       if (!can('operate_agents')) return readOnlyNote();
+      if (st.mode !== 'off' && !st.operator) return activationCard();
       var why = st.mode === 'off' ? 'تنفيذ العمليات غير مفعّل بعد على قاعدة البيانات.'
-        : !st.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».'
-          : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
+        : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
       return el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]);
+    }
+    /** بطاقة واضحة بدل الملاحظة الصغيرة: كل وظائف الإضافة والتعديل والحذف تحتاج ربط حسابك بحساب إدارة في نظام المناديب.
+        المالك يفعّلها لنفسه بنقرة؛ غيره يرى من يطلب منه. */
+    function activationCard() {
+      var box = el('div', { class: 'card ag-activate', role: 'region', 'aria-label': 'تفعيل التنفيذ' });
+      box.appendChild(el('div', { class: 'ag-activate-head' }, [el('span', { class: 'ag-activate-ic' }, icon('lock', 20)),
+        el('div', null, [el('strong', { text: 'الإضافة والتعديل والحذف موقوفة لحسابك' }),
+          el('p', { text: 'كل عملية تُكتب في نظام المناديب بهوية حساب إدارة فيه (ليبقى سجل التدقيق والإشعارات كما في التطبيق القديم). حسابك غير مربوط بأي حساب إدارة بعد.' })])]));
+      if (!can('manage_admins')) {
+        box.appendChild(el('p', { class: 'hint', text: 'اطلب من مالك النظام ربط حسابك من «مشغّلو العمليات».' }));
+        return box;
+      }
+      var row = el('div', { class: 'ag-activate-row' }, K.loading());
+      box.appendChild(row);
+      api('/agents/operators').then(function (r) {
+        clear(row);
+        var me = K.me() || {};
+        var taken = {}; r.admins.forEach(function (a) { if (a.ag_user_id && a.id !== me.id) taken[a.ag_user_id] = true; });
+        var free = r.candidates.filter(function (c) { return c.is_active && !taken[c.id]; });
+        if (!free.length) { row.appendChild(el('p', { class: 'hint', text: 'لا يوجد حساب إدارة نشط متاح للربط في نظام المناديب.' })); return; }
+        var sel = select(free.map(function (c) { return [c.id, c.name + ' (' + c.role_label + ')']; }), free[0].id, { 'aria-label': 'حساب الإدارة في نظام المناديب', id: 'ag-activate-sel' });
+        var go = el('button', { class: 'btn btn-primary', id: 'ag-activate-go', onclick: function () {
+          UI.setBusy(go, true);
+          api('/agents/operators/' + me.id, { method: 'PUT', body: { ag_user_id: sel.value } })
+            .then(function () { UI.toast('تم التفعيل — يمكنك الآن الإضافة والتعديل والحذف.', 'success'); opsCache = null; K.route(); })
+            .catch(function (e) { UI.setBusy(go, false); UI.toast(e.message, 'error'); });
+        } }, [icon('check', 16), 'فعّل لحسابي']);
+        row.appendChild(el('div', { class: 'field' }, [el('label', { class: 'label', for: 'ag-activate-sel', text: 'نفّذ بهوية' }), sel]));
+        row.appendChild(go);
+        row.appendChild(el('button', { class: 'btn btn-ghost btn-sm', onclick: function () { K.go('agents-operators'); } }, 'ربط مستخدمين آخرين'));
+      }).catch(function (e) { clear(row); row.appendChild(el('p', { class: 'text-danger', text: e.message })); });
+      return box;
     }
     function field(label, inp, hint) { return el('div', { class: 'field full' }, [el('label', { class: 'label', text: label }), inp, hint ? el('span', { class: 'hint', text: hint }) : null]); }
     /** حوار تأكيد عملية: body عناصر إضافية، send() يعيد وعداً بالطلب */
@@ -222,11 +254,13 @@
     // ═════════════ لوحة المناديب ═════════════
     PAGES['agents-home'] = function (page, params) {
       var date = params.date || '';
-      loadInto(page, function () { return Promise.all([api('/agents/overview' + (date ? '?date=' + date : '')), meta()]).then(function (r) { return r[0]; }); }, function (o, load) {
+      var ops = null;
+      loadInto(page, function () { return Promise.all([api('/agents/overview' + (date ? '?date=' + date : '')), meta(), opsStatus(true)]).then(function (r) { ops = r[2]; return r[0]; }); }, function (o, load) {
         var dIn = input(o.date, { type: 'date', 'aria-label': 'تاريخ اليوم المعروض' });
         dIn.onchange = function () { if (dIn.value) { date = dIn.value; load(); } };
-        page.appendChild(K.pageHead('إدارة المناديب', 'نشاط المناديب اليومي وأرصدة العهد النقدية لديهم، مقروءة من نظام المناديب. المبالغ بـ' + CUR + '.', [dIn]));
-        page.appendChild(readOnlyNote());
+        var nBtn = ops.can ? el('button', { class: 'btn btn-primary btn-sm', id: 'ag-notify', onclick: function () { notifyDialog(); } }, [icon('bell', 16), 'إرسال إشعار']) : null;
+        page.appendChild(K.pageHead('إدارة المناديب', 'نشاط المناديب اليومي وأرصدة العهد النقدية لديهم، مقروءة من نظام المناديب. المبالغ بـ' + CUR + '.', [nBtn, dIn]));
+        page.appendChild(opsNote(ops));
         var k = o.kpis, day = o.day || {};
         function d(t) { return day[t] || { count: 0, amount: 0 }; }
         var kp = [
@@ -731,12 +765,65 @@
       });
     };
 
+    /** إرسال إشعار للمناديب (للكل أو لمحددين) — كما في شاشة الإشعارات بالتطبيق القديم */
+    function notifyDialog(preset) {
+      meta().then(function (m) {
+        var agents = m.users.filter(function (u) { return u.role === 'agent' && u.is_active; }).map(function (u) { return [u.id, u.name]; });
+        var title = input('', { maxlength: 120, id: 'nt-title' });
+        var body = el('textarea', { class: 'textarea', rows: 4, maxlength: 1000, id: 'nt-body' });
+        var type = select([['info', 'معلومات'], ['warning', 'تحذير'], ['success', 'نجاح'], ['error', 'تنبيه مهم']], 'info');
+        var who = select([['all', 'كل المناديب'], ['some', 'مناديب محددون']], preset ? 'some' : 'all', { id: 'nt-who' });
+        var list = checks(agents, preset || [], 'المناديب');
+        var listField = el('div', { class: 'field full', hidden: !preset }, [el('label', { class: 'label', text: 'المستلمون' }), list]);
+        who.onchange = function () { listField.hidden = who.value !== 'some'; };
+        formDialog('إرسال إشعار للمناديب', [{ label: 'العنوان', input: title }, { label: 'النص', input: body },
+          { label: 'النوع', input: type, half: true }, { label: 'إلى', input: who, half: true }, listField,
+          el('p', { class: 'full hint', text: 'يظهر في بوابة الموظف وفي التطبيق القديم للمندوب.' })], 'إرسال', function () {
+          var target = who.value === 'all' ? 'all' : list.value();
+          if (target !== 'all' && !target.length) throw new Error('اختر مندوباً واحداً على الأقل');
+          return sendJson('/agents/notify', 'POST', { title: title.value.trim(), body: body.value.trim(), type: type.value, target: target });
+        }, function (r) { UI.toast('تم إرسال الإشعار' + (r.result && r.result.recipients ? ' إلى ' + r.result.recipients + ' مندوب' : ' لكل المناديب') + '.', 'success'); });
+      }).catch(function (e) { UI.toast(e.message, 'error'); });
+    }
+    /** إيداع فاشل: إضافة أو تعديل (قبل بدء الاسترداد) */
+    function fdForm(f, done) {
+      meta().then(function (m) {
+        var agents = m.users.filter(function (u) { return u.role === 'agent' && (u.is_active || (f && f.agent_id === u.id)); }).map(function (u) { return [u.id, u.name]; });
+        var agent = select([['', '— اختر المندوب —']].concat(agents), f ? f.agent_id : '', { id: 'fd-agent' });
+        var bank = select([['', '— اختر الحساب البنكي —']].concat(m.banks.map(function (b) { return [b.id, b.name + (b.account_number ? ' — ' + b.account_number : '')]; })), f ? f.bank_account_id : '', { id: 'fd-bank' });
+        var amount = input(f ? f.amount : '', { type: 'number', min: '0.01', step: '0.01', inputmode: 'decimal', dir: 'ltr', id: 'fd-amount' });
+        var date = input(f ? f.date : m.today, { type: 'date', max: m.today, id: 'fd-date' });
+        var time = input(f && f.time ? String(f.time).slice(0, 5) : '', { type: 'time', dir: 'ltr' });
+        var accNo = input(f ? f.account_number : '', { dir: 'ltr', maxlength: 60, placeholder: 'يُؤخذ من الحساب البنكي إن تُرك فارغاً' });
+        var branch = input(f ? f.branch_name : '', { maxlength: 100 });
+        var region = input(f ? f.region : '', { maxlength: 100 });
+        formDialog(f ? 'تعديل الإيداع الفاشل' : 'إيداع فاشل جديد', [
+          { label: 'المندوب', input: agent, half: true }, { label: 'الحساب البنكي', input: bank, half: true },
+          { label: 'المبلغ (' + CUR + ')', input: amount, half: true }, { label: 'التاريخ', input: date, half: true },
+          { label: 'الوقت', input: time, half: true }, { label: 'رقم الحساب', input: accNo, half: true },
+          { label: 'الفرع / الصراف', input: branch, half: true }, { label: 'المنطقة', input: region, half: true },
+        ], f ? 'حفظ' : 'إضافة', function () {
+          var body = { agent_id: agent.value, bank_account_id: bank.value, amount: amount.value === '' ? null : Number(amount.value), date: date.value, time: time.value || null,
+            account_number: accNo.value.trim() || null, branch_name: branch.value.trim() || null, region: region.value.trim() || null };
+          return f ? sendJson('/agents/failed/' + encodeURIComponent(f.id), 'PUT', body) : sendJson('/agents/failed', 'POST', body);
+        }, function () { UI.toast(f ? 'تم حفظ التعديل.' : 'تمت إضافة الإيداع الفاشل.', 'success'); done(); }, { wide: true });
+      }).catch(function (e) { UI.toast(e.message, 'error'); });
+    }
+    function fdDelete(f, done) {
+      UI.confirm('حذف الإيداع الفاشل', 'يُحذف نهائياً (' + money(f.amount) + ' ' + CUR + ' · ' + (f.agent_name || '') + ' · ' + f.date + '). يُسمح بالحذف فقط إن لم يُسترد منه شيء؛ الإيداعات المستردة تبقى في السجل.', 'حذف', true).then(function (ok) {
+        if (!ok) return;
+        api('/agents/failed/' + encodeURIComponent(f.id), { method: 'DELETE' })
+          .then(function () { UI.toast('تم الحذف.', 'success'); done(); }).catch(function (e) { UI.toast(e.message, 'error'); });
+      });
+    }
+
     PAGES['agents-issues'] = function (page, params) {
       var ops = null;
       loadInto(page, function () { return Promise.all([api('/agents/issues'), opsStatus(true)]).then(function (x) { ops = x[1]; return x[0]; }); }, function (r, load) {
-        page.appendChild(K.pageHead('الإيداعات الفاشلة وطلبات التحويل', 'متابعة الحالات المفتوحة ومعالجتها: تحديث حالة الإيداع الفاشل وقيد الاسترداد، وقبول طلبات العهدة أو رفضها.'));
-        page.appendChild(opsNote(ops));
         function reload() { params.tab = tab; load(); }
+        var fdAdd = ops.can ? el('button', { class: 'btn btn-primary btn-sm', id: 'fd-add', onclick: function () { fdForm(null, function () { tab = 'failed'; reload(); }); } }, [icon('plus', 16), 'إيداع فاشل جديد']) : null;
+        page.appendChild(K.pageHead('الإيداعات الفاشلة وطلبات التحويل', 'متابعة الحالات المفتوحة ومعالجتها: تحديث حالة الإيداع الفاشل وقيد الاسترداد، وقبول طلبات العهدة أو رفضها.', [fdAdd]));
+        page.appendChild(opsNote(ops));
         var tab = params.tab === 'transfers' ? 'transfers' : 'failed';
         var openOnly = el('input', { type: 'checkbox', checked: true, id: 'ag-open' });
         var tabs = el('div', { class: 'status-tabs', role: 'tablist' });
@@ -772,6 +859,10 @@
         function fdActions(f, done) {
           var next = (ops.fd_next || {})[f.status] || [];
           var remaining = Math.round(((f.amount || 0) - (f.refund_amount || 0)) * 100) / 100;
+          var untouched = !(f.refund_amount > 0);
+          var extra = [];
+          if (untouched && f.status !== 'refunded') extra.push(el('button', { class: 'btn btn-ghost btn-sm', 'data-fd-edit': f.id, title: 'تعديل', 'aria-label': 'تعديل الإيداع', onclick: function () { fdForm(f, done); } }, icon('edit', 15)));
+          if (untouched && ['pending', 'rejected', 'claimed'].indexOf(f.status) !== -1) extra.push(el('button', { class: 'btn btn-ghost btn-sm', 'data-fd-del': f.id, title: 'حذف', 'aria-label': 'حذف الإيداع', onclick: function () { fdDelete(f, done); } }, icon('trash', 15)));
           return el('div', { class: 'ag-actions' }, next.map(function (st) {
             var lbl = ops.fd_labels[st] || st;
             var refund = st === 'partial_refund' || st === 'refunded', rej = st === 'rejected';
@@ -792,7 +883,7 @@
                 return post('/agents/failed/' + encodeURIComponent(f.id) + '/status', body);
               }, done);
             } }, lbl);
-          }));
+          }).concat(extra));
         }
         function trActions(t, done) {
           var u = '/agents/transfers/' + encodeURIComponent(t.id);
@@ -817,9 +908,9 @@
     function mdNote(r) {
       if (r.can_edit) return el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'التعديل مفعّل بهوية «' + (r.operator.name || '—') + '» في نظام المناديب' + (r.mode === 'demo' ? ' (وضع تجريبي)' : '') + '. كل تعديل يُسجَّل في سجل التدقيق هنا وهناك.' })]);
       if (!can('manage_agents')) return readOnlyNote();
+      if (r.mode !== 'off' && !r.operator) return activationCard();
       var why = r.mode === 'off' ? 'إدارة البيانات الأساسية غير مفعّلة بعد على قاعدة البيانات.'
-        : !r.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».'
-          : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
+        : 'حساب الإدارة المربوط بك غير نشط في نظام المناديب.';
       return el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]);
     }
     /** قائمة اختيار متعدد بمربعات (القيود والتعيين) */
@@ -855,7 +946,9 @@
     }
     function delBtn(kind, row, label, done) {
       return el('button', { class: 'btn btn-ghost btn-sm', title: 'حذف', 'aria-label': 'حذف ' + label, onclick: function () {
-        UI.confirm('حذف «' + label + '»', 'يُسمح بالحذف فقط إذا لم تكن عليه أي حركة مالية. لا يمكن التراجع.', 'حذف', true).then(function (ok) {
+        var msg = kind === 'agents' ? 'يُحذف الحساب نهائياً من نظام المناديب فقط إن لم يكن له أي عمليات أو رصيد أو سجل نشاط. إن كان له أثر فأوقفه من «تعديل» ليبقى سجله. لا يمكن التراجع.'
+          : 'يُسمح بالحذف فقط إذا لم تكن عليه أي حركة مالية. لا يمكن التراجع.';
+        UI.confirm('حذف «' + label + '»', msg, 'حذف', true).then(function (ok) {
           if (!ok) return;
           api('/agents/md/' + kind + '/' + encodeURIComponent(row.id), { method: 'DELETE' })
             .then(function () { UI.toast('تم الحذف.', 'success'); done(); }).catch(function (e) { UI.toast(e.message, 'error'); });
@@ -961,9 +1054,29 @@
         var FORMS = { agents: agentForm, banks: bankForm, companies: companyForm, debtors: debtorForm, expenses: expenseForm };
         addBtn.onclick = function () { FORMS[tab](null); };
 
-        function acts(cells, row, kind, label, form) {
+        function acts(cells, row, kind, label, form, more) {
           if (!r.can_edit) return cells;
-          return cells.concat([el('td', null, el('div', { class: 'ag-actions' }, [editBtn(function () { form(row); }, label), kind ? delBtn(kind, row, label, reload) : null]))]);
+          return cells.concat([el('td', null, el('div', { class: 'ag-actions' }, [editBtn(function () { form(row); }, label)].concat(more || []).concat([kind ? delBtn(kind, row, label, reload) : null])))]);
+        }
+        var isSysAdmin = !!(r.operator && r.operator.role === 'admin');
+        /** كلمة مرور المندوب في التطبيق القديم — للمدير فقط، كما في التطبيق القديم */
+        function pwBtn(a) {
+          if (!isSysAdmin || !a.username || /@agents\.hudhaifa\.local$/.test(a.username)) return null;
+          return el('button', { class: 'btn btn-ghost btn-sm', title: 'كلمة مرور التطبيق القديم', 'aria-label': 'كلمة مرور ' + a.name, 'data-pw': a.id, onclick: function () {
+            var p1 = input('', { type: 'password', autocomplete: 'new-password', dir: 'ltr', minlength: 8, maxlength: 72 });
+            var p2 = input('', { type: 'password', autocomplete: 'new-password', dir: 'ltr', minlength: 8, maxlength: 72 });
+            formDialog('كلمة مرور «' + a.name + '» في التطبيق القديم', [{ label: 'كلمة المرور الجديدة', input: p1, hint: '8 أحرف على الأقل، حروف وأرقام. لا تُحفظ ولا تُعرض في أي سجل.' }, { label: 'تأكيدها', input: p2 }],
+              'تغيير', function () {
+                if (p1.value !== p2.value) throw new Error('كلمتا المرور غير متطابقتين');
+                return sendJson('/agents/md/agents/' + encodeURIComponent(a.id) + '/password', 'POST', { password: p1.value, password_confirm: p2.value });
+              }, function () { UI.toast('تم تغيير كلمة المرور. أبلغ المندوب بها بطريقة آمنة.', 'success'); });
+          } }, icon('key', 15));
+        }
+        function expenseRename(x) {
+          var name = input(x.name, { maxlength: 60 });
+          formDialog('تعديل نوع المصروف', [{ label: 'الاسم', input: name, hint: 'رمز الحساب (' + x.account_id + ') لا يتغير، فتبقى القيود السابقة كما هي.' }], 'حفظ', function () {
+            return sendJson('/agents/md/expenses/' + encodeURIComponent(x.id), 'PUT', { name: name.value.trim() });
+          }, function () { UI.toast('تم الحفظ.', 'success'); reload(); });
         }
         function draw() {
           clear(tabs); clear(holder);
@@ -979,7 +1092,7 @@
               var lim = [a.allowed_companies.length ? a.allowed_companies.length + ' شركة' : '', a.allowed_banks.length ? a.allowed_banks.length + ' بنك' : '', a.allowed_users.length ? a.allowed_users.length + ' زميل' : ''].filter(Boolean).join(' · ');
               return el('tr', null, acts([el('td', null, [el('strong', { text: a.name }), el('div', { class: 'subtle', dir: 'ltr', text: a.username || '' })]),
                 el('td', { class: 'num', dir: 'ltr', text: a.account_number || '—' }), el('td', null, a.employee ? empChip({ employee: a.employee }) : el('span', { class: 'subtle', text: 'غير مربوط' })),
-                el('td', null, signed(a.balance)), el('td', { text: lim || 'بلا تقييد' }), el('td', null, stBadge(a.is_active ? 'badge-success' : 'badge-danger', a.is_active ? 'نشط' : 'موقوف'))], a, null, a.name, agentForm));
+                el('td', null, signed(a.balance)), el('td', { text: lim || 'بلا تقييد' }), el('td', null, stBadge(a.is_active ? 'badge-success' : 'badge-danger', a.is_active ? 'نشط' : 'موقوف'))], a, isSysAdmin ? 'agents' : null, a.name, agentForm, [pwBtn(a)]));
             });
           } else if (tab === 'banks') {
             h = ['الحساب', 'الشركة', 'السقف اليومي', 'التصفير', 'الرصيد'];
@@ -1003,7 +1116,7 @@
             h = ['نوع المصروف', 'رمز الحساب', 'الرصيد'];
             rows = r.expenses.filter(function (x) { return match([x.name, x.code].join(' ')); }).map(function (x) {
               var cells = [el('td', null, el('strong', { text: x.name })), el('td', { class: 'num', dir: 'ltr', text: x.account_id }), el('td', null, signed(x.balance))];
-              if (r.can_edit) cells.push(el('td', null, el('div', { class: 'ag-actions' }, [delBtn('expenses', x, x.name, reload)])));
+              if (r.can_edit) cells.push(el('td', null, el('div', { class: 'ag-actions' }, [editBtn(function () { expenseRename(x); }, x.name), delBtn('expenses', x, x.name, reload)])));
               return el('tr', null, cells);
             });
           }
@@ -1022,7 +1135,7 @@
         page.appendChild(K.pageHead('القيود والإقفال اليومي', 'ترحيل قيود محاسبية يدوية متوازنة على حسابات نظام المناديب، والإقفال اليومي (لقطة للأرصدة لا تحذف شيئاً). بعد الإقفال لا يُقبل قيد يدوي بتاريخ ذلك اليوم أو قبله.', [arch]));
         var why = r.mode === 'off' ? 'غير مفعّل بعد على قاعدة البيانات.' : !r.operator ? 'حسابك غير مربوط بحساب إدارة في نظام المناديب — اطلب من المالك ربطه من «مشغّلو العمليات».' : !r.ready ? 'حساب الإدارة المربوط بك غير نشط.' : '';
         page.appendChild(r.can_post ? el('p', { class: 'ag-note ag-note-op' }, [icon('check', 14), el('span', { text: 'الترحيل بهوية «' + r.operator.name + '»' + (r.mode === 'demo' ? ' (وضع تجريبي)' : '') + (r.can_close ? '' : ' — الإقفال اليومي متاح لحساب «مدير النظام» فقط.') })])
-          : el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })]));
+          : (r.mode !== 'off' && !r.operator ? activationCard() : el('p', { class: 'ag-note' }, [icon('lock', 14), el('span', { text: 'عرض فقط — ' + why })])));
         var accById = {}; r.accounts.forEach(function (a) { accById[a.account_id] = a; });
 
         // ── نموذج القيد ──

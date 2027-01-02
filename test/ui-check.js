@@ -954,11 +954,59 @@ async function fillAccountForm(p, tag) {
 
     // ───────── البيانات الأساسية والقيود والإقفال (المرحلة الخامسة) ─────────
     {
-      log('owner: ربط بحساب «مدير النظام» في نظام المناديب');
+      log('owner: تفعيل التنفيذ لحسابه بنقرة من بطاقة التفعيل');
       const own = await srv.db.prepare("SELECT id FROM admin_users WHERE username = 'owner'").get();
       const adm = await srv.db.prepare("SELECT id FROM ag_users WHERE role = 'admin' AND is_active = TRUE LIMIT 1").get();
       await srv.db.prepare('DELETE FROM agent_operators WHERE admin_id = ? OR ag_user_id = ?').run(own.id, adm.id);
-      await srv.db.prepare('INSERT INTO agent_operators (admin_id, ag_user_id) VALUES (?, ?)').run(own.id, adm.id);
+      {
+        const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ar' });
+        const p = await ctx.newPage();
+        watch(p, 'agents-activate');
+        await p.goto(srv.base + '/');
+        await p.waitForSelector('#username');
+        await p.fill('#username', 'owner');
+        await p.fill('#password', 'Demo-Pass-2026');
+        await p.click('button[type=submit]');
+        await p.waitForSelector('#page .kpis');
+        await p.goto(srv.base + '/#/agents-home');
+        await p.waitForSelector('#page .ag-activate #ag-activate-go');
+        await shot(p, 'agents-activate-card');
+        await p.selectOption('#ag-activate-sel', adm.id);
+        await p.click('#ag-activate-go');
+        await p.waitForSelector('#page .ag-note-op');
+        await p.waitForSelector('#ag-notify');
+
+        log('owner: إرسال إشعار لكل المناديب');
+        await p.click('#ag-notify');
+        await p.waitForSelector('.modal >> text=إرسال إشعار للمناديب');
+        await p.fill('#nt-title', 'تنبيه من فحص الواجهة');
+        await p.fill('#nt-body', 'نص الإشعار');
+        await shot(p, 'agents-notify-dialog');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        assert.ok(await srv.db.prepare("SELECT 1 AS ok FROM ag_demo_notifications WHERE title = 'تنبيه من فحص الواجهة'").get(), 'وصل الإشعار');
+
+        log('owner: إضافة إيداع فاشل ثم حذفه');
+        await p.goto(srv.base + '/#/agents-issues');
+        await p.waitForSelector('#fd-add');
+        await p.click('#fd-add');
+        await p.waitForSelector('.modal >> text=إيداع فاشل جديد');
+        await p.selectOption('#fd-agent', { index: 1 });
+        await p.selectOption('#fd-bank', { index: 1 });
+        await p.fill('#fd-amount', '432');
+        await shot(p, 'agents-fd-form');
+        await p.click('.modal-foot .btn-primary');
+        await p.waitForSelector('.modal', { state: 'detached' });
+        const fdRow = await srv.db.prepare('SELECT id FROM ag_failed_deposits WHERE amount = 432').get();
+        assert.ok(fdRow, 'أُضيف الإيداع');
+        await p.waitForSelector(`[data-fd-del="${fdRow.id}"]`);
+        await p.click(`[data-fd-del="${fdRow.id}"]`);
+        await p.waitForSelector('.modal >> text=حذف الإيداع الفاشل');
+        await p.click('.modal-foot .btn-danger');
+        await p.waitForSelector(`[data-fd-del="${fdRow.id}"]`, { state: 'detached' });
+        assert.equal(await srv.db.prepare('SELECT 1 AS ok FROM ag_failed_deposits WHERE id = ?').get(fdRow.id), undefined);
+        await ctx.close();
+      }
       for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
         const ctx = await browser.newContext({ viewport, locale: 'ar' });
         const p = await ctx.newPage();
