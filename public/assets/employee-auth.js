@@ -114,21 +114,30 @@
     var st = h.status;
     var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
     function showErr(m) { clear(err); err.appendChild(icon('alert', 16)); err.appendChild(document.createTextNode(m)); err.hidden = false; }
-    var bioBtn = null;
-    function bio() {
+    var bioBtn = null, bioRow = null;
+    // خيارات التحقق تُجلب مسبقاً: فتح نافذة البصمة يجب أن يتم مباشرة عند اللمس (متطلب Safari/iPhone)
+    var pre = null;
+    function prefetch() { pre = api('/passkey/login-options', { method: 'POST', body: {} }); pre.catch(function () {}); return pre; }
+    function bio(auto) {
       err.hidden = true;
       if (bioBtn) UI.setBusy(bioBtn, true);
-      api('/passkey/login-options', { method: 'POST', body: {} })
-        .then(function (o) { return getAssertion(o); })
+      var ready = pre || prefetch(); pre = null;
+      ready.then(function (o) { return getAssertion(o); })
         .then(function (resp) { return api('/passkey/login', { method: 'POST', body: { response: resp } }); })
         .then(function (r) { h.onSuccess(r); })
-        .catch(function (e) { showErr(e && e.status != null ? e.message : waError(e)); })
+        .catch(function (e) {
+          // المحاولة التلقائية عند الفتح قد يمنعها المتصفح دون لمس — لا نعرض خطأً عندها
+          if (!(auto === true && e && (e.name === 'NotAllowedError' || e.name === 'AbortError' || e.name === 'SecurityError'))) showErr(e && e.status != null ? e.message : waError(e));
+          prefetch();
+        })
         .then(function () { if (bioBtn) UI.setBusy(bioBtn, false); });
     }
     if (st.has_passkey && webauthnSupported()) {
-      bioBtn = el('button', { type: 'button', class: 'pin-key pin-bio', 'aria-label': 'الدخول بالبصمة', title: 'الدخول بالبصمة', onclick: bio }, icon('fingerprint', 26));
+      prefetch();
+      bioBtn = el('button', { type: 'button', class: 'pin-key pin-bio', 'aria-label': 'الدخول بالبصمة', title: 'الدخول بالبصمة', onclick: function () { bio(false); } }, icon('fingerprint', 26));
+      if (st.has_pin) bioRow = el('div', { class: 'quick-bio-only quick-bio-row' }, [bioBtn, el('span', { text: 'أو الدخول بالبصمة' })]);
     }
-    var pad = st.has_pin ? pinPad({ min: 4, max: 6, extra: bioBtn, onComplete: function (pin, done) {
+    var pad = st.has_pin ? pinPad({ min: 4, max: 6, onComplete: function (pin, done) {
       err.hidden = true;
       api('/quick-login', { method: 'POST', body: { pin: pin } })
         .then(function (r) { done(false); h.onSuccess(r); })
@@ -144,6 +153,7 @@
         el('h2', { text: (hour < 12 ? 'صباح الخير' : 'مساء الخير') + (st.first_name ? '، ' + st.first_name : '') }),
         el('p', { class: 'muted', text: st.has_pin ? 'أدخل رمزك السري للدخول' + (bioBtn ? ' أو استخدم البصمة' : '') : 'ادخل ببصمتك' }),
         pad ? pad.node : null,
+        bioRow,
         !pad && bioBtn ? el('div', { class: 'quick-bio-only' }, [bioBtn, el('span', { text: 'الدخول بالبصمة' })]) : null,
         err,
         el('div', { class: 'quick-links' }, [
@@ -158,7 +168,7 @@
       ]),
     ]));
     // البصمة تُطلب تلقائياً عند فتح البوابة إن لم يكن هناك رمز (أو إن طلبها المستخدم)
-    if (bioBtn && !st.has_pin) window.setTimeout(bio, 300);
+    if (bioBtn && !st.has_pin) window.setTimeout(function () { bio(true); }, 400);
   }
 
   // ───── تفعيل الدخول السريع (بعد الدخول بكلمة المرور) ─────
@@ -215,17 +225,25 @@
     if ('01234567890'.indexOf(p) !== -1 || '09876543210'.indexOf(p) !== -1) return 'اختر رمزاً غير متسلسل (مثل 1234).';
     return null;
   }
-  function enrollPasskey(csrf) {
-    return UI.api('/api/portal/devices/passkey-options', { method: 'POST', csrf: csrf, body: {} })
+  // خيارات التسجيل تُجلب قبل اللمس، ثم تُفتح نافذة البصمة مباشرة عند الضغط (Safari يرفضها بعد انتظار الشبكة)
+  function passkeyPrep(csrf) {
+    var p = UI.api('/api/portal/devices/passkey-options', { method: 'POST', csrf: csrf, body: {} });
+    p.catch(function () {});
+    return p;
+  }
+  function enrollPasskey(csrf, prepared) {
+    return (prepared || passkeyPrep(csrf))
       .then(function (o) { return createCredential(o); })
       .then(function (resp) { return UI.api('/api/portal/devices/passkey', { method: 'POST', csrf: csrf, body: { response: resp } }); });
   }
   function renderBioOffer(h) {
     var err = el('div', { class: 'form-error', role: 'alert', hidden: true });
+    var prep = passkeyPrep(h.csrf);
     var btn = el('button', { type: 'button', class: 'btn btn-primary btn-lg', onclick: function () {
       err.hidden = true; UI.setBusy(btn, true);
-      enrollPasskey(h.csrf).then(function () { UI.toast('تم تفعيل الدخول بالبصمة.', 'success'); h.done(); })
-        .catch(function (e) { clear(err); err.appendChild(document.createTextNode(e && e.status != null ? e.message : waError(e))); err.hidden = false; UI.setBusy(btn, false); });
+      var p = prep; prep = null;
+      enrollPasskey(h.csrf, p).then(function () { UI.toast('تم تفعيل الدخول بالبصمة.', 'success'); h.done(); })
+        .catch(function (e) { prep = passkeyPrep(h.csrf); clear(err); err.appendChild(document.createTextNode(e && e.status != null ? e.message : waError(e))); err.hidden = false; UI.setBusy(btn, false); });
     } }, [icon('fingerprint', 18), el('span', { text: 'تفعيل البصمة' })]);
     h.render(el('div', { class: 'auth-wrap quick-wrap' }, [
       el('section', { class: 'auth-card card quick-card' }, [
@@ -251,10 +269,12 @@
         if (t && t.has_pin && !t.has_passkey) {
           platformAvailable().then(function (ok) {
             if (!ok) return;
+            var prep = passkeyPrep(p.state.csrf);
             var b = el('button', { type: 'button', class: 'btn btn-secondary', onclick: function () {
               UI.setBusy(b, true);
-              enrollPasskey(p.state.csrf).then(function () { UI.toast('تم تفعيل البصمة.', 'success'); load(); })
-                .catch(function (e) { UI.toast(e && e.status != null ? e.message : waError(e), 'error'); UI.setBusy(b, false); });
+              var x = prep; prep = null;
+              enrollPasskey(p.state.csrf, x).then(function () { UI.toast('تم تفعيل البصمة.', 'success'); load(); })
+                .catch(function (e) { prep = passkeyPrep(p.state.csrf); UI.toast(e && e.status != null ? e.message : waError(e), 'error'); UI.setBusy(b, false); });
             } }, [icon('fingerprint', 16), el('span', { text: 'تفعيل البصمة' })]);
             actions.appendChild(b);
           });
@@ -293,5 +313,6 @@
   }
 
   window.EmpAuth = { status: function () { return api('/device').catch(function () { return { trusted: false }; }); },
-    renderQuick: renderQuick, renderEnroll: renderEnroll, devicesSection: devicesSection, shouldOffer: shouldOffer };
+    renderQuick: renderQuick, renderEnroll: renderEnroll, devicesSection: devicesSection, shouldOffer: shouldOffer,
+    skip: function () { try { localStorage.setItem(SKIP_KEY, String(Date.now())); } catch (e) { /* ignore */ } } };
 })();

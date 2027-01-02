@@ -485,7 +485,12 @@ async function fillAccountForm(p, tag) {
       const c2 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar' });
       const q = await c2.newPage();
       watch(q, 'portal-temp');
-      await q.goto(srv.base + '/employee');
+      // بصمة افتراضية (WebAuthn) لاختبار تفعيل البصمة والدخول بها فعلياً
+      const cdp = await c2.newCDPSession(q);
+      await cdp.send('WebAuthn.enable');
+      await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+      // البصمة لا تعمل على عنوان IP — نفتح نفس الخادم باسم localhost (كما في الموقع الفعلي باسم نطاق)
+      await q.goto(srv.base.replace('127.0.0.1', 'localhost') + '/employee');
       await q.waitForSelector('#empNum');
       await q.fill('#empNum', 'EMP1002');
       await q.fill('#empPw', 'TEMP2026');
@@ -496,8 +501,38 @@ async function fillAccountForm(p, tag) {
       await q.fill('#newPw', 'MyNewPass2026');
       await q.fill('#newPw2', 'MyNewPass2026');
       await q.click('button[type=submit]');
-      await q.waitForSelector('.emp-hello');
+      log('portal: بعد تغيير الكلمة المؤقتة يُعرض تفعيل الدخول السريع، ثم الدخول بالرمز');
+      await q.waitForSelector('.quick-card >> text=فعّل الدخول السريع');
+      const tap = async (pin) => { for (const d of pin) await q.click(`.pin-key.num:text-is("${d}")`); await q.click('.pin-ok'); };
+      await tap('2580');
+      await q.waitForSelector('text=أعد إدخال الرمز للتأكيد');
+      await tap('2580');
+      await q.waitForSelector('.quick-card >> text=تم تفعيل الرمز السري');
+      await q.click('.quick-card .btn-primary');
+      await q.waitForFunction(() => document.querySelector('.emp-hello') || (document.querySelector('.quick-card .form-error:not([hidden])')), null, { timeout: 15000 });
+      const bioErr = await q.locator('.quick-card .form-error:not([hidden])').textContent().catch(() => null);
+      assert.equal(bioErr, null, 'خطأ تفعيل البصمة: ' + bioErr);
       await q.waitForSelector('.emp-tabs:not([hidden])');
+      assert.equal(Number((await srv.db.prepare("SELECT COUNT(*) AS n FROM employee_passkeys p JOIN employees e ON e.id = p.employee_id WHERE e.employee_number = 'EMP1002'").get()).n), 1, 'سُجّلت البصمة');
+      assert.equal(await q.locator('.emp-quick-cta').count(), 0, 'لا بطاقة تفعيل بعد التفعيل');
+      // انتهاء الجلسة: يظهر الدخول السريع بالرمز
+      await c2.clearCookies({ name: 'hs_portal' }).catch(async () => {
+        const keep = (await c2.cookies()).filter((c) => c.name !== 'hs_portal'); await c2.clearCookies(); await c2.addCookies(keep);
+      });
+      await q.reload();
+      await q.waitForSelector('.quick-card .pin-pad');
+      await q.waitForSelector('.quick-bio-row .pin-bio');
+      await shot(q, 'portal-quick-pin-bio');
+      await tap('2580');
+      await q.waitForSelector('.emp-hello');
+      log('portal: الدخول بالبصمة');
+      {
+        const keep = (await c2.cookies()).filter((c) => c.name !== 'hs_portal'); await c2.clearCookies(); await c2.addCookies(keep);
+      }
+      await q.reload();
+      await q.waitForSelector('.quick-bio-row .pin-bio');
+      await q.click('.quick-bio-row .pin-bio');
+      await q.waitForSelector('.emp-hello');
       await c2.close();
 
       log('hr: معالجة الطلب من لوحة التحكم');
@@ -866,8 +901,39 @@ async function fillAccountForm(p, tag) {
         await p.fill('#agf-amount', '1500');
         await shot(p, 'agent-portal-collection');
         await p.click('.modal-foot .btn-primary');
-        await p.waitForSelector('.modal', { state: 'detached' });
+        log('agent portal: إيصال العملية للنسخ والمشاركة عبر واتساب');
+        const closeReceipt = async () => {
+          await p.waitForSelector('.modal .ag-receipt-dlg');
+          const t = await p.inputValue('.modal .ag-receipt-dlg .ag-share-text');
+          await p.click('.modal-foot .btn-ghost');
+          await p.waitForSelector('.modal', { state: 'detached' });
+          return t;
+        };
+        await p.waitForSelector('.modal .ag-receipt-dlg');
+        const rt = await p.inputValue('.modal .ag-receipt-dlg .ag-share-text');
+        assert.match(rt, /✅ تمت العملية بنجاح/);
+        assert.match(rt, /نوع العملية: تحصيل لصالح شركة/);
+        assert.match(rt, /المبلغ: 1,500 ر\.س/);
+        assert.ok(rt.includes('الشركة: ' + comp.name), 'اسم الشركة في الإيصال');
+        assert.match(rt, /العميل: عميل تجريبي/);
+        assert.match(rt, /رقم السند: V\d+/);
+        assert.match(rt, /التاريخ: \d{4}-\d{2}-\d{2}/);
+        assert.match(rt, /رصيد عهدتك بعد العملية: /);
+        const wa = await p.getAttribute('.modal [data-share-wa]', 'href');
+        assert.ok(wa.startsWith('https://wa.me/?text=') && decodeURIComponent(wa.slice(20)) === rt, 'رابط واتساب يحمل نص الإيصال');
+        await p.waitForTimeout(500); if (process.env.UI_SHOTS_DIR) await p.screenshot({ path: path.join(process.env.UI_SHOTS_DIR, 'agent-portal-receipt-share.png') });
+        await p.click('.modal [data-share-copy]');
+        await p.waitForSelector('.toast >> text=نُسخ النص');
+        await closeReceipt();
         await p.waitForSelector('.ag-receipt >> text=سُجّلت العملية بنجاح');
+        // إعادة فتح الإيصال من البطاقة، ومشاركة عملية من «عمليات اليوم»
+        await p.click('.ag-receipt [data-receipt-share]');
+        await closeReceipt();
+        await p.locator('.ag-op', { hasText: 'عميل تجريبي' }).locator('[data-op-share]').first().click();
+        await p.waitForSelector('.modal .ag-share-text');
+        assert.match(await p.inputValue('.modal .ag-share-text'), /🧾 تحصيل[\s\S]*المبلغ: 1,500/);
+        await p.click('.modal-foot .btn-ghost');
+        await p.waitForSelector('.modal', { state: 'detached' });
         await shot(p, 'agent-portal-receipt');
         await p.click('.ag-subtab[data-sub="statement"]');
         await p.waitForSelector('.ag-line >> text=تحصيل من عميل: عميل تجريبي — لصالح الشركة');
@@ -891,13 +957,13 @@ async function fillAccountForm(p, tag) {
         await p.fill('#agf-amount', '1200');
         await shot(p, 'agent-portal-edit');
         await p.click('.modal-foot .btn-primary');
-        await p.waitForSelector('.modal', { state: 'detached' });
+        assert.match(await closeReceipt(), /تعديل تحصيل[\s\S]*المبلغ الجديد: 1,200[\s\S]*المبلغ السابق: 1,500/);
         await p.waitForSelector('.ag-op.is-cancelled');
         assert.equal(Math.round((await balOf()) * 100), Math.round((before + 1200) * 100), 'عُدّل المبلغ');
         await p.locator('.ag-op [data-op-cancel]').first().click();
         await p.waitForSelector('.modal >> text=إلغاء العملية');
         await p.click('.modal-foot .btn-danger');
-        await p.waitForSelector('.modal', { state: 'detached' });
+        assert.match(await closeReceipt(), /إلغاء تحصيل/);
         await p.waitForFunction(() => document.querySelectorAll('.ag-op.is-cancelled').length === 2);
         assert.equal(Math.round((await balOf()) * 100), Math.round(before * 100), 'أُلغي التحصيل');
         await shot(p, 'agent-portal-ops');
@@ -933,7 +999,7 @@ async function fillAccountForm(p, tag) {
         await p.click('.emp-card >> text=طلبات عهدة بانتظار ردك >> xpath=ancestor::section >> .btn-primary');
         await p.waitForSelector('.modal >> text=قبول طلب العهدة');
         await p.click('.modal-foot .btn-primary');
-        await p.waitForSelector('.modal', { state: 'detached' });
+        assert.match(await closeReceipt(), /قبول طلب عهدة[\s\S]*المبلغ المحوَّل/);
         await p.waitForSelector('.ag-hero');
         assert.equal((await srv.db.prepare('SELECT status FROM ag_transfer_requests WHERE id = ?').get(req.id)).status, 'approved');
         await ctx.close();

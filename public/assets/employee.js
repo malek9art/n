@@ -139,7 +139,8 @@
     });
   }
   function enrollFromProfile() {
-    EmpAuth.renderEnroll({ render: render, csrf: state.csrf, canSkip: false, done: function () { renderChrome(); pageProfile(); } });
+    var back = /^#\/profile/.test(location.hash) ? pageProfile : pageHome;
+    EmpAuth.renderEnroll({ render: render, csrf: state.csrf, canSkip: false, done: function () { renderChrome(); back(); } });
   }
   function startLogin() {
     if (!window.EmpAuth) return renderLogin();
@@ -165,7 +166,11 @@
       if (np.value.length < 8 || !/\d/.test(np.value) || !/[A-Za-z؀-ۿ]/.test(np.value)) return showErr('8 أحرف على الأقل وتحتوي على أحرف وأرقام.');
       UI.setBusy(btn, true);
       api('/password', { method: 'POST', body: { current_password: cur.value, new_password: np.value } })
-        .then(function (r) { state.csrf = r.csrf; UI.toast('تم تغيير كلمة المرور.', 'success'); return boot(); })
+        .then(function (r) {
+          state.csrf = r.csrf; UI.toast('تم تغيير كلمة المرور.', 'success');
+          // بعد تغيير كلمة المرور المؤقتة (أول دخول): عرض تفعيل الدخول السريع — كان يُتخطى سابقاً فلا يراه أغلب الموظفين
+          return afterPasswordLogin({ csrf: r.csrf, must_change: false }, np.value);
+        })
         .catch(function (e2) { showErr(e2.message); })
         .then(function () { UI.setBusy(btn, false); });
     } }, [
@@ -223,6 +228,27 @@
     } else go();
   }
 
+  /** بطاقة «فعّل الدخول السريع» في الرئيسية إن لم يكن الجهاز مفعّلاً (تُخفى 14 يوماً عند «لاحقاً») */
+  function quickCard() {
+    var slot = el('div', { class: 'emp-quick-slot' });
+    if (!window.EmpAuth || !EmpAuth.shouldOffer()) return slot;
+    EmpAuth.status().then(function (st) {
+      if (st.trusted && (st.has_pin || st.has_passkey)) return;
+      var card = el('div', { class: 'card emp-fu-cta emp-quick-cta' }, [
+        el('span', { class: 'icon-badge turq' }, icon('fingerprint', 20)),
+        el('span', { class: 'emp-req-body' }, [
+          el('strong', { text: 'ادخل أسرع برمز سري أو ببصمتك' }),
+          el('span', { class: 'subtle', text: 'فعّل الدخول السريع على جوالك الشخصي بدل كتابة كلمة المرور كل مرة.' }),
+        ]),
+        el('span', { class: 'emp-actions' }, [
+          el('button', { type: 'button', class: 'btn btn-primary btn-sm', id: 'quick-cta-go', onclick: enrollFromProfile, text: 'تفعيل' }),
+          el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: function () { EmpAuth.skip(); card.remove(); }, text: 'لاحقاً' }),
+        ]),
+      ]);
+      slot.appendChild(card);
+    });
+    return slot;
+  }
   function pageHome() {
     loading();
     api('/home').then(function (h) {
@@ -248,6 +274,7 @@
       }
       wrap.appendChild(punchCard());
       wrap.appendChild(pushCard());
+      wrap.appendChild(quickCard());
       var rq = el('div', { class: 'emp-reqs' });
       if (!h.requests.length) rq.appendChild(emptyNote('لم تقدّم أي طلب بعد. يمكنك طلب إجازة أو استئذان أو سلفة أو خطاب، أو تقديم شكوى أو تظلّم.'));
       h.requests.forEach(function (r) { rq.appendChild(requestRow(r)); });
