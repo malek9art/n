@@ -335,7 +335,7 @@
         var ls = select([['', 'الكل'], ['linked', 'مربوط'], ['unlinked', 'غير مربوط']], '');
         var tbody = el('tbody'), countEl = el('span', { class: 'subtle' });
         page.appendChild(el('div', { class: 'card filters' }, [el('div', { class: 'search' }, [icon('search', 16), q]), rs, ls, countEl]));
-        page.appendChild(el('div', { class: 'card' }, table(['المستخدم', 'الدور', 'الحالة', 'آخر دخول', 'الرصيد', 'الملف الوظيفي', ''], tbody)));
+        page.appendChild(el('div', { class: 'card' }, table(['المستخدم', 'الدور', 'الحالة', 'آخر دخول', 'الرصيد', 'الملف الوظيفي', 'الرصيد الافتتاحي', ''], tbody)));
         function rows() {
           clear(tbody);
           var f = q.value.trim().toLowerCase();
@@ -352,10 +352,14 @@
               el('td', null, [el('strong', { text: u.display_name || u.username }), el('div', { class: 'subtle', dir: 'ltr', text: u.username })]),
               el('td', { text: u.role_label }), el('td', null, u.is_active ? stBadge('badge-success', 'نشط') : stBadge('', 'موقوف')),
               el('td', { class: 'num', text: dtm(u.last_login) }), el('td', null, signed(u.balance)),
-              el('td', null, u.role === 'agent' ? empChip(u) : el('span', { class: 'subtle', text: '—' })), el('td', null, linkBtn),
+              el('td', null, u.role === 'agent' ? empChip(u) : el('span', { class: 'subtle', text: '—' })),
+              el('td', null, u.role !== 'agent' || !u.employee ? el('span', { class: 'subtle', text: '—' })
+                : u.opening_ack ? el('span', { title: 'أكّد إضافة رصيد عهدته الافتتاحي في مجموعة الواتساب' }, [stBadge('badge-success', 'أكّد'), el('div', { class: 'subtle num', text: dtm(u.opening_ack) })])
+                  : stBadge('badge-warning', 'لم يؤكّد')),
+              el('td', null, linkBtn),
             ]));
           });
-          if (!list.length) tbody.appendChild(el('tr', null, el('td', { colspan: '7' }, K.emptyState('لا نتائج', 'غيّر البحث أو الفلاتر.', 'search'))));
+          if (!list.length) tbody.appendChild(el('tr', null, el('td', { colspan: '8' }, K.emptyState('لا نتائج', 'غيّر البحث أو الفلاتر.', 'search'))));
         }
         q.addEventListener('input', UI.debounce(rows, 200));
         rs.onchange = rows; ls.onchange = rows;

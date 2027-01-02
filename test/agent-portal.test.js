@@ -54,6 +54,25 @@ test('بوابة المندوب', async (t) => {
     assert.ok(JSON.stringify(s).indexOf('card_') === -1, 'لا بيانات بطاقات');
   });
 
+  await t.test('تنبيه رصيد العهدة الافتتاحي: لا عمليات قبل الإقرار', async () => {
+    const s = (await p1.get('/api/portal/agent')).body;
+    assert.equal(s.notice.key, 'opening-2027');
+    assert.match(s.notice.text, /رصيد افتتاحي في صندوقك على مجموعة الواتس اب/);
+    const r = await p1.post('/api/portal/agent/tx', { type: 'expense', amount: 10, key: key(), expense_type: 'GENERAL' });
+    assert.equal(r.status, 409); assert.match(r.body.error, /رصيد افتتاحي/);
+    assert.equal((await p1.post('/api/portal/agent/failed', {})).status, 409);
+    assert.equal((await p1.post('/api/portal/agent/requests', {})).status, 409);
+    assert.equal((await p1.post('/api/portal/agent/notice/ack', { key: 'other' })).status, 400);
+    // الإدارة ترى من لم يؤكّد
+    let u = (await disp.get('/api/admin/agents/users')).body.items.find((x) => x.id === A.id);
+    assert.equal(u.opening_ack, null);
+    assert.equal((await p1.post('/api/portal/agent/notice/ack', { key: 'opening-2027' })).status, 200);
+    assert.equal((await p1.get('/api/portal/agent')).body.notice, null);
+    u = (await disp.get('/api/admin/agents/users')).body.items.find((x) => x.id === A.id);
+    assert.ok(u.opening_ack, 'تاريخ الإقرار يظهر للإدارة');
+    assert.equal((await p3.post('/api/portal/agent/notice/ack', { key: 'opening-2027' })).status, 200);
+  });
+
   await t.test('تحصيل لشركة / لمدين مسند + منع غير المسند + منع التكرار', async () => {
     const s = (await p1.get('/api/portal/agent')).body;
     const before = await bal(A.id);

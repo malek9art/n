@@ -816,6 +816,20 @@ async function fillAccountForm(p, tag) {
         await p.waitForSelector('.emp-tabs:not([hidden]) .emp-tab[href="#/agent"]');
         await p.click('.emp-tab[href="#/agent"]');
         await p.waitForSelector('.ag-hero');
+        if (label === 'mobile') {
+          log('agent portal: تنبيه رصيد العهدة الافتتاحي يمنع العمليات حتى الإقرار');
+          await p.waitForSelector('.modal >> text=رصيد افتتاحي في صندوقك على مجموعة الواتس اب');
+          await shot(p, 'agent-opening-notice-dialog');
+          await p.click('.modal-foot .btn-ghost');
+          await p.waitForSelector('.modal', { state: 'detached' });
+          await p.waitForSelector('.ag-notice #ag-notice-ack');
+          assert.ok(await p.locator('.ag-action[data-action="collection"]').isDisabled(), 'العمليات معطّلة قبل الإقرار');
+          await shot(p, 'agent-opening-notice-card');
+          await p.click('#ag-notice-ack');
+          await p.waitForSelector('.ag-notice', { state: 'detached' });
+          await p.waitForFunction(() => { const b = document.querySelector('.ag-action[data-action="collection"]'); return b && !b.disabled; });
+          assert.ok(await srv.db.prepare("SELECT 1 AS x FROM agent_notice_acks WHERE employee_id = ? AND notice = 'opening-2027'").get(emp.id), 'حُفظ الإقرار');
+        }
         await p.waitForSelector('.ag-subtabs [data-sub="today"].active');
         assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, 'بوابة المندوب بلا تمرير أفقي');
         await shot(p, 'agent-portal-' + label);

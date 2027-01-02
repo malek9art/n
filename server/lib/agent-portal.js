@@ -418,4 +418,29 @@ async function setFavorite(db, empId, link, body) {
   return favorites(db, empId);
 }
 
-module.exports = { favorites, setFavorite, FAV_KINDS, mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };
+// ───────── التنبيه الملزم عند فتح البوابة ─────────
+// بعد تصفير عمليات المناديب: يُطلب من كل مندوب إضافة رصيد عهدته افتتاحياً في مجموعة الواتساب
+// قبل تسجيل أي عملية. لا تُقبل أي عملية من البوابة حتى يقرّ المندوب بذلك مرة واحدة (يُحفظ إقراره بتاريخه).
+const OPENING_NOTICE = {
+  key: 'opening-2027',
+  title: 'قبل أن تبدأ',
+  text: 'يرجى إضافة الرصيد الذي في عهدتك كرصيد افتتاحي في صندوقك على مجموعة الواتس اب قبل أن تبدأ بتقييد أي عملية.',
+  confirm: 'أضفت الرصيد',
+};
+async function pendingNotice(db, empId) {
+  const r = await db.prepare('SELECT 1 AS x FROM agent_notice_acks WHERE employee_id = ? AND notice = ?').get(empId, OPENING_NOTICE.key);
+  return r ? null : OPENING_NOTICE;
+}
+async function ackNotice(db, empId, key) {
+  if (key !== OPENING_NOTICE.key) throw new OpError('تنبيه غير معروف');
+  await db.prepare('INSERT INTO agent_notice_acks (employee_id, notice) VALUES (?, ?) ON CONFLICT (employee_id, notice) DO NOTHING').run(empId, key);
+  return true;
+}
+async function requireNoticeAck(db, empId) {
+  if (await pendingNotice(db, empId)) throw new OpError(OPENING_NOTICE.text, 409);
+}
+async function noticeAcks(db) {
+  return db.prepare('SELECT employee_id, acked_at FROM agent_notice_acks WHERE notice = ?').all(OPENING_NOTICE.key);
+}
+
+module.exports = { OPENING_NOTICE, pendingNotice, ackNotice, requireNoticeAck, noticeAcks, favorites, setFavorite, FAV_KINDS, mode, resetMode, linkOf, limitsOf, snapshot, record, request, respond, failedDeposit, notifications, readAll, cleanTx, amountOf, txt, build, notify, post, live, UUID_RE, TYPE_LABEL, fmt, EXPENSE_TYPES, TYPES, LIVE_TX };

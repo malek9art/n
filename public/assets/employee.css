@@ -374,3 +374,12 @@ a.emp-row:hover strong { color: var(--turq-600); }
 [data-theme="dark"] .ag-ic-expense { color: #F6C177; background: rgba(246, 193, 119, .14); }
 [data-theme="dark"] .ag-ic-delivery, [data-theme="dark"] .ag-ic-request { color: #C4B5FD; background: rgba(196, 181, 253, .14); }
 [data-theme="dark"] .ag-ic-deposit, [data-theme="dark"] .ag-ic-bank_withdrawal { color: #9CC3EE; background: rgba(156, 195, 238, .14); }
+
+/* تنبيه رصيد العهدة الافتتاحي */
+.ag-notice { border: 1.5px solid var(--warning, #b7791f); background: var(--warning-bg, #fff8e6); display: flex; flex-direction: column; gap: 10px; }
+.ag-notice-head { display: flex; align-items: center; gap: 10px; }
+.ag-notice-head strong { font-size: 16px; }
+.ag-notice-text { margin: 0; font-size: 15px; line-height: 1.8; font-weight: 600; color: var(--text); }
+.ag-notice .btn { align-self: flex-start; }
+.ag-notice-body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.ag-notice-ic { color: var(--warning, #b7791f); }

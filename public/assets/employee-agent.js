@@ -654,6 +654,37 @@
     return bar;
   }
 
+  // ───────── التنبيه الملزم (رصيد العهدة الافتتاحي) ─────────
+  // لا تُفعَّل أزرار العمليات حتى يقرّ المندوب مرة واحدة؛ والخادم يرفض أي عملية قبل الإقرار أيضاً.
+  var noticeShown = false;
+  function ackNotice(n, btn) {
+    if (btn) UI.setBusy(btn, true);
+    return P.api('/agent/notice/ack', { method: 'POST', body: { key: n.key } }).then(function () {
+      UI.toast('شكراً. يمكنك الآن تسجيل عملياتك.', 'success');
+      page({ keep: true });
+      return true;
+    }).catch(function (e) { if (btn) UI.setBusy(btn, false); UI.toast(e.message, 'error'); return false; });
+  }
+  function noticeDialog(n) {
+    UI.modal({ title: n.title, body: el('div', { class: 'ag-notice-body' }, [
+      el('span', { class: 'icon-badge ag-notice-ic' }, icon('wallet', 22)),
+      el('p', { class: 'ag-notice-text', text: n.text }),
+    ]), actions: [
+      { label: n.confirm, class: 'btn-primary', value: 'ack' },
+      { label: 'لاحقاً', class: 'btn-ghost', value: null },
+    ] }).then(function (v) { if (v === 'ack') ackNotice(n); });
+  }
+  function noticeCard(n) {
+    var btn = el('button', { type: 'button', class: 'btn btn-primary', id: 'ag-notice-ack' }, [icon('check', 16), el('span', { text: n.confirm })]);
+    btn.addEventListener('click', function () { ackNotice(n, btn); });
+    return el('div', { class: 'card card-pad ag-notice', role: 'alert' }, [
+      el('div', { class: 'ag-notice-head' }, [el('span', { class: 'icon-badge ag-notice-ic' }, icon('wallet', 20)), el('strong', { text: n.title })]),
+      el('p', { class: 'ag-notice-text', text: n.text }),
+      el('p', { class: 'subtle', text: 'تسجيل العمليات متوقف حتى تؤكّد.' }),
+      btn,
+    ]);
+  }
+
   function draw(keepScroll) {
     if (!view) return;
     var r = view.r, canWrite = view.canWrite;
@@ -663,7 +694,8 @@
     if (!navigator.onLine) wrap.appendChild(el('div', { class: 'ag-offline', role: 'status' }, [icon('alert', 16), el('span', { text: 'لا يوجد اتصال بالشبكة. البيانات المعروضة من آخر تحديث، ولن تُحفظ العمليات حتى يعود الاتصال.' })]));
     wrap.appendChild(heroCard(r));
     var rc = receiptCard(); if (rc) wrap.appendChild(rc);
-    if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
+    if (r.notice) wrap.appendChild(noticeCard(r.notice));
+    else if (!canWrite) wrap.appendChild(el('div', { class: 'card card-pad ag-warn', text: 'تسجيل العمليات من البوابة غير مفعّل بعد. يمكنك الاطلاع على عهدتك وكشفك فقط.' }));
     var inc = incomingSection(r, canWrite); if (inc) wrap.appendChild(inc);
     wrap.appendChild(actionsGrid(canWrite));
     var tabs = subTabs(r);
@@ -699,8 +731,9 @@
         return;
       }
       data = r; loadedAt = Date.now(); if (r.favorites) favs = r.favorites;
-      view = { r: r, canWrite: r.mode !== 'off' };
+      view = { r: r, canWrite: r.mode !== 'off' && !r.notice };
       draw(!!params && params.keep);
+      if (r.notice && !noticeShown) { noticeShown = true; noticeDialog(r.notice); }
     }).catch(function (e) {
       if (e.status === 401) return;
       if (view && e.network) { UI.toast('تعذّر التحديث: لا يوجد اتصال. تُعرض آخر بيانات محمّلة.', 'error'); draw(true); return; }

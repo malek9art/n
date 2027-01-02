@@ -8,6 +8,7 @@ const ExcelJS = require('exceljs');
 const { tx, getSettings, setSetting } = require('../db');
 const { audit } = require('../lib/audit');
 const AG = require('../lib/agents');
+const AP = require('../lib/agent-portal');
 const OPS = require('../lib/agent-ops');
 const CH = require('../lib/agent-changes');
 const ST = require('../lib/agent-statements');
@@ -45,7 +46,7 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
       db.prepare('SELECT id, name, account_number, company_id FROM ag_bank_accounts ORDER BY name').all(),
     ]);
     res.json({
-      currency: AG.CURRENCY, today: AG.today(), types: AG.TYPE_LABEL, roles: AG.ROLE_LABEL, expense_types: require('../lib/agent-portal').EXPENSE_TYPES,
+      currency: AG.CURRENCY, today: AG.today(), types: AG.TYPE_LABEL, roles: AG.ROLE_LABEL, expense_types: AP.EXPENSE_TYPES,
       users: us.map((u) => ({ id: u.id, name: u.display_name || u.username, role: u.role, is_active: u.is_active })), companies: cs, banks: bs,
     });
   }));
@@ -55,7 +56,10 @@ function registerAdminAgentRoutes(router, { db, need, wrap, HttpError, bad, int 
   }));
 
   router.get('/agents/users', need('view_agents'), wrap(async (req, res) => {
-    res.json({ items: await AG.users(db), currency: AG.CURRENCY });
+    const [items, acks] = await Promise.all([AG.users(db), AP.noticeAcks(db)]);
+    const acked = new Map(acks.map((a) => [Number(a.employee_id), a.acked_at]));
+    for (const u of items) u.opening_ack = u.employee ? (acked.get(Number(u.employee.id)) || null) : null;
+    res.json({ items, currency: AG.CURRENCY });
   }));
 
   router.get('/agents/users/:id', need('view_agents'), wrap(async (req, res) => {
