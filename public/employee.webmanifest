@@ -23,5 +23,12 @@
       "purpose": "any"
     }
   ],
-  "description": "بوابة الموظف: الحضور، الطلبات، الإشعارات، المستندات والعهد."
+  "description": "بوابة الموظف: الحضور، الطلبات، الإشعارات، المستندات والعهد.",
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "/employee.webmanifest"
+    }
+  ],
+  "prefer_related_applications": false
 }

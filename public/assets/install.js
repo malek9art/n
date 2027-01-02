@@ -2,7 +2,7 @@
  *
  *   PwaInstall.init({ app: 'بوابة الموظف', key: 'emp' })
  *   PwaInstall.button({ className, compact })  → زر يظهر فقط عندما يكون التثبيت ممكناً وغير مثبّت
- *   PwaInstall.banner({ delay })                → شريط سفلي هادئ قابل للإغلاق (يُخفى 21 يوماً بعد إغلاقه)
+ *   PwaInstall.banner({ delay })                → شريط سفلي قابل للإغلاق (يعود بعد 3 أيام ما دام غير مثبّت)
  *   PwaInstall.showModal()                      → تعليمات حسب المنصة (آيفون/آيباد/ماك سفاري/أندرويد بلا نافذة تثبيت)
  *
  * الكشف:
@@ -10,6 +10,8 @@
  *    أو فتحه من تطبيق أندرويد، أو حدث appinstalled في هذه الجلسة.
  *  - Android وWindows وmacOS وLinux على Chrome/Edge/Samsung: حدث beforeinstallprompt → نافذة التثبيت الأصلية.
  *  - iPhone/iPad (كل المتصفحات تستخدم WebKit) وmacOS Safari: لا توجد نافذة برمجية → تعليمات مصوّرة بالأيقونات.
+ *  - Chrome/Edge/Samsung بلا beforeinstallprompt بعد مهلة قصيرة (يحجبه المتصفح بعد رفض سابق أو لأسباب داخلية):
+ *    تعليمات التثبيت من قائمة المتصفح، ما لم نعرف أنه مثبّت (getInstalledRelatedApps أو تثبيت سابق من هذا المتصفح).
  *  - Firefox على الحاسوب لا يدعم تثبيت المواقع → لا يظهر أي زر (لا نعرض ما لا يمكن تنفيذه).
  */
 (function () {
@@ -21,6 +23,9 @@
   var cfg = { app: 'التطبيق', key: 'app' };
   var deferred = null;          // حدث beforeinstallprompt المؤجَّل
   var installedNow = false;     // ثُبّت في هذه الجلسة
+  var fallbackReady = false;    // مرّت المهلة دون beforeinstallprompt
+  var relatedInstalled = false; // المتصفح يُبلغ أن التطبيق مثبّت (getInstalledRelatedApps)
+  var FALLBACK_MS = 2500;
   var listeners = [];
 
   function ua() { return navigator.userAgent || ''; }
@@ -53,7 +58,10 @@
     if (navigator.standalone === true) return true;
     return document.referrer.indexOf('android-app://') === 0;
   }
-  /** طريقة التثبيت المتاحة الآن: 'prompt' | 'ios' | 'mac-safari' | 'android-menu' | null */
+  function chromium() { var b = browser(); return b === 'chrome' || b === 'edge' || b === 'samsung'; }
+  /** مثبّت على الأرجح رغم فتحه في تبويب متصفح: المتصفح لا يرسل beforeinstallprompt لتطبيق مثبّت */
+  function likelyInstalled() { return relatedInstalled || store('pwa_installed_' + cfg.key) === '1'; }
+  /** طريقة التثبيت المتاحة الآن: 'prompt' | 'ios' | 'mac-safari' | 'android-menu' | 'desktop-menu' | null */
   function method() {
     if (isInstalled()) return null;
     if (deferred) return 'prompt';
@@ -61,6 +69,10 @@
     if (p === 'ios' || p === 'ipados') return 'ios';
     if (p === 'macos' && b === 'safari') return 'mac-safari';
     if (p === 'android' && b === 'firefox') return 'android-menu';
+    if (fallbackReady && chromium() && !likelyInstalled()) {
+      if (p === 'android') return 'android-menu';
+      if (p === 'windows' || p === 'macos' || p === 'linux') return 'desktop-menu';
+    }
     return null;
   }
   function changed() { listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
@@ -68,12 +80,21 @@
 
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault(); // نعرض زرنا الهادئ بدل الشريط الافتراضي
-    deferred = e; changed();
+    deferred = e;
+    store('pwa_installed_' + cfg.key, null); // الحدث لا يصل لتطبيق مثبّت: أُزيل إن كان مثبّتاً سابقاً
+    relatedInstalled = false; changed();
   });
   window.addEventListener('appinstalled', function () {
     installedNow = true; deferred = null; store('pwa_installed_' + cfg.key, '1'); changed();
     UI.toast('تم تثبيت ' + cfg.app + ' — ستجده بين تطبيقاتك.', 'success');
   });
+  // بعد مهلة بلا نافذة تثبيت من المتصفح: نعرض تعليمات القائمة بدل أن يختفي كل شيء
+  setTimeout(function () { fallbackReady = true; if (!deferred) changed(); }, FALLBACK_MS);
+  if (navigator.getInstalledRelatedApps) {
+    navigator.getInstalledRelatedApps().then(function (apps) {
+      if (apps && apps.length) { relatedInstalled = true; changed(); }
+    }).catch(function () { /* غير مدعوم */ });
+  }
   if (window.matchMedia) {
     var mq = window.matchMedia('(display-mode: standalone)');
     if (mq.addEventListener) mq.addEventListener('change', changed);
@@ -112,14 +133,28 @@
         step(2, 'plus', 'اختر «إضافة إلى Dock» (Add to Dock).'),
         step(3, 'check', 'اضغط «إضافة»، وسيظهر ' + cfg.app + ' في Dock ومجلد التطبيقات.'),
       ];
+    } else if (m === 'desktop-menu') {
+      steps = browser() === 'edge' ? [
+        step(1, 'menu', 'افتح قائمة المتصفح (…) أعلى يسار النافذة.'),
+        step(2, 'install', 'اختر «التطبيقات» ثم «تثبيت هذا الموقع كتطبيق».'),
+        step(3, 'check', 'اضغط «تثبيت»، وسيفتح ' + cfg.app + ' في نافذة مستقلة.'),
+      ] : [
+        step(1, 'install', 'اضغط أيقونة التثبيت في طرف شريط العنوان، أو افتح قائمة المتصفح (⋮).'),
+        step(2, 'plus', 'من القائمة اختر «الإرسال والحفظ والمشاركة» ثم «تثبيت الصفحة كتطبيق».'),
+        step(3, 'check', 'اضغط «تثبيت»، وسيفتح ' + cfg.app + ' في نافذة مستقلة.'),
+      ];
     } else {
-      steps = [
-        step(1, 'menu', 'افتح قائمة المتصفح (⋮ أو ≡).'),
-        step(2, 'install', 'اختر «تثبيت» أو «إضافة إلى الشاشة الرئيسية».'),
+      steps = browser() === 'samsung' ? [
+        step(1, 'menu', 'افتح قائمة المتصفح (≡) أسفل الشاشة.'),
+        step(2, 'plus', 'اختر «إضافة صفحة إلى» ثم «الشاشة الرئيسية».'),
+        step(3, 'check', 'اضغط «إضافة» ثم افتح ' + cfg.app + ' من أيقونته.'),
+      ] : [
+        step(1, 'menu', 'افتح قائمة المتصفح (⋮) أعلى الشاشة.'),
+        step(2, 'install', 'اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».'),
         step(3, 'check', 'أكّد التثبيت ثم افتح ' + cfg.app + ' من أيقونته.'),
       ];
     }
-    var why = el('p', { class: 'muted install-why', text: 'يفتح كتطبيق مستقل بملء الشاشة، أسرع في الوصول' + (cfg.key === 'emp' ? '، ويتيح استقبال الإشعارات على آيفون.' : '.') });
+    var why = el('p', { class: 'muted install-why', text: 'يفتح كتطبيق مستقل بملء الشاشة، أسرع في الوصول' + (cfg.key === 'emp' && m === 'ios' ? '، ويتيح استقبال الإشعارات على آيفون.' : '.') });
     var note = m === 'ios' && browser() !== 'safari' ? el('div', { class: 'alert alert-info' }, [icon('info', 16), el('span', { text: 'إن لم تجد الخيار في هذا المتصفح، افتح الرابط في Safari.' })]) : null;
     return UI.modal({ title: 'تثبيت ' + cfg.app, body: el('div', { class: 'install-modal' }, [
       el('div', { class: 'install-hero' }, [el('img', { src: '/assets/logo-144.png', alt: '', width: 56, height: 56 }), el('div', null, [el('strong', { text: cfg.app }), why])]),
@@ -127,7 +162,7 @@
     ]), actions: [{ label: 'فهمت', class: 'btn-primary' }, { label: 'لاحقاً', class: 'btn-ghost', onClick: function () { dismiss(); } }] });
   }
 
-  var DISMISS_DAYS = 21;
+  var DISMISS_DAYS = 3;   // «ليس الآن» يؤجّل التذكير 3 أيام فقط
   function dismissed() { var t = Number(store('pwa_dismiss_' + cfg.key)); return t && Date.now() - t < DISMISS_DAYS * 86400000; }
   function dismiss() { store('pwa_dismiss_' + cfg.key, String(Date.now())); hideBanner(); }
 
@@ -147,13 +182,16 @@
   }
 
   var bannerEl = null;
+  var bannerDone = false; // الشريط يظهر مرة واحدة في كل فتح للصفحة
   function hideBanner() { if (bannerEl) { bannerEl.classList.remove('show'); var x = bannerEl; bannerEl = null; setTimeout(function () { x.remove(); }, 250); } }
-  /** شريط سفلي هادئ: يظهر بعد مهلة، مرة واحدة، ولا يعود قبل 21 يوماً من إغلاقه. */
+  /** شريط سفلي: يظهر بعد مهلة قصيرة كلما كان التطبيق غير مثبّت، و«ليس الآن» يؤجّله 3 أيام. */
   function banner(opts) {
     opts = opts || {};
     function maybeShow() {
-      if (bannerEl || !method() || dismissed() || store('pwa_installed_' + cfg.key)) return;
-      var text = method() === 'prompt' ? 'ثبّته على جهازك للوصول السريع بنقرة واحدة.' : 'أضفه إلى الشاشة الرئيسية ليعمل كتطبيق.';
+      if (bannerEl || bannerDone || !method() || dismissed()) return;
+      bannerDone = true;
+      var m = method();
+      var text = m === 'prompt' || m === 'desktop-menu' ? 'ثبّته على جهازك للوصول السريع بنقرة واحدة.' : 'أضفه إلى الشاشة الرئيسية ليعمل كتطبيق.';
       bannerEl = el('aside', { class: 'install-banner', role: 'region', 'aria-label': 'تثبيت ' + cfg.app }, [
         el('img', { src: '/assets/logo-144.png', alt: '', width: 40, height: 40 }),
         el('div', { class: 'install-banner-text' }, [el('strong', { text: 'ثبّت ' + cfg.app }), el('span', { text: text })]),
@@ -164,7 +202,7 @@
       requestAnimationFrame(function () { if (bannerEl) bannerEl.classList.add('show'); });
     }
     setTimeout(maybeShow, opts.delay == null ? 4000 : opts.delay);
-    onChange(function () { if (!method()) hideBanner(); else if (!bannerEl) setTimeout(maybeShow, 800); });
+    onChange(function () { if (!method()) hideBanner(); else if (!bannerEl && !bannerDone) setTimeout(maybeShow, 800); });
   }
 
   function init(o) { for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) cfg[k] = o[k]; return window.PwaInstall; }
