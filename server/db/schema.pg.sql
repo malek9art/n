@@ -693,6 +693,16 @@ CREATE TABLE IF NOT EXISTS agent_favorites (
   created_at   TEXT NOT NULL DEFAULT now_iso(),
   PRIMARY KEY (employee_id, kind, ref_id)
 );
+-- إقرار المندوب بالتنبيهات الملزمة في بوابته (مثل: إضافة رصيد العهدة الافتتاحي قبل أي عملية)
+CREATE TABLE IF NOT EXISTS agent_notice_acks (
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  notice      TEXT NOT NULL,
+  amount      REAL,
+  transaction_id TEXT,
+  acked_at    TEXT NOT NULL DEFAULT now_iso(),
+  PRIMARY KEY (employee_id, notice)
+);
+
 -- سجل أرشيفات الإقفال السنوي لنظام المناديب (البصمة فقط؛ الملف نفسه عند المدير)
 CREATE TABLE IF NOT EXISTS ag_year_archives (
   id           TEXT PRIMARY KEY,

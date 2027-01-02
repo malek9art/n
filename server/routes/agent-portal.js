@@ -22,9 +22,21 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
       throw e;
     }
   });
-  const writeGuard = (fn) => guard(async (req, res) => {
+  const limited = (req, res) => {
     const l = limitWrite('agent:' + req.emp.id);
-    if (!l.allowed) { res.setHeader('Retry-After', String(l.retryAfter)); return fail(res, 429, 'محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة.'); }
+    if (l.allowed) return false;
+    res.setHeader('Retry-After', String(l.retryAfter)); fail(res, 429, 'محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة.');
+    return true;
+  };
+  const writeGuard = (fn) => guard(async (req, res) => {
+    if (limited(req, res)) return;
+    await fn(req, res);
+  });
+  // العمليات المالية لا تُقبل من مندوب مربوط قبل إقراره بالتنبيه الملزم (غير المربوط يُرفض في العملية نفسها)
+  const opGuard = (fn) => guard(async (req, res) => {
+    const link = await AP.linkOf(db, req.emp.id);
+    if (link && link.active) await AP.requireNoticeAck(db, req.emp.id);
+    if (limited(req, res)) return;
     await fn(req, res);
   });
 
@@ -33,8 +45,14 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
     if (!link) return res.json({ linked: false });
     if (!link.active) return res.json({ linked: true, active: false, agent: { name: link.name } });
     res.set('Cache-Control', 'no-store');
-    const [mode, snap, cm, favorites] = await Promise.all([AP.mode(db), AP.snapshot(db, link), CH.mode(db), AP.favorites(db, req.emp.id)]);
-    res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap, favorites });
+    const [mode, snap, cm, favorites, notice] = await Promise.all([AP.mode(db), AP.snapshot(db, link), CH.mode(db), AP.favorites(db, req.emp.id), AP.pendingNotice(db, req.emp.id)]);
+    res.json({ linked: true, active: true, mode, changes: cm !== 'off', ...snap, favorites, notice });
+  }));
+
+  // الرصيد الافتتاحي (مرة واحدة): { key, amount }
+  router.post('/agent/opening', ready, writeGuard(async (req, res) => {
+    const r = await AP.setOpening(db, req.emp.id, req.body || {});
+    res.json({ ok: true, amount: r.amount, result: r.result });
   }));
 
   // المفضلة: { kind: company|debtor|bank, id, on }
@@ -44,33 +62,33 @@ function registerPortalAgentRoutes(router, { db, ready, wrap, fail }) {
     res.json({ ok: true, favorites: await AP.setFavorite(db, req.emp.id, link, req.body || {}) });
   }));
 
-  router.post('/agent/tx', ready, writeGuard(async (req, res) => {
+  router.post('/agent/tx', ready, opGuard(async (req, res) => {
     const r = await AP.record(db, req.emp.id, req.body || {});
     res.status(201).json({ ok: true, duplicate: !!(r.result && r.result.duplicate), result: r.result });
   }));
 
   // إلغاء/تعديل عملية سجّلها المندوب اليوم (قيد عكسي — لا حذف)
-  router.post('/agent/tx/:id/cancel', ready, writeGuard(async (req, res) => {
+  router.post('/agent/tx/:id/cancel', ready, opGuard(async (req, res) => {
     if (!req.body || req.body.confirm !== true) return fail(res, 400, 'يلزم تأكيد الإلغاء');
     const r = await CH.agentCancel(db, req.emp.id, String(req.params.id));
     res.json({ ok: true, result: r.result });
   }));
-  router.post('/agent/tx/:id/edit', ready, writeGuard(async (req, res) => {
+  router.post('/agent/tx/:id/edit', ready, opGuard(async (req, res) => {
     const r = await CH.agentEdit(db, req.emp.id, String(req.params.id), req.body || {});
     res.json({ ok: true, duplicate: !!(r.result && r.result.duplicate), result: r.result });
   }));
 
-  router.post('/agent/requests', ready, writeGuard(async (req, res) => {
+  router.post('/agent/requests', ready, opGuard(async (req, res) => {
     const r = await AP.request(db, req.emp.id, req.body || {});
     res.status(201).json({ ok: true, result: r.result });
   }));
 
-  router.post('/agent/requests/:id/respond', ready, writeGuard(async (req, res) => {
+  router.post('/agent/requests/:id/respond', ready, opGuard(async (req, res) => {
     const r = await AP.respond(db, req.emp.id, String(req.params.id), req.body || {});
     res.json({ ok: true, result: r.result });
   }));
 
-  router.post('/agent/failed', ready, writeGuard(async (req, res) => {
+  router.post('/agent/failed', ready, opGuard(async (req, res) => {
     const r = await AP.failedDeposit(db, req.emp.id, req.body || {});
     res.status(201).json({ ok: true, result: r.result });
   }));

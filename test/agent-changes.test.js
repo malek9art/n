@@ -33,6 +33,7 @@ test('تعديل العمليات وإلغاؤها والكشوف', async (t) =>
   assert.equal((await disp.put(`/api/admin/agents/users/${A.id}/link`, { employee_id: e1.id })).status, 200);
   const p1 = await portalLogin(srv.base, 'EMP1001', PASSWORD);
   const snap = async () => (await p1.get('/api/portal/agent')).body;
+  assert.equal((await p1.post('/api/portal/agent/opening', { key: 'opening-2027', amount: 0 })).status, 200);
   const ops = (await owner.get('/api/admin/agents/operators')).body;
   const admAcc = ops.candidates.find((c) => c.role === 'admin');
   const dispId = ops.admins.find((a) => a.username === 'dispatcher').id;
